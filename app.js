@@ -26975,14 +26975,35 @@ async function doResetPw(id, label) {
 function showInitPasswordModal(label, pw) {
   const body = `
     <p style="font-size:13px;color:#333;margin-bottom:10px;">用户 <b>${esc(label)}</b> 的初始密码已重置为：</p>
+    <span id="initPwAccount" style="display:none">${esc(label)}</span>
     <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
       <code id="initPw" style="flex:1;background:#f4f5f7;border:1px solid #e2e8f0;border-radius:6px;padding:10px 12px;font-size:15px;letter-spacing:1px;font-family:monospace;word-break:break-all;">${esc(pw)}</code>
-      <button class="btn btn-small" onclick="copyInitPw()">复制</button>
+    </div>
+    <div style="display:flex;gap:8px;margin-bottom:10px;">
+      <button class="btn btn-small btn-primary" onclick="copyInitShare()">复制完整信息</button>
+      <button class="btn btn-small" onclick="copyInitPw()">仅复制密码</button>
     </div>
     <p style="font-size:12px;color:#d97706;line-height:1.6;">⚠️ 请把此初始密码发给该用户；其首次登录会被要求<b>立即改密</b>。请妥善传达，避免泄露。</p>
     <button class="btn" style="margin-top:6px;width:100%;" onclick="modal.close()">关闭</button>
   `;
   modal.open("初始密码 · " + esc(label), body, { hideFooter: true });
+}
+
+// 复制可直接转发给用户的完整账号信息（账号 + 初始密码 + 首次登录改密说明）
+function copyInitShare() {
+  const acct = document.getElementById("initPwAccount");
+  const pwEl = document.getElementById("initPw");
+  if (!pwEl) return;
+  const account = (acct && acct.textContent) || "";
+  const pw = pwEl.textContent || "";
+  const lines = [
+    "【账号信息 · 初始密码】",
+    "账号：" + account,
+    "初始密码：" + pw,
+    "",
+    "说明：请用此初始密码登录，首次登录系统会要求立即修改密码；新密码需 8 位以上且包含大写字母、小写字母和数字。",
+  ];
+  copyText(lines.join("\n"), "已复制账号信息，可直接发给用户");
 }
 
 function copyInitPw() {
@@ -33305,9 +33326,9 @@ if ("serviceWorker" in navigator && window.location.protocol !== "file:") {
   }, true);
 
   // 当前前端版本号，由 release.js 按源文件内容自动计算并与 sw.js 的 VERSION 保持同步。
-  const APP_VERSION = "vc1c35edc";
+  const APP_VERSION = "v762f046b";
   // 展示用发布序号（每次内容变化 +1）；只给界面看，缓存/更新判断仍用上面的内容指纹。
-  const BUILD_NO = 58;
+  const BUILD_NO = 59;
   // 暴露给全局（「我的」页版本块 / 关于弹窗 / 版本状态查询使用）
   window.__APP_VERSION__ = APP_VERSION;
   window.__BUILD_NO__ = BUILD_NO;

@@ -3594,6 +3594,32 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       JSON.stringify({ fl, flLed, flAlu, flLabor }));
   }
 
+  // ===== CG：重置密码后复制完整账号信息（2026-11-30）=====
+  {
+    ck('CG', '初始密码弹窗提供「复制完整信息」与「仅复制密码」两个入口',
+      appSrc.includes('onclick="copyInitShare()"') && appSrc.includes('复制完整信息')
+      && appSrc.includes('onclick="copyInitPw()"') && appSrc.includes('仅复制密码')
+      && appSrc.includes('id="initPwAccount"'));
+
+    const shareFn = appSrc.slice(appSrc.indexOf('function copyInitShare()'), appSrc.indexOf('function copyInitPw()'));
+    let copied = "";
+    const ctx = {
+      document: { getElementById: (id) => id === "initPwAccount"
+        ? { textContent: "100@qq.com" }
+        : id === "initPw" ? { textContent: "t2tz5pxuXu2" } : null },
+      copyText: (t) => { copied = t; },
+    };
+    vm.createContext(ctx);
+    vm.runInContext(shareFn, ctx);
+    vm.runInContext("copyInitShare()", ctx);
+    ck('CG', '复制内容含账号/初始密码/首次改密说明，可直接转发给他人',
+      copied.includes("账号：100@qq.com") && copied.includes("初始密码：t2tz5pxuXu2")
+      && copied.includes("首次登录") && copied.includes("8 位")
+      && !copied.includes("请妥善保管")
+      && copied.split("\n").length >= 5,
+      JSON.stringify(copied));
+  }
+
   console.log(`\n=== 汇总：${PASS} 通过 / ${FAIL} 失败 ===`);
   if (FAIL) process.exitCode = 1;
 })().catch((e) => { console.error('运行异常：', e); process.exitCode = 1; });
