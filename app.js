@@ -2728,6 +2728,66 @@ function splitCentsByWeights(totalCents, weights) {
   return out;
 }
 
+/* 工人是否在本项目有施工证据：本次自动工时 > 0，或 workLogs 里有该工人的有效工时。
+   未施工（分配纠错/排班调整）就移除不该凭空占池——否则没干活的人锁死分成；
+   旧数据里这类错误锁定项也据此自动失效，无需手工清理。 */
+function workerHasWorkEvidence(p, wid, autoHours) {
+  if ((Number(autoHours) || 0) > 0) return true;
+  const logs = (p && Array.isArray(p.workLogs)) ? p.workLogs : [];
+  return logs.some((l) => l && l.workerId === wid && !l.isOutsourced
+    && !String(l.workerId || "").startsWith("outsourced:")
+    && (Number(l.hours) || 0) > 0);
+}
+
+/* 是否已具备「多天分池」条件（与 resolveCommissionDailyAlloc 的 dates>=2 同口径）。
+   2026-12-01：本次只改单天的移除分配，多天项目保持原锁定口径不动，故需要先隔离。 */
+function hasMultiDayAttendance(p) {
+  if (!p || !Array.isArray(p.workLogs)) return false;
+  const days = new Set();
+  (p.workLogs).forEach((l) => {
+    if (!l || !l.date || !l.workerId || l.isOutsourced || String(l.workerId).startsWith("outsourced:")) return;
+    if ((Number(l.hours) || 0) > 0) days.add(l.date);
+  });
+  return days.size >= 2;
+}
+
+/* 已移除但有施工证据、仍需参与分池的工人 id（2026-12-01 取消锁定比例）。
+   条件：commissionCustom 里 locked 项 + 不在当前 assignedWorkerIds + 有工时证据。
+   重新分配回来（回到 assignedWorkerIds）则自动不再算 removed。 */
+function commissionRemovedWorkerIds(p) {
+  if (!p || !Array.isArray(p.commissionCustom)) return [];
+  const assigned = p.assignedWorkerIds || [];
+  const out = [];
+  p.commissionCustom.forEach((c) => {
+    if (!c || !c.locked || !c.workerId) return;
+    if (assigned.includes(c.workerId)) return;
+    if (!workerHasWorkEvidence(p, c.workerId, 0)) return;
+    if (out.indexOf(c.workerId) < 0) out.push(c.workerId);
+  });
+  return out;
+}
+
+/* 已移除工人写入 commissionCustom.locked 时的占比：按实际出勤工时算
+   （与 resolveCommissionAlloc 单天动态口径一致：本人有效工时 ÷ 全员（在场+已移除）有效工时；
+   autoHours 是本次移除刚结算出、云端已落袋但本地尚未重拉的工时，必须计入）。
+   仅用于写入 locked.ratio，不改分池算法与金额链。 */
+function removedWorkerHoursRatio(p, wid, autoHours) {
+  const hoursOf = {};
+  (((p && p.workLogs) || [])).forEach((l) => {
+    if (!l || !l.workerId || l.isOutsourced || String(l.workerId).startsWith("outsourced:")) return;
+    const h = Number(l.hours) || 0;
+    if (h > 0) hoursOf[l.workerId] = (hoursOf[l.workerId] || 0) + h;
+  });
+  const selfHours = (hoursOf[wid] || 0) + (Number(autoHours) || 0);
+  const internalIds = ((p && p.assignedWorkerIds) || []).filter((id) => id && id !== wid);
+  const removedIds = commissionRemovedWorkerIds(p).filter((id) => id !== wid);
+  const relevantIds = internalIds.concat(removedIds);
+  const sum = selfHours + relevantIds.reduce((s, id) => s + (hoursOf[id] || 0), 0);
+  return sum > 0
+    ? Math.round((selfHours / sum) * 1000) / 10
+    : Math.round(1000 / (relevantIds.length + 1)) / 10;
+}
+
 /* 已移除工人的锁定份额项（方案A，2026-11-05）：
    移除安装人员时把其当时的分成比例冻结写入 commissionCustom
    （entry: { workerId, workerName, ratio, locked:true, removedAt }）。
@@ -2743,6 +2803,8 @@ function commissionLockedEntries(p) {
   p.commissionCustom.forEach((c) => {
     if (!c || !c.locked || !c.workerId) return;
     if (assigned.includes(c.workerId)) return;
+    // 未施工就移除的错误锁定（历史数据）自动失效，不凭空占池
+    if (!workerHasWorkEvidence(p, c.workerId, 0)) return;
     const prev = byId[c.workerId];
     if (!prev || String(c.removedAt || "") >= String(prev.removedAt || "")) byId[c.workerId] = c;
   });
@@ -2769,29 +2831,49 @@ function resolveCommissionAlloc(p) {
     .filter(Boolean);
   const pool = getCommissionPool(p);
   const mode = p.commissionMode || "avg";
-  const lockedItems = commissionLockedEntries(p);
-  const lockedCents = lockedItems.reduce((s, it) => s + Math.round(it.amount * 100), 0);
-  if (pool <= 0 || (!internal.length && !lockedCents)) {
-    return { mode, pool, items: [], total: 0, outsourcedTotal: 0, hoursOf: {} };
-  }
-  const custom = Array.isArray(p.commissionCustom) ? p.commissionCustom : [];
-  const customMap = {};
-  custom.forEach((c) => { if (c && c.workerId) customMap[c.workerId] = c; });
-  const poolCents = Math.round(pool * 100);
-  // 剩余池 = 总池 − Σ锁定金额：当前在场人员只对剩余池分配
-  const remainingCents = Math.max(0, poolCents - lockedCents);
-  // 「分池权重」与「显示比例」分开算：权重喂给整数分最大余额法（Σ 恒 = pool），
-  // 比例仅作展示标签。avg 模式权重取**等权**：splitCentsByWeights 会精确均分
-  // （¥450÷3 → 人人 ¥150.00，尾差最多差 1 分），不再用 33/33/34 整数比例当权重——
-  // 那会把展示用的尾差百分比（34%）当真实权重，导致「平均分配」下最后一人多拿
-  // （¥153 vs ¥148.50）。比例标签用一位小数（33.3%），仅作展示。
-  // 各人本项目出勤工时（手动登记 + 自动考勤都落在 workLogs）：供「按出勤工时」分配与面板展示
+  /* 2026-12-01 单天按工时分：已移除但有施工证据的人不再「冻结比例随池缩放」，
+     占比改为其实际出勤工时 / 全员（在场+已移除）工时——干多久拿多少，改工程金额按新池×该占比重算。
+     在场人员仍分剩余池、沿用原 mode（avg/custom/...），不破坏面板比例编辑。
+     多天项目走 resolveCommissionDailyAlloc，这里保持原锁定口径不动。 */
+  // 各人本项目出勤工时（手动登记 + 自动考勤都落在 workLogs）
   const hoursOf = {};
   (p.workLogs || []).forEach((l) => {
     if (!l || !l.workerId || l.isOutsourced || String(l.workerId).startsWith("outsourced:")) return;
     const h = Number(l.hours) || 0;
     if (h > 0) hoursOf[l.workerId] = (hoursOf[l.workerId] || 0) + h;
   });
+  const custom = Array.isArray(p.commissionCustom) ? p.commissionCustom : [];
+  const customMap = {};
+  custom.forEach((c) => { if (c && c.workerId) customMap[c.workerId] = c; });
+  const singleDayRemoved = !hasMultiDayAttendance(p) ? commissionRemovedWorkerIds(p) : [];
+  let lockedItems;
+  if (singleDayRemoved.length) {
+    // 单天按工时动态占比：分母含在场 + 已移除全员工时；无工时兜底按人数均分
+    const relevantIds = internal.map((w) => w.id).concat(singleDayRemoved);
+    const hoursSum = relevantIds.reduce((s, wid) => s + (hoursOf[wid] || 0), 0);
+    lockedItems = singleDayRemoved.map((wid) => {
+      const w = getWorker(wid);
+      const ratio = hoursSum > 0
+        ? Math.round(((hoursOf[wid] || 0) / hoursSum) * 1000) / 10
+        : Math.round(1000 / relevantIds.length) / 10;
+      const amount = pool > 0 ? Math.round((pool * ratio / 100) * 100) / 100 : 0;
+      return { workerId: wid, workerName: (w && w.name) || (customMap[wid] && customMap[wid].workerName) || "已移除人员", ratio, amount, removed: true };
+    });
+  } else {
+    lockedItems = commissionLockedEntries(p); // 多天/旧口径
+  }
+  const lockedCents = lockedItems.reduce((s, it) => s + Math.round(it.amount * 100), 0);
+  if (pool <= 0 || (!internal.length && !lockedItems.length)) {
+    return { mode, pool, items: [], total: 0, outsourcedTotal: 0, hoursOf: {} };
+  }
+  const poolCents = Math.round(pool * 100);
+  // 剩余池 = 总池 − Σ已移除份额（单天按工时动态、多天/旧口径按冻结比例）
+  const remainingCents = Math.max(0, poolCents - lockedCents);
+  // 「分池权重」与「显示比例」分开算：权重喂给整数分最大余额法（Σ 恒 = pool），
+  // 比例仅作展示标签。avg 模式权重取**等权**：splitCentsByWeights 会精确均分
+  // （¥450÷3 → 人人 ¥150.00，尾差最多差 1 分），不再用 33/33/34 整数比例当权重——
+  // 那会把展示用的尾差百分比（34%）当真实权重，导致「平均分配」下最后一人多拿
+  // （¥153 vs ¥148.50）。比例标签用一位小数（33.3%），仅作展示。
   let weights = [];
   let ratioOf = [];
   if (mode === "hours") {
@@ -2820,7 +2902,7 @@ function resolveCommissionAlloc(p) {
     ratioOf = internal.map(() => Math.round(1000 / internal.length) / 10);
   }
   const centsArr = splitCentsByWeights(remainingCents, weights);
-  // 锁定项在前（灰显「已移除」），当前在场人员分剩余池
+  // 已移除项在前（灰显），当前在场人员分剩余池；单天时已移除项金额=工时占比×池（动态）
   const items = lockedItems.map((it) => ({
     workerId: it.workerId,
     workerName: it.workerName,
@@ -15497,7 +15579,7 @@ function renderCommissionPanel(p) {
       <span class="money-chain__arrow">→</span>
       <span class="money-chain__step is-pool"><i>工人分成池</i><b>¥${pool.toFixed(2)}</b></span>
     </div>
-    <div class="money-chain__note">分成池 = 工费 ÷ 2；工费 = 工程金额${cdSum > 0 ? ` − 成本扣项（¥${cdSum.toFixed(2)}）` : `（无成本扣项）`}${lockedTotal > 0 ? `；已移除人员锁定 ¥${lockedTotal.toFixed(2)}，剩余 ¥${Math.max(0, Math.round((pool - lockedTotal) * 100) / 100).toFixed(2)} 由在场人员分配` : ""}</div>`;
+    <div class="money-chain__note">分成池 = 工费 ÷ 2；工费 = 工程金额${cdSum > 0 ? ` − 成本扣项（¥${cdSum.toFixed(2)}）` : `（无成本扣项）`}${lockedTotal > 0 ? `；已移除人员按出勤工时分走 ¥${lockedTotal.toFixed(2)}，剩余 ¥${Math.max(0, Math.round((pool - lockedTotal) * 100) / 100).toFixed(2)} 由在场人员分配` : ""}</div>`;
   if (!workers.length && !outsourcedNames.length && !alloc.items.length) {
     return `<div class="detail-block commission-panel">
       <h3>💰 包活分成</h3>
@@ -15596,7 +15678,7 @@ function renderCommissionPanel(p) {
   const lockedLegend = alloc.items.filter((i) => i.removed).map((it) => `
     <div class="comm-legend-item is-removed">
       <span class="comm-dot" style="background:#94a3b8"></span>
-      <span class="comm-legend-name">${esc(it.workerName)}<i class="comm-removed-tag">已移除·锁定 ${it.ratio}%</i></span>
+      <span class="comm-legend-name">${esc(it.workerName)}<i class="comm-removed-tag">已移除·工时 ${it.ratio}%</i></span>
       <span class="comm-legend-amt">¥${(Number(it.amount) || 0).toFixed(2)}</span>
     </div>`).join("");
   const modeBtns = canEditCommission ? `
@@ -16030,7 +16112,7 @@ function renderCompleteCommission(p) {
   const lockedLegend = alloc.items.filter((i) => i.removed).map((it) => `
     <div class="comm-legend-item is-removed">
       <span class="comm-dot" style="background:#94a3b8"></span>
-      <span class="comm-legend-name">${esc(it.workerName)}<i class="comm-removed-tag">已移除·锁定 ${it.ratio}%</i></span>
+      <span class="comm-legend-name">${esc(it.workerName)}<i class="comm-removed-tag">已移除·工时 ${it.ratio}%</i></span>
       <span class="comm-legend-amt">¥${(Number(it.amount) || 0).toFixed(2)}</span>
       <span class="comm-legend-hrs"></span>
     </div>`).join("");
@@ -16583,9 +16665,10 @@ async function saveCommissionAlloc(id) {
     const bar = document.getElementById("commBar");
     const ids = bar && bar.dataset.ids ? bar.dataset.ids.split(",") : (p.assignedWorkerIds || []);
     const amounts = bar && bar.dataset.amounts ? bar.dataset.amounts.split(",").map(Number) : [];
-    // 金额模式当前人员分「剩余池」（池 − Σ锁定金额），与面板 data-outfixed 同口径
-    const lockedTotalAmt = savedCustom.filter((c) => c && c.locked && c.workerId && !(p.assignedWorkerIds || []).includes(c.workerId))
-      .reduce((s, c) => s + Math.round((pool * (Number(c.ratio) || 0) / 100) * 100) / 100, 0);
+    // 金额模式当前人员分「剩余池」（池 − Σ已移除份额），与面板 data-outfixed、内核同口径。
+    // 2026-12-01：单天已移除按工时动态占比、多天/旧口径按冻结比例，统一从 resolveCommissionAlloc 取。
+    const lockedTotalAmt = Math.round((resolveCommissionAlloc(p).items || [])
+      .filter((it) => it.removed).reduce((s, it) => s + (Number(it.amount) || 0), 0) * 100) / 100;
     const remaining = Math.round((pool - lockedTotalAmt) * 100) / 100;
     const total = amounts.reduce((s, v) => s + (Number(v) || 0), 0);
     if (Math.abs(total - remaining) > 0.01) { toast(`按金额分配合计需等于 ¥${remaining.toFixed(2)}（剩余池），当前 ¥${total.toFixed(2)}`); return; }
@@ -17975,6 +18058,55 @@ function showWorkerSchedule(pid, workerId) {
     </div>`;
 }
 
+/* 分配/移除记录统一入口：正规入口与时间线快速入口共用，避免时间线操作绕过
+   workerChangeHistory / actionLogs，导致后续口径修复只改到一边。 */
+function buildAssignHistory(p, wid) {
+  const workerChangeHistory = [...(p.workerChangeHistory || [])];
+  const actionLogs = [...(p.actionLogs || [])];
+  const prev = workerChangeHistory.filter((ch) => ch.workerId === wid).pop();
+  if (prev && prev.action === "assign") return { workerChangeHistory, actionLogs };
+  const worker = getWorker(wid);
+  const time = new Date().toISOString();
+  workerChangeHistory.push({
+    time, action: "assign", workerId: wid,
+    workerName: worker ? worker.name : "未知",
+    workerPhone: worker ? worker.phone : "",
+  });
+  actionLogs.push({
+    time, action: "assign",
+    description: `分配安装人员：${worker ? worker.name : "未知"}`,
+    operator: currentProfile?.name || currentUser?.email || "系统",
+    operatorRole: currentProfile?.role,
+  });
+  return { workerChangeHistory, actionLogs };
+}
+
+/* autoHours 由调用方决定：正规入口算自动工时，时间线入口保持 0（不新增工时记录）。 */
+function buildUnassignHistory(p, wid, autoHours, nowStr) {
+  const workerChangeHistory = [...(p.workerChangeHistory || [])];
+  const actionLogs = [...(p.actionLogs || [])];
+  const prev = workerChangeHistory.filter((ch) => ch.workerId === wid).pop();
+  const alreadyUnassigned = !!(prev && prev.action === "unassign");
+  if (alreadyUnassigned) return { workerChangeHistory, actionLogs, alreadyUnassigned };
+  const worker = getWorker(wid);
+  const time = nowStr || new Date().toISOString();
+  workerChangeHistory.push({
+    time, action: "unassign", workerId: wid,
+    workerName: worker ? worker.name : "未知",
+    workerPhone: worker ? worker.phone : "",
+    autoHours: autoHours > 0 ? autoHours : null,
+    accumulatedWorkHoursAtRemoval: p.accumulatedWorkHours || 0,
+  });
+  let logDesc = `移除安装人员：${worker ? worker.name : "未知"}`;
+  if (autoHours > 0) logDesc += `，自动记录工时 ${autoHours} 小时`;
+  actionLogs.push({
+    time, action: "unassign", description: logDesc,
+    operator: currentProfile?.name || currentUser?.email || "系统",
+    operatorRole: currentProfile?.role,
+  });
+  return { workerChangeHistory, actionLogs, alreadyUnassigned };
+}
+
 async function assignWorker(pid) {
   const lockKey = `assignWorker:${pid}`;
   if (!lockAction(lockKey)) { toast("操作处理中，请勿重复点击"); return; }
@@ -18038,28 +18170,7 @@ async function assignWorker(pid) {
     }
     
     const worker = getWorker(wid);
-    const workerChangeHistory = [...(p.workerChangeHistory || [])];
-    const prev = workerChangeHistory.filter((ch) => ch.workerId === wid).pop();
-    if (!prev || prev.action !== "assign") {
-      workerChangeHistory.push({
-        time: new Date().toISOString(),
-        action: "assign",
-        workerId: wid,
-        workerName: worker ? worker.name : "未知",
-        workerPhone: worker ? worker.phone : ""
-      });
-    }
-
-    const actionLogs = [...(p.actionLogs || [])];
-    if (!prev || prev.action !== "assign") {
-      actionLogs.push({
-        time: new Date().toISOString(),
-        action: "assign",
-        description: `分配安装人员：${worker ? worker.name : "未知"}`,
-        operator: currentProfile?.name || currentUser?.email || "系统",
-        operatorRole: currentProfile?.role
-      });
-    }
+    const { workerChangeHistory, actionLogs } = buildAssignHistory(p, wid);
 
     try {
       const newIds = cur.concat(wid);
@@ -18315,13 +18426,11 @@ async function unassignWorker(pid, wid) {
     const next = assigned.filter((x) => x !== wid);
     
     const worker = getWorker(wid);
-    const workerChangeHistory = [...(p.workerChangeHistory || [])];
-    
+
     const now = new Date();
     const nowStr = now.toISOString();
-    
-    const prev = workerChangeHistory.filter((ch) => ch.workerId === wid).pop();
-    const alreadyUnassigned = prev && prev.action === "unassign";
+    const prev = (p.workerChangeHistory || []).filter((ch) => ch.workerId === wid).pop();
+    const alreadyUnassigned = !!(prev && prev.action === "unassign");
 
     let autoHours = 0;
     if (p.status === STATUS.WORKING && p.startedAt && !alreadyUnassigned) {
@@ -18330,43 +18439,33 @@ async function unassignWorker(pid, wid) {
       autoHours = Math.round(calcWorkerRealtimeHours(p, wid, periods) * 10) / 10;
     }
 
-    const actionLogs = [...(p.actionLogs || [])];
-
     if (!alreadyUnassigned) {
       /* 方案A（2026-11-05）：移除时冻结该工人当时的分成份额——锁定后仍显示在分成面板
          （灰标「已移除」），分得金额 = 池 × 锁定比例随池缩放；重新分配回来则锁定自动失效。
-         必须在 resolveCommissionAlloc 口径变化前用「移除前」的项目数据计算。 */
+         必须在 resolveCommissionAlloc 口径变化前用「移除前」的项目数据计算。
+         2026-12-01：只在实际施工过（自动工时或已有考勤）时才锁定——分配错了、还没施工就移除
+         不该凭空占池甚至把池锁死；未施工移除不写 locked，也不清掉别人已有的锁定。 */
       try {
-        const allocPre = resolveCommissionAlloc(p);
-        const itPre = allocPre.items.find((i) => i.workerId === wid && !i.removed);
-        if (itPre && allocPre.pool > 0 && itPre.amount > 0) {
-          const lockedRatio = Math.round((itPre.amount / allocPre.pool) * 10000) / 100;
-          const baseCustom = (Array.isArray(p.commissionCustom) ? p.commissionCustom : [])
-            .filter((c) => c && !(c.locked && c.workerId === wid));
-          baseCustom.push({
-            workerId: wid,
-            workerName: worker ? worker.name : "未知",
-            ratio: lockedRatio,
-            locked: true,
-            removedAt: nowStr,
-          });
-          p.commissionCustom = baseCustom;
+        if (workerHasWorkEvidence(p, wid, autoHours)) {
+          const allocPre = resolveCommissionAlloc(p);
+          const itPre = allocPre.items.find((i) => i.workerId === wid && !i.removed);
+          if (itPre && allocPre.pool > 0 && itPre.amount > 0) {
+            // 落库比例按实际出勤工时算（干一半就记一半占比），与单天按工时分池同口径；不再冻结移除瞬间的均分比例
+            const lockedRatio = removedWorkerHoursRatio(p, wid, autoHours);
+            const baseCustom = (Array.isArray(p.commissionCustom) ? p.commissionCustom : [])
+              .filter((c) => c && !(c.locked && c.workerId === wid));
+            baseCustom.push({
+              workerId: wid,
+              workerName: worker ? worker.name : "未知",
+              ratio: lockedRatio,
+              locked: true,
+              removedAt: nowStr,
+            });
+            p.commissionCustom = baseCustom;
+          }
         }
       } catch (eLock) { console.warn("锁定分成份额失败：", eLock); }
-      workerChangeHistory.push({
-        time: nowStr,
-        action: "unassign",
-        workerId: wid,
-        workerName: worker ? worker.name : "未知",
-        workerPhone: worker ? worker.phone : "",
-        autoHours: autoHours > 0 ? autoHours : null,
-        accumulatedWorkHoursAtRemoval: p.accumulatedWorkHours || 0
-      });
-
-      let logDesc = `移除安装人员：${worker ? worker.name : "未知"}`;
       if (autoHours > 0) {
-        logDesc += `，自动记录工时 ${autoHours} 小时`;
-
         const workLog = {
           id: 'log_' + Date.now() + '_' + wid,
           projectId: pid,
@@ -18384,16 +18483,9 @@ async function unassignWorker(pid, wid) {
 
         await repo.addWorkLog(pid, workLog);
       }
-
-      actionLogs.push({
-        time: nowStr,
-        action: "unassign",
-        description: logDesc,
-        operator: currentProfile?.name || currentUser?.email || "系统",
-        operatorRole: currentProfile?.role
-      });
     }
-    
+    const { workerChangeHistory, actionLogs } = buildUnassignHistory(p, wid, autoHours, nowStr);
+
     const p2u = getProject(pid);
     if (p2u) {
       p2u.assignedWorkerIds = next;
@@ -31258,121 +31350,190 @@ function openTimelineActionMenu(taskEl, projectId) {
   menu.style.top = top + "px";
 }
 
-/* 时间线快速分配安装人员 */
+/* 时间线快速分配安装人员：与正规入口共用记录口径 + 完工闸/防重闸 */
 async function timelineQuickAssignWorker(pid, wid) {
   if (!wid) return;
-  const p = getProject(pid);
-  if (!p) return;
-  const cur = p.assignedWorkerIds || [];
-  if (cur.includes(wid)) {
-    document.getElementById("tlMenuAssignSel").value = "";
-    return;
-  }
-  
-  const s = projectStart(p);
-  const e = projectEnd(p);
-  
-  const pad = (n) => String(n).padStart(2, "0");
-  const projStartTime = s ? `${pad(s.getHours())}:${pad(s.getMinutes())}` : "08:00";
-  const projEndTime = e ? `${pad(e.getHours())}:${pad(e.getMinutes())}` : "18:00";
-  
-  const startDateStr = s ? `${s.getFullYear()}-${String(s.getMonth() + 1).padStart(2, "0")}-${String(s.getDate()).padStart(2, "0")}` : null;
-  const endDateStr = e ? `${e.getFullYear()}-${String(e.getMonth() + 1).padStart(2, "0")}-${String(e.getDate()).padStart(2, "0")}` : startDateStr;
-  
-  const leaveRecord = startDateStr ? getProjectLeaveConflict(wid, startDateStr, endDateStr || startDateStr) : null;
-  const hasLeaveConflict = leaveRecord ? isLeaveConflict(leaveRecord, projStartTime, projEndTime) : false;
-  
-  if (hasLeaveConflict) {
-    const w = getWorker(wid);
-    toast(`${w ? w.name : "该人员"} 在此时间段正在请假，无法分配！\n请假时段：${formatLeaveTime(leaveRecord)}`);
-    document.getElementById("tlMenuAssignSel").value = "";
-    return;
-  }
-  
-  const conflicts = assignConflicts(p, wid);
-  if (conflicts.length) {
-    const w = getWorker(wid);
-    const msg = `${w ? w.name : "该人员"} 在此时间段已被分配到：<br>` +
-      conflicts.map((c) => `· ${c.name}（${fmtTimeRange(c)}）`).join("<br>") +
-      `<br><br>存在时间冲突，仍要分配吗？`;
-    if (!(await confirmDialog(msg, "时间冲突"))) {
-      document.getElementById("tlMenuAssignSel").value = "";
+  const lockKey = `timelineAssignWorker:${pid}:${wid}`;
+  if (!lockAction(lockKey)) { toast("操作处理中，请勿重复点击"); return; }
+  const resetSel = () => { const el = document.getElementById("tlMenuAssignSel"); if (el) el.value = ""; };
+  try {
+    const p = getProject(pid);
+    if (!p) return;
+    if (isCompleted(p)) { toast("项目已完工，不允许再分配人员"); return; }
+    const cur = p.assignedWorkerIds || [];
+    if (cur.includes(wid)) { resetSel(); return; }
+    const _wSel = getWorker(wid);
+    if (_wSel && _wSel.active === false) {
+      toast(`${_wSel.name || "该人员"} 已离职，不能分配；如需继续派工请先在人员管理恢复在职`);
+      resetSel();
       return;
     }
-  }
-  const nextIds = cur.concat(wid);
-  const tlP = getProject(pid);
-  if (tlP) tlP.assignedWorkerIds = nextIds;
-  guardLocalAssign(pid, nextIds);
-  renderTimelineInDetail();
-  setTimeout(() => {
-    const taskEl = document.querySelector(`.timeline-task[data-project-id="${pid}"]`);
-    if (taskEl) {
-      openTimelineActionMenu(taskEl, pid);
+
+    const s = projectStart(p);
+    const e = projectEnd(p);
+
+    const pad = (n) => String(n).padStart(2, "0");
+    const projStartTime = s ? `${pad(s.getHours())}:${pad(s.getMinutes())}` : "08:00";
+    const projEndTime = e ? `${pad(e.getHours())}:${pad(e.getMinutes())}` : "18:00";
+
+    const startDateStr = s ? `${s.getFullYear()}-${String(s.getMonth() + 1).padStart(2, "0")}-${String(s.getDate()).padStart(2, "0")}` : null;
+    const endDateStr = e ? `${e.getFullYear()}-${String(e.getMonth() + 1).padStart(2, "0")}-${String(e.getDate()).padStart(2, "0")}` : startDateStr;
+
+    const leaveRecord = startDateStr ? getProjectLeaveConflict(wid, startDateStr, endDateStr || startDateStr) : null;
+    const hasLeaveConflict = leaveRecord ? isLeaveConflict(leaveRecord, projStartTime, projEndTime) : false;
+
+    if (hasLeaveConflict) {
+      const w = getWorker(wid);
+      toast(`${w ? w.name : "该人员"} 在此时间段正在请假，无法分配！\n请假时段：${formatLeaveTime(leaveRecord)}`);
+      resetSel();
+      return;
     }
-  }, 100);
-  toast(conflicts.length ? "已分配（存在时间冲突）" : "已分配安装人员");
-  const tlOk = await repo.setAssignedWorkers(pid, nextIds);
-  if (!tlOk) {
-    clearAssignGuard(pid);
-    toast("分配失败，已恢复为云端数据");
-    await repo.loadAll(false);
+
+    const conflicts = assignConflicts(p, wid);
+    if (conflicts.length) {
+      const w = getWorker(wid);
+      const msg = `${w ? w.name : "该人员"} 在此时间段已被分配到：<br>` +
+        conflicts.map((c) => `· ${c.name}（${fmtTimeRange(c)}）`).join("<br>") +
+        `<br><br>存在时间冲突，仍要分配吗？`;
+      if (!(await confirmDialog(msg, "时间冲突"))) {
+        resetSel();
+        return;
+      }
+    }
+    const nextIds = cur.concat(wid);
+    const { workerChangeHistory, actionLogs } = buildAssignHistory(p, wid);
+    const tlP = getProject(pid);
+    if (tlP) {
+      tlP.assignedWorkerIds = nextIds;
+      tlP.workerChangeHistory = workerChangeHistory;
+      tlP.actionLogs = actionLogs;
+    }
+    guardLocalAssign(pid, nextIds);
     renderTimelineInDetail();
-    return;
+    setTimeout(() => {
+      const taskEl = document.querySelector(`.timeline-task[data-project-id="${pid}"]`);
+      if (taskEl) {
+        openTimelineActionMenu(taskEl, pid);
+      }
+    }, 100);
+    toast(conflicts.length ? "已分配（存在时间冲突）" : "已分配安装人员");
+    const worker = getWorker(wid);
+    logOperation("PROJECT_ASSIGN", p.name || "项目", `ID: ${pid}, 人员: ${worker ? worker.name : "未知"}${worker?.phone ? `(${worker.phone})` : ""}`);
+    const tlOk = await repo.setAssignedWorkers(pid, nextIds);
+    if (!tlOk) {
+      clearAssignGuard(pid);
+      toast("分配失败，已恢复为云端数据");
+      await repo.loadAll(false);
+      renderTimelineInDetail();
+      return;
+    }
+    confirmLocalAssign(pid);
+    const patchOk = await repo.patchProject(pid, { workerChangeHistory, actionLogs });
+    if (patchOk === false) { clearAssignGuard(pid); return; }
+    repo.loadAll().then(() => renderTimelineInDetail()).catch((e) => console.warn("时间轴分配后台同步失败：", e));
+  } finally {
+    unlockAction(lockKey);
   }
-  confirmLocalAssign(pid);
-  repo.loadAll().then(() => renderTimelineInDetail()).catch((e) => console.warn("时间轴分配后台同步失败：", e));
 }
 
-/* 时间线快速移除安装人员 */
+/* 时间线快速移除安装人员：与正规入口共用记录口径 + 完工闸/防重闸 */
 async function timelineUnassignWorker(pid, wid) {
-  const p = getProject(pid);
-  if (!p) return;
-  /* 方案A：时间线移除同样锁定分成份额（移除前口径计算，详见 unassignWorker 内注释） */
-  let lockedCustom = null;
+  const lockKey = `timelineUnassignWorker:${pid}:${wid}`;
+  if (!lockAction(lockKey)) { toast("操作处理中，请勿重复点击"); return; }
   try {
-    const allocPre = resolveCommissionAlloc(p);
-    const itPre = allocPre.items.find((i) => i.workerId === wid && !i.removed);
-    if (itPre && allocPre.pool > 0 && itPre.amount > 0) {
-      const worker = getWorker(wid);
-      const lockedRatio = Math.round((itPre.amount / allocPre.pool) * 10000) / 100;
-      lockedCustom = (Array.isArray(p.commissionCustom) ? p.commissionCustom : [])
-        .filter((c) => c && !(c.locked && c.workerId === wid));
-      lockedCustom.push({
+    const p = getProject(pid);
+    if (!p) return;
+    if (isCompleted(p)) { toast("项目已完工，不允许移除人员"); return; }
+    const assigned = p.assignedWorkerIds || [];
+    if (!assigned.includes(wid)) { toast("该人员已不在施工列表中"); return; }
+    const now = new Date();
+    const nowStr = now.toISOString();
+    const prev = (p.workerChangeHistory || []).filter((ch) => ch.workerId === wid).pop();
+    const alreadyUnassigned = !!(prev && prev.action === "unassign");
+    /* 与正规入口 unassignWorker 同口径：施工中移除先按在场时段结算自动工时并落袋，
+       再据此判定施工证据与分成占比——不落袋就没有工时证据，干过活的人反而分不到。 */
+    let autoHours = 0;
+    if (p.status === STATUS.WORKING && p.startedAt && !alreadyUnassigned) {
+      const periods = buildWorkerPeriods(p, wid);
+      autoHours = Math.round(calcWorkerRealtimeHours(p, wid, periods) * 10) / 10;
+    }
+    const remWorker = getWorker(wid);
+    if (autoHours > 0) {
+      const workLog = {
+        id: 'log_' + Date.now() + '_' + wid,
+        projectId: pid,
         workerId: wid,
-        workerName: worker ? worker.name : "未知",
-        ratio: lockedRatio,
-        locked: true,
-        removedAt: new Date().toISOString(),
-      });
-      p.commissionCustom = lockedCustom;
+        workerName: remWorker ? remWorker.name : "未知",
+        hours: autoHours,
+        date: dateKey(now),
+        note: `自动·移除 ${fmtTime(p.startedAt)}-${fmtTime(nowStr)} · ${autoHours}h`,
+        level: "中级",
+        workType: "",
+        isOutsourced: false,
+        auto: true,
+        createdAt: nowStr
+      };
+      // 与正规入口一致：云端落袋工时，本地不写 workLogs（避免 ratio 重复计入 autoHours）
+      await repo.addWorkLog(pid, workLog);
     }
-  } catch (eLock) { console.warn("时间线移除锁定分成份额失败：", eLock); }
-  const next = (p.assignedWorkerIds || []).filter((x) => x !== wid);
-  const tlP = getProject(pid);
-  if (tlP) tlP.assignedWorkerIds = next;
-  guardLocalAssign(pid, next);
-  renderTimelineInDetail();
-  setTimeout(() => {
-    const taskEl = document.querySelector(`.timeline-task[data-project-id="${pid}"]`);
-    if (taskEl) {
-      openTimelineActionMenu(taskEl, pid);
+    /* 方案A：时间线移除同样锁定分成份额（移除前口径计算，详见 unassignWorker 内注释）。
+       2026-12-01：未施工（无自动工时、无考勤）移除不锁定；占比按实际出勤工时算。 */
+    let lockedCustom = null;
+    try {
+      if (workerHasWorkEvidence(p, wid, autoHours)) {
+        const allocPre = resolveCommissionAlloc(p);
+        const itPre = allocPre.items.find((i) => i.workerId === wid && !i.removed);
+        if (itPre && allocPre.pool > 0 && itPre.amount > 0) {
+          const lockedRatio = removedWorkerHoursRatio(p, wid, autoHours);
+          lockedCustom = (Array.isArray(p.commissionCustom) ? p.commissionCustom : [])
+            .filter((c) => c && !(c.locked && c.workerId === wid));
+          lockedCustom.push({
+            workerId: wid,
+            workerName: remWorker ? remWorker.name : "未知",
+            ratio: lockedRatio,
+            locked: true,
+            removedAt: nowStr,
+          });
+          p.commissionCustom = lockedCustom;
+        }
+      }
+    } catch (eLock) { console.warn("时间线移除锁定分成份额失败：", eLock); }
+    const { workerChangeHistory, actionLogs } = buildUnassignHistory(p, wid, autoHours, nowStr);
+    const next = assigned.filter((x) => x !== wid);
+    const tlP = getProject(pid);
+    if (tlP) {
+      tlP.assignedWorkerIds = next;
+      tlP.workerChangeHistory = workerChangeHistory;
+      tlP.actionLogs = actionLogs;
     }
-  }, 100);
-  toast("已移除人员");
-  const tlOk = await repo.setAssignedWorkers(pid, next);
-  if (!tlOk) {
-    clearAssignGuard(pid);
-    toast("移除失败，已恢复为云端数据");
-    await repo.loadAll(false);
+    guardLocalAssign(pid, next);
     renderTimelineInDetail();
-    return;
+    setTimeout(() => {
+      const taskEl = document.querySelector(`.timeline-task[data-project-id="${pid}"]`);
+      if (taskEl) {
+        openTimelineActionMenu(taskEl, pid);
+      }
+    }, 100);
+    toast(autoHours > 0 ? `已移除，自动记录 ${autoHours} 工时` : "已移除人员");
+    const worker = remWorker;
+    logOperation("PROJECT_UNASSIGN", p.name || "项目", `ID: ${pid}, 人员: ${worker ? worker.name : "未知"}${worker?.phone ? `(${worker.phone})` : ""}${autoHours > 0 ? `, 自动记录工时: ${autoHours}` : ""}`);
+    const tlOk = await repo.setAssignedWorkers(pid, next);
+    if (!tlOk) {
+      clearAssignGuard(pid);
+      toast("移除失败，已恢复为云端数据");
+      await repo.loadAll(false);
+      renderTimelineInDetail();
+      return;
+    }
+    confirmLocalAssign(pid);
+    const patchPayload = { workerChangeHistory, actionLogs };
+    if (lockedCustom) patchPayload.commissionCustom = lockedCustom;
+    const patchOk = await repo.patchProject(pid, patchPayload);
+    if (patchOk === false) { clearAssignGuard(pid); return; }
+    repo.loadAll().then(() => renderTimelineInDetail()).catch((e) => console.warn("时间轴移除后台同步失败：", e));
+  } finally {
+    unlockAction(lockKey);
   }
-  confirmLocalAssign(pid);
-  if (lockedCustom) {
-    repo.patchProject(pid, { commissionCustom: lockedCustom }).catch((e) => console.warn("时间线移除同步分成锁定失败：", e));
-  }
-  repo.loadAll().then(() => renderTimelineInDetail()).catch((e) => console.warn("时间轴移除后台同步失败：", e));
 }
 
 async function timelineAddOutsourcedWorker(pid, name) {
@@ -33395,9 +33556,9 @@ if ("serviceWorker" in navigator && window.location.protocol !== "file:") {
   }, true);
 
   // 当前前端版本号，由 release.js 按源文件内容自动计算并与 sw.js 的 VERSION 保持同步。
-  const APP_VERSION = "v6c4c30a1";
+  const APP_VERSION = "vac9f1e1d";
   // 展示用发布序号（每次内容变化 +1）；只给界面看，缓存/更新判断仍用上面的内容指纹。
-  const BUILD_NO = 60;
+  const BUILD_NO = 63;
   // 暴露给全局（「我的」页版本块 / 关于弹窗 / 版本状态查询使用）
   window.__APP_VERSION__ = APP_VERSION;
   window.__BUILD_NO__ = BUILD_NO;

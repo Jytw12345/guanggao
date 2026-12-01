@@ -986,7 +986,7 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     return helpSrc.slice(i, helpSrc.indexOf('<div class="section" id="review">', i));
   })();
   ck('AA', '有 #estimate 章节且目录里可跳转', estSec.length > 4000 && /<li><a href="#estimate">施工费测算<\/a><\/li>/.test(helpSrc));
-  ck('AA', '说明书版本号已升到 v3.57', helpSrc.includes("使用说明书 v3.57"));
+  ck('AA', '说明书版本号已升到 v3.58', helpSrc.includes("使用说明书 v3.58"));
   ck('AA', '小节覆盖三步 / 明细 / 门头 / 填入 / 参数 / 反推 / 常见问题',
     ['三步出报价', '施工项清单的三种行', '门头：配方与工艺增项', '一键填入工程金额', '参数与单价（管理员）', '反推工时', '常见问题'].every((k) => estSec.includes(k)));
   ck('AA', '写明「测算不改金额链」与包工包料扣项', estSec.includes('测算不改金额链') && estSec.includes('材料费（测算）'));
@@ -1004,8 +1004,8 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
   // 起因 2026-11-22：说明书在 iframe 里一滚到底、回不去目录/系统；用户又问
   // 「自定义施工项是不是只能显示在自定义区，不能加进内置定额项」。
   console.log('\n=== AB. 帮助页导航 / 施工项存入定额库 ===');
-  ck('AB', '说明书版本升到 v3.57（顶部与页脚一致）',
-    helpSrc.includes("使用说明书 v3.57") && helpSrc.includes("文档版本：v3.57"));
+  ck('AB', '说明书版本升到 v3.58（顶部与页脚一致）',
+    helpSrc.includes("使用说明书 v3.58") && helpSrc.includes("文档版本：v3.58"));
   ck('AB', 'sticky 导航条：章节下拉 / 目录 / 上下节 / 顶部 / 返回系统',
     /\.help-nav \{[^}]*position: sticky/.test(helpSrc)
     && ['id="helpJump"', 'helpGoToc()', 'helpStep(-1)', 'helpStep(1)', 'helpGoTop()', 'helpBack()'].every((k) => helpSrc.includes(k)));
@@ -3733,6 +3733,399 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     ck('CJ', '显式固定项写入 perms、纯继承项不写（与默认相同时）',
       savedPerms.a === true && !Object.prototype.hasOwnProperty.call(savedPerms, "b"),
       JSON.stringify(savedPerms));
+  }
+
+  // ---------- CK. 未施工就移除不该锁定分成 ----------
+  {
+    ck('CK', '两条移除路径与读取层都走施工证据校验',
+      appSrc.includes('function workerHasWorkEvidence(p, wid, autoHours)')
+      && appSrc.includes('if (!workerHasWorkEvidence(p, c.workerId, 0)) return;')
+      && appSrc.includes('if (workerHasWorkEvidence(p, wid, autoHours)) {'));
+
+    const evSrc = appSrc.slice(
+      appSrc.indexOf('function workerHasWorkEvidence(p, wid, autoHours)'),
+      appSrc.indexOf('/* 已移除工人的锁定份额项'));
+    const evCtx = { console };
+    vm.createContext(evCtx);
+    vm.runInContext(evSrc, evCtx);
+    const EV = (p, wid, h) => vm.runInContext(
+      'workerHasWorkEvidence(' + JSON.stringify(p) + ',' + JSON.stringify(wid) + ',' + h + ')', evCtx);
+    ck('CK', '无工时无自动工时 → 无施工证据', EV({}, 'w1', 0) === false);
+    ck('CK', '自动工时>0 → 有施工证据', EV({}, 'w1', 0.5) === true);
+    ck('CK', '该工人有考勤工时 → 有施工证据',
+      EV({ workLogs: [{ workerId: 'w1', hours: 2 }] }, 'w1', 0) === true);
+    ck('CK', '只有别人的考勤工时 → 无施工证据',
+      EV({ workLogs: [{ workerId: 'w2', hours: 2 }] }, 'w1', 0) === false);
+    ck('CK', '0 小时考勤不算施工证据',
+      EV({ workLogs: [{ workerId: 'w1', hours: 0 }] }, 'w1', 0) === false);
+
+    const lockSrc = appSrc.slice(
+      appSrc.indexOf('function commissionLockedEntries(p)'),
+      appSrc.indexOf('// 解析某项目的工人分成明细'));
+    const lockCtx = { console, getCommissionPool: () => 1000, getWorker: (id) => ({ id, name: '工人' + id }) };
+    vm.createContext(lockCtx);
+    vm.runInContext(evSrc, lockCtx);
+    vm.runInContext(lockSrc, lockCtx);
+    const lockedCustom = [{ workerId: 'w1', workerName: '张', ratio: 50, locked: true, removedAt: '2026-01-01' }];
+    vm.runInContext('var pNoWork = ' + JSON.stringify({ assignedWorkerIds: [], commissionCustom: lockedCustom }) + ';', lockCtx);
+    vm.runInContext('var pHasWork = ' + JSON.stringify({ assignedWorkerIds: [], commissionCustom: lockedCustom, workLogs: [{ workerId: 'w1', hours: 3 }] }) + ';', lockCtx);
+    const L = (v) => vm.runInContext(v, lockCtx);
+    ck('CK', '历史错误锁定（无施工）读取时自动失效',
+      L('commissionLockedEntries(pNoWork).length') === 0);
+    ck('CK', '确实施工过的锁定仍保留且金额正确',
+      L('commissionLockedEntries(pHasWork).length') === 1 && L('commissionLockedEntries(pHasWork)[0].amount') === 500);
+  }
+
+  // ---------- CL. 单天「施工中途移除」按出勤工时动态分池 ----------
+  {
+    ck('CL', '单天按工时分已接线（判定+移除名单+动态占比+面板文案）',
+      appSrc.includes('function hasMultiDayAttendance(p)')
+      && appSrc.includes('function commissionRemovedWorkerIds(p)')
+      && appSrc.includes('const hoursSum = relevantIds.reduce')
+      && appSrc.includes('已移除·工时 ${it.ratio}%')
+      && appSrc.includes('已移除人员按出勤工时分走'));
+
+    // 加载完整分配链：证据 → 单/多天判定 → 移除名单 → 旧锁定 → 分配
+    const src = [
+      appSrc.slice(appSrc.indexOf('function workerHasWorkEvidence(p, wid, autoHours)'), appSrc.indexOf('/* 已移除工人的锁定份额项')),
+      appSrc.slice(appSrc.indexOf('function hasMultiDayAttendance(p)'), appSrc.indexOf('// 解析某项目的工人分成明细')),
+      appSrc.slice(appSrc.indexOf('function resolveCommissionAlloc(p)'), appSrc.indexOf('/* 每日分成占比')),
+    ].join('\n');
+    const split = (total, weights) => {
+      const sum = weights.reduce((a, b) => a + b, 0);
+      if (sum <= 0) return weights.map(() => Math.round(total / weights.length));
+      const exact = weights.map((w) => total * w / sum);
+      const base = exact.map(Math.floor);
+      let rest = total - base.reduce((a, b) => a + b, 0);
+      const order = exact.map((v, i) => ({ i, f: v - base[i] })).sort((a, b) => b.f - a.f);
+      for (let k = 0; k < order.length && rest > 0; k++, rest--) base[order[k].i]++;
+      return base;
+    };
+    const c = {
+      console, Math, Number, Array, Object, Set, String,
+      getWorker: (id) => ({ id, name: ({ w1: '张', w2: '李', w3: '王' })[id] || id }),
+      getCommissionPool: (p) => p._pool || 750,
+      splitCentsByWeights: split,
+    };
+    vm.createContext(c);
+    vm.runInContext(src, c);
+    const alloc = (p) => vm.runInContext('resolveCommissionAlloc(' + JSON.stringify(p) + ')', c);
+    const mkBase = (pool) => ({
+      assignedWorkerIds: ['w2', 'w3'], _pool: pool,
+      commissionCustom: [{ workerId: 'w1', workerName: '张', ratio: 33.3, locked: true, removedAt: '2026-01-01' }],
+      workLogs: [
+        { workerId: 'w1', hours: 2, date: 'd1' },
+        { workerId: 'w2', hours: 3, date: 'd1' },
+        { workerId: 'w3', hours: 5, date: 'd1' },
+      ],
+    });
+
+    const a1 = alloc(mkBase(750));
+    const z1 = a1.items.find((i) => i.workerId === 'w1');
+    ck('CL', '单天：已移除按工时占比分（2÷10=20% → ¥150），非冻结比例',
+      z1 && z1.removed === true && z1.ratio === 20 && z1.amount === 150, JSON.stringify(z1));
+
+    const a2 = alloc(mkBase(1500));
+    const z2 = a2.items.find((i) => i.workerId === 'w1');
+    ck('CL', '工程金额翻倍：已移除按新池×同占比=¥300（动态，非固定金额）',
+      z2 && z2.ratio === 20 && z2.amount === 300, JSON.stringify(z2));
+
+    const noWork = mkBase(750);
+    noWork.workLogs = noWork.workLogs.filter((l) => l.workerId !== 'w1');
+    const a3 = alloc(noWork);
+    ck('CL', '已移除无工时证据 → 不占池（在场2人均分 ¥375）',
+      !a3.items.some((i) => i.workerId === 'w1')
+      && a3.items.length === 2 && a3.items.every((i) => i.amount === 375), JSON.stringify(a3.items));
+
+    const multi = mkBase(750);
+    multi.workLogs = [
+      { workerId: 'w1', hours: 2, date: 'd1' },
+      { workerId: 'w2', hours: 3, date: 'd2' },
+      { workerId: 'w3', hours: 5, date: 'd3' },
+    ];
+    const a4 = alloc(multi);
+    const z4 = a4.items.find((i) => i.workerId === 'w1');
+    ck('CL', '多天项目：单天函数保持旧冻结口径（33.3% → ¥249.75），不受本次改动',
+      z4 && z4.ratio === 33.3 && Math.abs(z4.amount - 249.75) < 0.01, JSON.stringify(z4));
+
+    ck('CL', '金额模式保存校验改用内核 removed 金额（与面板/分配同口径）',
+      /resolveCommissionAlloc\(p\)\.items[\s\S]{0,200}filter\(\(it\) => it\.removed\)/.test(appSrc));
+  }
+
+  // ---------- CM. 时间线两个入口：操作历史 + 完工闸/防重闸 ----------
+  {
+    const tlAssignSrc = slice('async function timelineQuickAssignWorker(pid, wid) {', '/* 时间线快速移除安装人员');
+    const tlUnassignSrc = slice('async function timelineUnassignWorker(pid, wid) {', 'async function timelineAddOutsourcedWorker');
+    ck('CM', '时间线分配补齐记录/完工闸/防重闸/审计日志/持久化',
+      /lockAction\(lockKey\)/.test(tlAssignSrc)
+      && /isCompleted\(p\)/.test(tlAssignSrc)
+      && /buildAssignHistory\(p, wid\)/.test(tlAssignSrc)
+      && /logOperation\("PROJECT_ASSIGN"/.test(tlAssignSrc)
+      && /repo\.patchProject\(pid, \{ workerChangeHistory, actionLogs \}\)/.test(tlAssignSrc)
+      && /unlockAction\(lockKey\)/.test(tlAssignSrc));
+    ck('CM', '时间线移除补齐记录/完工闸/防重闸/审计日志/持久化',
+      /lockAction\(lockKey\)/.test(tlUnassignSrc)
+      && /isCompleted\(p\)/.test(tlUnassignSrc)
+      && /buildUnassignHistory\(p, wid, autoHours, nowStr\)/.test(tlUnassignSrc)
+      && /logOperation\("PROJECT_UNASSIGN"/.test(tlUnassignSrc)
+      && /patchPayload = \{ workerChangeHistory, actionLogs \}/.test(tlUnassignSrc)
+      && /if \(lockedCustom\) patchPayload\.commissionCustom = lockedCustom/.test(tlUnassignSrc)
+      && /unlockAction\(lockKey\)/.test(tlUnassignSrc));
+    ck('CM', '正规 assign/unassign 也改为共用记录入口（不会两边漂移）',
+      (appSrc.match(/buildAssignHistory\(p, wid\)/g) || []).length === 3
+      && (appSrc.match(/buildUnassignHistory\(p, wid,/g) || []).length === 3);
+
+    // 统一记录入口：真实函数切片运行时验证
+    const histSrc = appSrc.slice(
+      appSrc.indexOf('function buildAssignHistory(p, wid) {'),
+      appSrc.indexOf('async function assignWorker(pid) {'));
+    const tlSrc = appSrc.slice(
+      appSrc.indexOf('/* 时间线快速分配安装人员'),
+      appSrc.indexOf('async function timelineAddOutsourcedWorker'));
+    const hc = {
+      console, Date,
+      getWorker: (id) => ({ id, name: '张', phone: '1380000' }),
+      currentProfile: { name: '管理员', role: 'admin' },
+      currentUser: null,
+    };
+    vm.createContext(hc);
+    vm.runInContext(histSrc, hc);
+    const H = (expr) => vm.runInContext(expr, hc);
+    const a1 = H('buildAssignHistory({accumulatedWorkHours:8}, "w1")');
+    ck('CM', '分配记录含姓名/电话/操作人',
+      a1.workerChangeHistory.length === 1 && a1.workerChangeHistory[0].action === 'assign'
+      && a1.workerChangeHistory[0].workerName === '张' && a1.workerChangeHistory[0].workerPhone === '1380000'
+      && a1.actionLogs.length === 1 && a1.actionLogs[0].description === '分配安装人员：张'
+      && a1.actionLogs[0].operator === '管理员', JSON.stringify(a1));
+    const a2 = H('buildAssignHistory(' + JSON.stringify(a1) + ', "w1")');
+    ck('CM', '重复分配不重复写历史', a2.workerChangeHistory.length === 1 && a2.actionLogs.length === 1);
+    const u1 = H('buildUnassignHistory(' + JSON.stringify({ accumulatedWorkHours: 8, ...a1 }) + ', "w1", 0, "2026-12-01T09:00:00.000Z")');
+    ck('CM', '时间线口径：autoHours:null + 累计工时，文案不带自动工时',
+      u1.workerChangeHistory.length === 2 && u1.workerChangeHistory[1].action === 'unassign'
+      && u1.workerChangeHistory[1].autoHours === null
+      && u1.workerChangeHistory[1].accumulatedWorkHoursAtRemoval === 8
+      && u1.actionLogs[1].description === '移除安装人员：张', JSON.stringify(u1.actionLogs));
+    const u2 = H('buildUnassignHistory(' + JSON.stringify(u1) + ', "w1", 0, "2026-12-01T09:01:00.000Z")');
+    ck('CM', '重复移除不重复写历史', u2.workerChangeHistory.length === 2 && u2.actionLogs.length === 2);
+    const u3 = H('buildUnassignHistory({accumulatedWorkHours:8}, "w1", 2.5, "2026-12-01T09:00:00.000Z")');
+    ck('CM', '正规入口自动工时仍写入历史与文案（未被统一入口抹掉）',
+      u3.workerChangeHistory[0].autoHours === 2.5
+      && u3.actionLogs[0].description === '移除安装人员：张，自动记录工时 2.5 小时', JSON.stringify(u3.actionLogs));
+
+    // 时间线入口：真实函数切片 + 最小 mock，验证闸门与持久化
+    const locks = new Set();
+    const ops = [], patched = [], toasts = [];
+    const tlCtx = {
+      console, Math, Date, JSON, Set, currentProfile: hc.currentProfile, currentUser: null,
+      proj: null, toasts, ops, patched, locks, __evidence: false, __alloc: null, __autoHours: 0,
+      STATUS: { WORKING: '施工中', DONE: '完工' },
+      buildWorkerPeriods: () => [], calcWorkerRealtimeHours: () => tlCtx.__autoHours,
+      dateKey: () => '2026-12-01', fmtTime: () => '08:00',
+      removedWorkerHoursRatio: () => 33.3,
+      lockAction: (k) => { if (locks.has(k)) return false; locks.add(k); return true; },
+      unlockAction: (k) => locks.delete(k),
+      getProject: () => tlCtx.proj,
+      getWorker: (id) => ({ id, name: '张', phone: '138' }),
+      isCompleted: (p) => !!p.completed,
+      projectStart: () => new Date('2026-12-01T08:00:00'),
+      projectEnd: () => new Date('2026-12-01T10:00:00'),
+      getProjectLeaveConflict: () => null, isLeaveConflict: () => false, formatLeaveTime: () => '',
+      assignConflicts: () => [], fmtTimeRange: () => '', confirmDialog: async () => true,
+      guardLocalAssign: () => {}, clearAssignGuard: () => {}, confirmLocalAssign: () => {},
+      renderTimelineInDetail: () => {},
+      document: { getElementById: () => null, querySelector: () => null },
+      setTimeout: () => 0,
+      toast: (m) => toasts.push(m),
+      logOperation: (t, target, detail) => ops.push([t, target, detail]),
+      repo: {
+        setAssignedWorkers: async () => true,
+        patchProject: async (id, payload) => { patched.push(payload); return undefined; },
+        loadAll: async () => {},
+        addWorkLog: async (pid, log) => { (tlCtx.addedLogs = tlCtx.addedLogs || []).push(log); },
+      },
+      workerHasWorkEvidence: () => !!tlCtx.__evidence,
+      resolveCommissionAlloc: () => tlCtx.__alloc || { items: [], pool: 0 },
+    };
+    vm.createContext(tlCtx);
+    vm.runInContext(histSrc, tlCtx);
+    vm.runInContext(tlSrc, tlCtx);
+    const TL = (expr) => vm.runInContext(expr, tlCtx);
+    const fresh = () => ({ id: 'p1', name: '测试项目', assignedWorkerIds: [], workerChangeHistory: [], actionLogs: [] });
+
+    tlCtx.proj = { ...fresh(), completed: true };
+    await TL('timelineQuickAssignWorker("p1","w1")');
+    ck('CM', '完工项目阻止时间线分配', toasts.pop() === '项目已完工，不允许再分配人员'
+      && patched.length === 0 && tlCtx.proj.assignedWorkerIds.length === 0);
+    tlCtx.proj = { ...fresh(), completed: true, assignedWorkerIds: ['w1'] };
+    await TL('timelineUnassignWorker("p1","w1")');
+    ck('CM', '完工项目阻止时间线移除', toasts.pop() === '项目已完工，不允许移除人员'
+      && patched.length === 0 && tlCtx.proj.assignedWorkerIds.length === 1);
+
+    tlCtx.proj = fresh();
+    locks.add('timelineAssignWorker:p1:w1');
+    await TL('timelineQuickAssignWorker("p1","w1")');
+    ck('CM', '重复点击分配被防重闸拦下', toasts.pop() === '操作处理中，请勿重复点击' && patched.length === 0);
+    locks.clear();
+    tlCtx.proj = { ...fresh(), assignedWorkerIds: ['w1'] };
+    locks.add('timelineUnassignWorker:p1:w1');
+    await TL('timelineUnassignWorker("p1","w1")');
+    ck('CM', '重复点击移除被防重闸拦下', toasts.pop() === '操作处理中，请勿重复点击' && patched.length === 0);
+    locks.clear();
+
+    tlCtx.proj = fresh();
+    toasts.length = ops.length = patched.length = 0;
+    await TL('timelineQuickAssignWorker("p1","w1")');
+    ck('CM', '时间线分配：历史/审计日志随 patch 持久化',
+      tlCtx.proj.assignedWorkerIds.length === 1
+      && tlCtx.proj.workerChangeHistory[0] && tlCtx.proj.workerChangeHistory[0].action === 'assign'
+      && tlCtx.proj.actionLogs[0] && tlCtx.proj.actionLogs[0].description === '分配安装人员：张'
+      && ops[0] && ops[0][0] === 'PROJECT_ASSIGN'
+      && patched[0] && patched[0].workerChangeHistory.length === 1 && patched[0].actionLogs.length === 1,
+      JSON.stringify(patched));
+
+    toasts.length = ops.length = patched.length = 0;
+    await TL('timelineUnassignWorker("p1","w1")');
+    ck('CM', '时间线移除：历史/审计日志随 patch 持久化（未施工不带分成锁定）',
+      tlCtx.proj.assignedWorkerIds.length === 0
+      && tlCtx.proj.workerChangeHistory[1] && tlCtx.proj.workerChangeHistory[1].action === 'unassign'
+      && tlCtx.proj.workerChangeHistory[1].autoHours === null
+      && ops[0] && ops[0][0] === 'PROJECT_UNASSIGN'
+      && patched[0] && patched[0].workerChangeHistory.length === 2 && !('commissionCustom' in patched[0]),
+      JSON.stringify(patched));
+
+    tlCtx.proj = { ...fresh(), assignedWorkerIds: ['w1'] };
+    tlCtx.__evidence = true;
+    tlCtx.__alloc = { pool: 1000, items: [{ workerId: 'w1', amount: 300, removed: false }] };
+    patched.length = 0;
+    await TL('timelineUnassignWorker("p1","w1")');
+    ck('CM', '有施工证据时分成锁定与历史合并到同一次 patch',
+      !!patched[0] && !!patched[0].commissionCustom && patched[0].commissionCustom[0].ratio === 33.3
+      && patched[0].workerChangeHistory.length === 1, JSON.stringify(patched));
+    tlCtx.__evidence = false; tlCtx.__alloc = null;
+
+    tlCtx.proj = fresh();
+    toasts.length = patched.length = 0;
+    await TL('timelineUnassignWorker("p1","w1")');
+    ck('CM', '移除不在名单的人员被挡下', toasts.pop() === '该人员已不在施工列表中' && patched.length === 0);
+  }
+
+  // ---------- CN. 施工中移除落袋工时 + locked.ratio 按工时占比 ----------
+  {
+    ck('CN', '两条移除路径写入 locked.ratio 都改用按工时占比函数',
+      (appSrc.match(/removedWorkerHoursRatio\(p, wid, autoHours\)/g) || []).length === 3
+      && appSrc.includes('// 落库比例按实际出勤工时算（干一半就记一半占比）')
+      && appSrc.includes('workerHasWorkEvidence(p, wid, autoHours))'));
+
+    // 按工时占比函数：真实切片
+    const ratioSrc = appSrc.slice(
+      appSrc.indexOf('function workerHasWorkEvidence(p, wid, autoHours)'),
+      appSrc.indexOf('// 解析某项目的工人分成明细'));
+    const rc = {
+      console, Math, Number, String,
+      commissionRemovedWorkerIds: (p) => {
+        const assigned = p.assignedWorkerIds || [];
+        return (p.commissionCustom || []).filter((c) => c && c.locked && c.workerId
+          && !assigned.includes(c.workerId)).map((c) => c.workerId);
+      },
+    };
+    vm.createContext(rc);
+    vm.runInContext(ratioSrc, rc);
+    const R = (p, wid, h) => vm.runInContext(
+      'removedWorkerHoursRatio(' + JSON.stringify(p) + ',' + JSON.stringify(wid) + ',' + h + ')', rc);
+    // 在场李8h + 移除张4h（刚结算未落本地）→ 4/(8+4)=33.3%
+    ck('CN', '干一半按 4/(8+4)=33.3%，不是均分 50%',
+      R({ assignedWorkerIds: ['w2'], workLogs: [{ workerId: 'w2', hours: 8 }] }, 'w1', 4) === 33.3,
+      String(R({ assignedWorkerIds: ['w2'], workLogs: [{ workerId: 'w2', hours: 8 }] }, 'w1', 4)));
+    // 张已落袋 4h、李 8h → 同口径
+    ck('CN', '已落袋工时同样按占比算',
+      R({ assignedWorkerIds: ['w1', 'w2'], workLogs: [{ workerId: 'w1', hours: 4 }, { workerId: 'w2', hours: 8 }] }, 'w1', 0) === 33.3);
+    ck('CN', '在场+另一已移除一并计入分母',
+      R({ assignedWorkerIds: ['w3'], workLogs: [{ workerId: 'w3', hours: 6 }, { workerId: 'w2', hours: 6 }],
+        commissionCustom: [{ locked: true, workerId: 'w2' }] }, 'w1', 4) === 25,
+      String(R({ assignedWorkerIds: ['w3'], workLogs: [{ workerId: 'w3', hours: 6 }, { workerId: 'w2', hours: 6 }],
+        commissionCustom: [{ locked: true, workerId: 'w2' }] }, 'w1', 4)));
+    ck('CN', '全员无工时兜底按人数均分',
+      R({ assignedWorkerIds: ['w2'], workLogs: [] }, 'w1', 0) === 50);
+
+    // 时间线施工中移除：真实函数切片 + mock，验证落袋与证据链
+    const locks2 = new Set(), logs2 = [], patched2 = [], toasts2 = [];
+    const t2 = {
+      console, Math, Date, JSON, Set,
+      currentProfile: null, currentUser: null,
+      proj: null, locks: locks2, addedLogs: logs2, patched: patched2, toasts: toasts2,
+      __evidenceFromAuto: true,
+      STATUS: { WORKING: '施工中', DONE: '完工' },
+      lockAction: (k) => { if (locks2.has(k)) return false; locks2.add(k); return true; },
+      unlockAction: (k) => locks2.delete(k),
+      getProject: () => t2.proj,
+      getWorker: (id) => ({ id, name: '张', phone: '138' }),
+      isCompleted: () => false,
+      projectStart: () => new Date('2026-12-01T08:00:00'),
+      projectEnd: () => new Date('2026-12-01T10:00:00'),
+      getProjectLeaveConflict: () => null, isLeaveConflict: () => false, formatLeaveTime: () => '',
+      assignConflicts: () => [], fmtTimeRange: () => '', confirmDialog: async () => true,
+      guardLocalAssign: () => {}, clearAssignGuard: () => {}, confirmLocalAssign: () => {},
+      renderTimelineInDetail: () => {},
+      document: { getElementById: () => null, querySelector: () => null },
+      setTimeout: () => 0,
+      toast: (m) => toasts2.push(m),
+      logOperation: () => {},
+      buildWorkerPeriods: () => [{ start: '08:00', end: '09:00' }],
+      calcWorkerRealtimeHours: () => 4,
+      dateKey: () => '2026-12-01', fmtTime: () => '08:00',
+      // 用真实证据函数：autoHours=4 → 有证据；仅本地补的 workLog 也能证明
+      workerHasWorkEvidence: (p, wid, autoHours) => (Number(autoHours) || 0) > 0
+        || ((p && p.workLogs) || []).some((l) => l.workerId === wid && (Number(l.hours) || 0) > 0),
+      resolveCommissionAlloc: () => ({ pool: 1200, items: [{ workerId: 'w1', amount: 400, removed: false }] }),
+      removedWorkerHoursRatio: (p, wid, h) => R(p, wid, h),
+      repo: {
+        setAssignedWorkers: async () => true,
+        patchProject: async (id, payload) => { t2.patched.push(payload); return undefined; },
+        loadAll: async () => {},
+        addWorkLog: async (pid, log) => { t2.addedLogs.push(log); },
+      },
+    };
+    const histSrc2 = appSrc.slice(
+      appSrc.indexOf('function buildAssignHistory(p, wid) {'),
+      appSrc.indexOf('async function assignWorker(pid) {'));
+    const tlSrc2 = appSrc.slice(
+      appSrc.indexOf('/* 时间线快速分配安装人员'),
+      appSrc.indexOf('async function timelineAddOutsourcedWorker'));
+    vm.createContext(t2);
+    vm.runInContext(histSrc2, t2);
+    vm.runInContext(tlSrc2, t2);
+    const T2 = (expr) => vm.runInContext(expr, t2);
+    t2.proj = {
+      id: 'p1', name: '施工中项目', status: '施工中', startedAt: '2026-12-01T08:00:00',
+      assignedWorkerIds: ['w1', 'w2'], workerChangeHistory: [], actionLogs: [],
+      workLogs: [{ workerId: 'w2', hours: 8, date: '2026-12-01' }], commissionCustom: [],
+    };
+    await T2('timelineUnassignWorker("p1","w1")');
+    ck('CN', '时间线施工中移除落袋自动工时（4h）并写云端',
+      logs2.length === 1 && logs2[0].workerId === 'w1' && logs2[0].hours === 4
+      && /自动·移除/.test(logs2[0].note), JSON.stringify(logs2));
+    ck('CN', '与正规入口一致：工时只落云端、不写本地 workLogs（占比靠 autoHours 参数）',
+      t2.proj.workLogs.filter((l) => l.workerId === 'w1' && l.hours === 4).length === 0);
+    ck('CN', '锁定比例按工时占比 4/(8+4)=33.3%（非均分 50%）',
+      !!patched2[0] && patched2[0].commissionCustom[0].ratio === 33.3,
+      JSON.stringify(patched2[0] && patched2[0].commissionCustom));
+    ck('CN', '自动工时写进移除历史与操作日志',
+      patched2[0].workerChangeHistory[0].autoHours === 4
+      && /自动记录工时 4 小时/.test(patched2[0].actionLogs[0].description),
+      JSON.stringify(patched2[0] && patched2[0].actionLogs));
+
+    // 未施工（分配纠错）从时间线移除仍不锁定、不落袋
+    const logs3 = [], patched3 = [];
+    t2.proj = {
+      id: 'p1', name: '未开工项目', status: '施工中', startedAt: null,
+      assignedWorkerIds: ['w1', 'w2'], workerChangeHistory: [], actionLogs: [],
+      workLogs: [{ workerId: 'w2', hours: 0 }], commissionCustom: [],
+    };
+    t2.addedLogs = logs3; t2.patched = patched3; toasts2.length = 0;
+    await T2('timelineUnassignWorker("p1","w1")');
+    ck('CN', '未施工移除仍不落袋、不锁定分成',
+      logs3.length === 0 && !patched3[0].commissionCustom && !patched3[0].workerChangeHistory[0].autoHours,
+      JSON.stringify([logs3, patched3[0]]));
   }
 
   console.log(`\n=== 汇总：${PASS} 通过 / ${FAIL} 失败 ===`);
