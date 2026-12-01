@@ -3620,6 +3620,121 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       JSON.stringify(copied));
   }
 
+  // ===== CH：改密弹窗密码显隐 + 错误提示即时清除（2026-12-01）=====
+  {
+    ck('CH', '三个密码框都有显隐按钮，输入时清旧错误',
+      (appSrc.match(/class="cp-eye"/g) || []).length === 3
+      && appSrc.includes('function cpTogglePwd(btn)')
+      && appSrc.includes('id="cpCurrent"') && appSrc.includes('oninput="cpClearErr()"')
+      && /function updatePwdStrength\(\)\s*\{\s*cpClearErr\(\)/.test(appSrc));
+
+    const fnSrc = appSrc.slice(appSrc.indexOf('function cpClearErr()'), appSrc.indexOf('// 实时刷新密码强度条'));
+    const inputs = { cpCurrent: { type: "password", value: "" } };
+    const errEl = { textContent: "两次输入的新密码不一致" };
+    const btn = {
+      textContent: "👁", label: "显示密码",
+      getAttribute: (k) => k === "data-for" ? "cpCurrent" : null,
+      setAttribute: (k, v) => { if (k === "aria-label") btn.label = v; },
+    };
+    const ctx = {
+      document: { getElementById: (id) => id === "cpCurrent" ? inputs.cpCurrent : id === "cpErr" ? errEl : null },
+      console,
+    };
+    vm.createContext(ctx);
+    vm.runInContext(fnSrc, ctx);
+    vm.runInContext('cpClearErr()', ctx);
+    ck('CH', '输入时清掉残留的「不一致」提示', errEl.textContent === "");
+
+    vm.runInContext('cpTogglePwd(__btn)', Object.assign(ctx, { __btn: btn }));
+    ck('CH', '点眼睛切明文且图标变闭眼',
+      inputs.cpCurrent.type === "text" && btn.textContent === "🙈" && btn.label === "隐藏密码");
+    vm.runInContext('cpTogglePwd(__btn)', ctx);
+    ck('CH', '再点切回密文且 value 不变',
+      inputs.cpCurrent.type === "password" && btn.textContent === "👁" && btn.label === "显示密码");
+    ck('CH', '三个显隐按钮默认都是眼睛图标，且贴合输入框宽度',
+      (appSrc.match(/data-for="cp\w+" onclick="cpTogglePwd\(this\)" aria-label="显示密码">👁/g) || []).length === 3
+      && cssSrc.includes('.cp-pwd-wrap { position: relative; align-self: flex-start; }')
+      && cssSrc.includes('.cp-pwd-wrap .input { padding-right: 38px; }'));
+  }
+
+  // ---------- CI. 个人改密入口对所有云端用户可见（不再被管理员权限门槛挡住） ----------
+  {
+    const mineSrc = appSrc.slice(appSrc.indexOf('function renderMine()'), appSrc.indexOf('function renderMine()') + 12000);
+    const appSetIdx = mineSrc.indexOf('应用设置');
+    const sysMgrIdx = mineSrc.indexOf('系统管理');
+    const pwEntry = 'onclick="openChangePasswordModal(false)"';
+    const appSetBlock = appSetIdx >= 0 ? mineSrc.slice(appSetIdx, mineSrc.indexOf('应用信息', appSetIdx)) : '';
+    const sysMgrBlock = sysMgrIdx >= 0 ? mineSrc.slice(sysMgrIdx, appSetIdx) : '';
+    ck('CI', '改密入口在「应用设置」分组（所有用户可见），不在管理员「系统管理」组',
+      appSetBlock.includes(pwEntry) && !sysMgrBlock.includes(pwEntry));
+    ck('CI', '改密入口仅受云端配置限制，不受 manageAccounts/isManager 门槛',
+      /应用设置[\s\S]{0,600}openChangePasswordModal\(false\)/.test(mineSrc)
+      && !/openChangePasswordModal\(false\)[\s\S]{0,300}isManager\(\)/.test(appSetBlock));
+
+    // 顶部头像下拉菜单（index.html 静态结构，截图里用户实际点的入口）
+    const htmlSrc = require('fs').readFileSync(require('path').join(__dirname, 'index.html'), 'utf8');
+    ck('CI', '头像下拉菜单有改密入口，默认 hidden',
+      /id="menuChangePwd"[^>]*onclick="openChangePasswordModal\(false\)"/.test(htmlSrc)
+      && /id="menuChangePwd"[^>]*class="[^"]*hidden|class="[^"]*hidden[^"]*"[^>]*id="menuChangePwd"/.test(htmlSrc));
+    ck('CI', '下拉打开时仅云端且已配置才显示改密项，所有角色可见',
+      /opening[\s\S]{0,300}menuChangePwd[\s\S]{0,200}MODE === "cloud" && cloudConfigured\(\)/.test(appSrc));
+  }
+
+  // ---------- CJ. 个性权限可显式固定（解决店长单独开权限存不下来） ----------
+  {
+    ck('CJ', '权限弹窗每项带显式标记 hidden + 可点击切换 + 勾选联动',
+      appSrc.includes('id="upx_${cap}" value="${overridden ? "1" : "0"}"')
+      && appSrc.includes('onclick="togglePermExplicit(\'${cap}\')"')
+      && appSrc.includes('onchange="onPermCheck(\'${cap}\')"')
+      && appSrc.includes('function togglePermExplicit(cap)') && appSrc.includes('function onPermCheck(cap)'));
+    ck('CJ', '保存时显式标记无条件写入（即使与角色默认相同）',
+      /const forced = mark && mark\.value === "1"[\s\S]{0,160}if \(forced \|\| el\.checked !== roleDefault\) perms\[cap\] = el\.checked/.test(appSrc));
+    ck('CJ', '弹窗说明引导用显式固定实现跨门店生效',
+      appSrc.includes('把它切成「已单独设置」') && appSrc.includes('跨门店生效'));
+    ck('CJ', 'CSS 有显式标记可点击样式',
+      cssSrc.includes('.up-inherit, .up-explicit') && cssSrc.includes('cursor: pointer'));
+
+    // 运行时：切换显式标记 —— 点一下从继承变显式，再点回继承
+    const fnSrc = appSrc.slice(appSrc.indexOf('function togglePermExplicit(cap)'), appSrc.indexOf('/* 管理员为单个用户设置'));
+    const els = {
+      upx_commission: { value: "0" },
+      upn_commission: { className: "up-inherit", title: "点击显式固定", textContent: "继承角色（开）" },
+      up_commission: { checked: true },
+    };
+    const ctx = { document: { getElementById: (id) => els[id] || null } };
+    vm.createContext(ctx);
+    vm.runInContext(fnSrc, ctx);
+    vm.runInContext('togglePermExplicit("commission")', ctx);
+    ck('CJ', '点「继承角色」切成「已单独设置」（值仍是开）',
+      els.upx_commission.value === "1" && els.upn_commission.className === "up-explicit"
+      && els.upn_commission.textContent === "已单独设置（开）");
+    vm.runInContext('togglePermExplicit("commission")', ctx);
+    ck('CJ', '再点切回「继承角色」',
+      els.upx_commission.value === "0" && els.upn_commission.className === "up-inherit"
+      && els.upn_commission.textContent === "继承角色（开）");
+    vm.runInContext('onPermCheck("commission")', ctx);
+    ck('CJ', '勾选框改动后自动标记为显式',
+      els.upx_commission.value === "1" && els.upn_commission.className === "up-explicit");
+
+    // 运行时：保存判定 —— 显式标记开时，即使值与默认相同也写入 perms
+    const caps = ["a", "b"];
+    const saveEls = {
+      up_a: { checked: true }, upx_a: { value: "1" },   // 显式固定开，角色默认也是开 → 应写入
+      up_b: { checked: true }, upx_b: { value: "0" },   // 继承，角色默认开 → 不写入
+    };
+    const roleDefaults = { a: true, b: true };
+    const savedPerms = {};
+    caps.forEach((cap) => {
+      const el = saveEls["up_" + cap];
+      const mark = saveEls["upx_" + cap];
+      const forced = mark && mark.value === "1";
+      if (forced || el.checked !== roleDefaults[cap]) savedPerms[cap] = el.checked;
+    });
+    ck('CJ', '显式固定项写入 perms、纯继承项不写（与默认相同时）',
+      savedPerms.a === true && !Object.prototype.hasOwnProperty.call(savedPerms, "b"),
+      JSON.stringify(savedPerms));
+  }
+
   console.log(`\n=== 汇总：${PASS} 通过 / ${FAIL} 失败 ===`);
   if (FAIL) process.exitCode = 1;
 })().catch((e) => { console.error('运行异常：', e); process.exitCode = 1; });

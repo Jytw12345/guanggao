@@ -26800,6 +26800,38 @@ async function changeAccountStore(id, storeId) {
   toast("门店已更新");
 }
 
+/* 个性权限「显式固定」标记：即使勾选值与角色默认相同，也强制写入 user_permissions。
+   用途：店长角色默认已开分成/金额等权限，想跨门店改别店项目时，必须显式单独授予一次，
+   否则 explicitGrant=false 被门店兜底挡住。点「继承角色」文字即切换为「已单独设置」。 */
+function togglePermExplicit(cap) {
+  const mark = document.getElementById("upx_" + cap);
+  const note = document.getElementById("upn_" + cap);
+  if (!mark || !note) return;
+  const on = mark.value !== "1";
+  mark.value = on ? "1" : "0";
+  note.className = on ? "up-explicit" : "up-inherit";
+  note.title = on ? "点击改为继承角色" : "点击显式固定为当前值（即使与角色默认相同，也会跨门店生效）";
+  const cb = document.getElementById("up_" + cap);
+  const checked = cb ? cb.checked : false;
+  note.textContent = on ? `已单独设置（${checked ? "开" : "关"}）` : `继承角色（${checked ? "开" : "关"}）`;
+}
+
+/* 勾选框变动时：若改动了值，自动标记为显式；同步标记文案 */
+function onPermCheck(cap) {
+  const cb = document.getElementById("up_" + cap);
+  const mark = document.getElementById("upx_" + cap);
+  const note = document.getElementById("upn_" + cap);
+  if (!cb || !mark || !note) return;
+  if (mark.value !== "1") {
+    mark.value = "1";
+    note.className = "up-explicit";
+    note.title = "点击改为继承角色";
+    note.textContent = `已单独设置（${cb.checked ? "开" : "关"}）`;
+  } else {
+    note.textContent = `已单独设置（${cb.checked ? "开" : "关"}）`;
+  }
+}
+
 /* 管理员为单个用户设置「个性权限」：在角色默认之上单独授予/收回 */
 function openUserPermModal(id, name, role) {
   if (MODE !== "cloud") { toast("个性权限仅云端模式支持"); return; }
@@ -26812,11 +26844,12 @@ function openUserPermModal(id, name, role) {
       const overridden = Object.prototype.hasOwnProperty.call(ov, cap);
       const checked = overridden ? !!ov[cap] : roleDefault;
       const note = overridden
-        ? `<span style="color:#d97706;font-size:11px;">已单独设置（${checked ? "开" : "关"}）</span>`
-        : `<span style="color:#999;font-size:11px;">继承角色（${roleDefault ? "开" : "关"}）</span>`;
+        ? `<span id="upn_${cap}" class="up-explicit" title="点击改为继承角色" onclick="togglePermExplicit('${cap}')">已单独设置（${checked ? "开" : "关"}）</span>`
+        : `<span id="upn_${cap}" class="up-inherit" title="点击显式固定为当前值（即使与角色默认相同，也会跨门店生效）" onclick="togglePermExplicit('${cap}')">继承角色（${roleDefault ? "开" : "关"}）</span>`;
       return `<div style="display:flex;align-items:center;gap:8px;padding:6px 4px 6px 12px;border-bottom:1px solid #f2f2f2;">
-        <input type="checkbox" id="up_${cap}" ${checked ? "checked" : ""} style="width:16px;height:16px;flex:0 0 auto;" />
+        <input type="checkbox" id="up_${cap}" ${checked ? "checked" : ""} onchange="onPermCheck('${cap}')" style="width:16px;height:16px;flex:0 0 auto;" />
         <span style="flex:1;font-size:13px;">${esc(CAP_LABEL[cap])}</span>
+        <input type="hidden" id="upx_${cap}" value="${overridden ? "1" : "0"}" data-default="${roleDefault ? "1" : "0"}" />
         ${note}
       </div>`;
     }).join("")}
@@ -26825,7 +26858,8 @@ function openUserPermModal(id, name, role) {
   modal.open(`设置个性权限 · ${name || id}`, `
     <p style="font-size:12px;color:#666;margin-bottom:10px;line-height:1.6;">
       在「${ROLE_LABEL[role] || "未分配角色"}」角色的默认权限之上，单独授予或收回该用户的能力。<br/>
-      未改动的项会自动<b>继承角色默认</b>；改动的项显示「已单独设置」。
+      未改动的项<b>继承角色默认</b>；改动的项显示「已单独设置」。<br/>
+      想让某项<b>跨门店生效</b>（如店长改别店分成/金额），即使与角色默认相同，<b>点一下右侧「继承角色」文字</b>把它切成「已单独设置」即可。
     </p>
     <div style="max-height:56vh;overflow:auto;padding-right:4px;">${rows}</div>
   `, {
@@ -26843,7 +26877,10 @@ async function saveUserPerms(id, role) {
     const el = document.getElementById("up_" + cap);
     if (!el) return;
     const roleDefault = !!(rolePerms[role] && rolePerms[role][cap]);
-    if (el.checked !== roleDefault) perms[cap] = el.checked; // 仅保存与角色默认不同者
+    const mark = document.getElementById("upx_" + cap);
+    const forced = mark && mark.value === "1"; // 管理员点了「显式固定」标记
+    // 保存与角色默认不同者；或虽相同但被显式固定（用于跨门店授权，让 explicitGrant=true）
+    if (forced || el.checked !== roleDefault) perms[cap] = el.checked;
   });
   const ok = await repo.saveUserPermissions(id, perms);
   if (!ok) {
@@ -28593,12 +28630,6 @@ function renderMine() {
         <span class="mine-list-text">管理密码设置${currentProfile?.adminPasswordHash ? "" : "（未设置）"}</span>
         <span class="mine-list-arrow">›</span>
       </div>` : ""}
-      ${MODE === "cloud" && cloudConfigured() ? `
-      <div class="mine-list-item" onclick="openChangePasswordModal(false)">
-        <div class="mine-list-icon" style="background:#eff6ff;color:#2563eb">🔑</div>
-        <span class="mine-list-text">修改登录密码</span>
-        <span class="mine-list-arrow">›</span>
-      </div>` : ""}
       ${isManager() && MODE === "cloud" ? `
       <div class="mine-list-item" onclick="openReminderSettingsModal()">
         <div class="mine-list-icon" style="background:#fef3c7;color:#d97706">🔔</div>
@@ -28669,6 +28700,12 @@ function renderMine() {
         <span class="mine-list-text">后台自动刷新</span>
         <span class="mine-list-arrow">›</span>
       </div>
+      ${MODE === "cloud" && cloudConfigured() ? `
+      <div class="mine-list-item" onclick="openChangePasswordModal(false)">
+        <div class="mine-list-icon" style="background:#eff6ff;color:#2563eb">🔑</div>
+        <span class="mine-list-text">修改登录密码</span>
+        <span class="mine-list-arrow">›</span>
+      </div>` : ""}
     </div>
 
     <div class="mine-section-title">应用信息</div>
@@ -32175,12 +32212,21 @@ function openChangePasswordModal(forced) {
     <div class="cp-modal">
       ${forced ? `<div class="cp-force-note">⚠️ 系统检测到您的登录密码安全性过低，已被管理员要求修改。请设置一个更强的密码后再继续使用（也可选择退出登录）。</div>` : ``}
       <label class="cp-label">当前密码</label>
-      <input type="password" id="cpCurrent" class="input" placeholder="请输入当前登录密码" autocomplete="current-password" />
+      <div class="cp-pwd-wrap">
+        <input type="password" id="cpCurrent" class="input" placeholder="请输入当前登录密码" autocomplete="current-password" oninput="cpClearErr()" />
+        <button type="button" class="cp-eye" data-for="cpCurrent" onclick="cpTogglePwd(this)" aria-label="显示密码">👁</button>
+      </div>
       <label class="cp-label">新密码</label>
-      <input type="password" id="cpNew" class="input" placeholder="至少 8 位，含大小写字母和数字" autocomplete="new-password" oninput="updatePwdStrength()" />
+      <div class="cp-pwd-wrap">
+        <input type="password" id="cpNew" class="input" placeholder="至少 8 位，含大小写字母和数字" autocomplete="new-password" oninput="updatePwdStrength()" />
+        <button type="button" class="cp-eye" data-for="cpNew" onclick="cpTogglePwd(this)" aria-label="显示密码">👁</button>
+      </div>
       <div class="pwd-strength" id="cpStrength"></div>
       <label class="cp-label">确认新密码</label>
-      <input type="password" id="cpConfirm" class="input" placeholder="再次输入新密码" autocomplete="new-password" oninput="updatePwdStrength()" />
+      <div class="cp-pwd-wrap">
+        <input type="password" id="cpConfirm" class="input" placeholder="再次输入新密码" autocomplete="new-password" oninput="updatePwdStrength()" />
+        <button type="button" class="cp-eye" data-for="cpConfirm" onclick="cpTogglePwd(this)" aria-label="显示密码">👁</button>
+      </div>
       <div class="cp-err" id="cpErr"></div>
       <div class="cp-actions">
         ${forced ? `<button class="btn" onclick="doLogout()">退出登录</button>` : ``}
@@ -32194,8 +32240,25 @@ function openChangePasswordModal(forced) {
   modal.open(forced ? "强制修改登录密码" : "修改登录密码", body, opts);
 }
 
+// 清除改密弹窗的错误提示（用户重新输入时即时清掉，避免「不一致」提示残留）
+function cpClearErr() {
+  const err = document.getElementById("cpErr");
+  if (err) err.textContent = "";
+}
+
+// 密码框显隐切换：只切 type 与按钮文案，不动 value、不触发强度刷新
+function cpTogglePwd(btn) {
+  const input = document.getElementById(btn && btn.getAttribute("data-for"));
+  if (!input) return;
+  const show = input.type === "password";
+  input.type = show ? "text" : "password";
+  btn.textContent = show ? "🙈" : "👁";
+  btn.setAttribute("aria-label", show ? "隐藏密码" : "显示密码");
+}
+
 // 实时刷新密码强度条
 function updatePwdStrength() {
+  cpClearErr();
   const pwdEl = document.getElementById("cpNew");
   const box = document.getElementById("cpStrength");
   if (!box) return;
@@ -32775,7 +32838,13 @@ function bindEvents() {
     e.stopPropagation();
     const menu = document.getElementById("userDropdown");
     if (menu) {
+      const opening = menu.classList.contains("hidden");
       menu.classList.toggle("hidden");
+      // 改密入口仅云端且已配置时显示；所有角色可见（个人自助，不受管理员权限门槛限制）
+      if (opening) {
+        const pwdItem = document.getElementById("menuChangePwd");
+        if (pwdItem) pwdItem.classList.toggle("hidden", !(MODE === "cloud" && cloudConfigured()));
+      }
     }
   });
 
@@ -33326,9 +33395,9 @@ if ("serviceWorker" in navigator && window.location.protocol !== "file:") {
   }, true);
 
   // 当前前端版本号，由 release.js 按源文件内容自动计算并与 sw.js 的 VERSION 保持同步。
-  const APP_VERSION = "v762f046b";
+  const APP_VERSION = "v6c4c30a1";
   // 展示用发布序号（每次内容变化 +1）；只给界面看，缓存/更新判断仍用上面的内容指纹。
-  const BUILD_NO = 59;
+  const BUILD_NO = 60;
   // 暴露给全局（「我的」页版本块 / 关于弹窗 / 版本状态查询使用）
   window.__APP_VERSION__ = APP_VERSION;
   window.__BUILD_NO__ = BUILD_NO;

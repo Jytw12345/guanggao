@@ -6714,6 +6714,22 @@ body.modal-open {
   border-radius: 8px; padding: 10px 12px; font-size: 12.5px; line-height: 1.6; margin-bottom: 6px;
 }
 .cp-label { font-size: 12px; color: var(--muted); margin-top: 4px; }
+/* 贴合输入框自然宽度，不被弹窗 flex 拉伸；眼睛落在输入框最右端 */
+.cp-pwd-wrap { position: relative; align-self: flex-start; }
+.cp-pwd-wrap .input { padding-right: 38px; }
+.cp-eye {
+  position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
+  border: 0; background: transparent; color: var(--muted);
+  font-size: 15px; line-height: 1; padding: 6px; cursor: pointer; border-radius: 6px;
+  -webkit-tap-highlight-color: transparent;
+}
+.cp-eye:hover { color: var(--primary); }
+.cp-eye:active { background: #f1f5f9; color: var(--primary); }
+/* 个性权限「继承/已单独设置」标记：可点击切换显式固定 */
+.up-inherit, .up-explicit { cursor: pointer; font-size: 11px; user-select: none; }
+.up-inherit { color: #999; }
+.up-explicit { color: #d97706; }
+.up-inherit:hover, .up-explicit:hover { text-decoration: underline; }
 .cp-err { color: #dc2626; font-size: 12.5px; min-height: 16px; margin-top: 2px; }
 .cp-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 12px; }
 .pwd-strength { margin: 2px 0 4px; }
