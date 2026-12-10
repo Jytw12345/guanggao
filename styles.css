@@ -16333,6 +16333,49 @@ table.data.project-hours-diff thead th {
 .est-door-ex-chip.is-on .est-door-ex-amt { color: var(--primary-dark); }
 .est-door-ex-chip.is-high { border-color: #fca5a5; background: #fef2f2; }
 .est-door-ex-chip.is-high span { color: #b91c1c; }
+/* 多面门头逐面录入（2026-12-10）：立体门头上/座/前/底/左/右各填尺寸 */
+.est-md { font-size: 12px; color: var(--text); }
+.est-md-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+.est-md-top label { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; white-space: nowrap; }
+.est-md-top label > span { flex: 0 0 auto; }
+.est-md-top select { min-width: 175px; flex: 1 1 175px; }
+.est-md-tip { font-size: 11px; color: var(--muted); margin-bottom: 8px; }
+.est-md-recog-tip { font-size: 11.5px; line-height: 1.6; color: var(--accent, #2563eb); background: rgba(37,99,235,.08); border: 1px solid rgba(37,99,235,.2); border-radius: 6px; padding: 7px 9px; margin-bottom: 10px; }
+.est-md-recog-tip.is-error { color: #b91c1c; background: rgba(220,38,38,.07); border-color: rgba(220,38,38,.25); }
+.est-md-recog-tip.is-busy { color: var(--muted); background: var(--hover, #f8fafc); border-color: var(--border); }
+.est-md-tabs { display: flex; gap: 6px; margin-bottom: 10px; }
+.est-md-head, .est-md-row { display: grid; grid-template-columns: 66px 1fr 14px 1fr 20px 54px 30px; align-items: center; gap: 5px; }
+.est-md-head { font-size: 10.5px; color: var(--muted); margin-bottom: 4px; }
+.est-md-row { margin-bottom: 5px; }
+.est-md-row .input { min-width: 0; width: 100%; padding: 5px 6px; }
+.est-md-x, .est-md-m { text-align: center; font-size: 11px; color: var(--muted); }
+#estMdArea .est-md-head, #estMdArea .est-md-row { grid-template-columns: 90px 1fr 20px 54px 30px; }
+.est-md-note { font-size: 11px; line-height: 1.6; color: var(--muted); margin: 8px 0 0; }
+/* 立体箱体三边录入（2026-12-10）：示意图 + 三输入框 + 面选择，共用边只填一次 */
+/* 立体箱体三边录入：横排一行、每个输入框固定宽度，窗口拉宽也不会拉成长条 */
+.est-md-boxwrap { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.est-md-cube { width: 168px; max-width: 46%; flex: 0 0 auto; }
+.est-md-boxfields { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.est-md-boxfields label { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); white-space: nowrap; }
+.est-md-boxfields label > span { flex: 0 0 auto; white-space: nowrap; }
+.est-md-boxfields input { flex: 0 0 auto; width: 92px; min-width: 0; padding: 6px 7px; }
+/* 发光字个数/字高录入：横排固定宽，窗口拉宽也不拉成长条 */
+.est-md-chars { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-bottom: 10px; padding: 7px 9px; border: 1px solid var(--border); border-radius: 6px; background: var(--hover, #f8fafc); }
+.est-md-chars label { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); white-space: nowrap; }
+.est-md-chars label > span { flex: 0 0 auto; white-space: nowrap; }
+.est-md-chars input { flex: 0 0 auto; width: 84px; min-width: 0; padding: 6px 7px; }
+.est-md-chars-tip { flex: 1 1 100%; font-size: 10.5px; line-height: 1.5; color: var(--muted); }
+.est-md-boxpicks { display: flex; flex-wrap: wrap; gap: 6px 12px; margin: 10px 0 8px; }
+.est-md-boxpick { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: var(--text); white-space: nowrap; }
+.est-md-boxpick input { accent-color: var(--primary, #4f46e5); }
+.est-md-boxpreview { font-size: 11px; line-height: 1.6; color: var(--muted); background: var(--hover, #f8fafc); border: 1px dashed var(--border); border-radius: 6px; padding: 6px 8px; margin-bottom: 8px; }
+.est-md-foot { display: flex; gap: 8px; justify-content: flex-end; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+@media (max-width: 600px) {
+  .est-md-top select { min-width: 0; flex: 1; }
+  .est-md-tip { width: 100%; }
+  .est-md-head, .est-md-row { grid-template-columns: 58px 1fr 12px 1fr 16px 46px 26px; gap: 3px; }
+  #estMdArea .est-md-head, #estMdArea .est-md-row { grid-template-columns: 74px 1fr 16px 46px 26px; }
+}
 .est-door-ex-chip.is-high .est-door-ex-amt { color: #dc2626; }
 .est-door-ex-warn { margin-top: 6px; padding: 5px 8px; border: 1px solid #fde68a; border-radius: 6px; background: #fffbeb; color: #b45309; font-size: 10.5px; line-height: 1.5; }
 /* 运输里程（2026-11-22）：按公里×单价库运输价算车费，不进清单 */
@@ -16390,7 +16433,13 @@ table.data.project-hours-diff thead th {
 .est-work-name-in { flex: 1 1 auto; width: auto; min-width: 0; padding: 4px 6px; font-size: 12.5px; border: 1px solid var(--border); border-radius: 6px; background: #fff; color: var(--text); box-sizing: border-box; }
 .est-work-name-in:focus { border-color: #3b82f6; outline: none; }
 .est-mat-tag { display: inline-block; font-size: 10px; line-height: 1; padding: 2px 4px; margin-left: 4px; border-radius: 3px; background: #fef3c7; color: #b45309; vertical-align: middle; }
-.est-work-q { display: flex; align-items: center; gap: 3px; font-size: 11px; color: var(--muted); }
+.est-work-q { display: flex; align-items: center; gap: 3px; font-size: 11px; color: var(--muted); flex-wrap: wrap; row-gap: 3px; }
+/* 行级调整：本单工时系数 + 高空标记（只影响本单，不写全局定额） */
+.est-work-hm-wrap { display: inline-flex; align-items: center; gap: 1px; font-size: 10px; color: #94a3b8; }
+.est-work-hm { width: 42px; padding: 3px 4px; font-size: 11px; border: 1px solid var(--border); border-radius: 5px; text-align: right; background: #fff; color: var(--text); }
+.est-work-hm:focus { border-color: #3b82f6; outline: none; }
+.est-work-hh { font-size: 10px; line-height: 1; padding: 4px 5px; border: 1px solid var(--border); border-radius: 5px; background: #fff; color: #64748b; cursor: pointer; }
+.est-work-hh.is-on { background: #fee2e2; border-color: #fca5a5; color: #b91c1c; font-weight: 700; }
 .est-work-q input { width: 62px; padding: 4px 6px; font-size: 12px; border: 1px solid var(--border); border-radius: 6px; text-align: right; background: #fff; color: var(--text); }
 .est-work-q input.est-work-price { width: 58px; border-color: #fcd34d; background: #fffbeb; }
 .est-work-del { width: 24px; height: 24px; border: none; border-radius: 6px; background: #fee2e2; color: #dc2626; font-size: 17px; line-height: 1; cursor: pointer; }
@@ -16472,6 +16521,14 @@ table.data.project-hours-diff thead th {
 .est-total-line b { color: var(--text); font-weight: 600; }
 .est-total-line.grand { border-top: 1px solid var(--border); margin-top: 4px; padding-top: 7px; font-size: 13px; }
 .est-total-line.grand b { color: var(--primary); font-size: 15px; }
+/* 门头行业口径常驻提示（2026-12-10）：只提示不改数 */
+.est-craft-note { margin-top: 8px; font-size: 11.5px; line-height: 1.55; padding: 6px 8px; border-radius: 6px; background: #f1f5f9; color: #475569; border: 1px solid #e2e8f0; }
+.est-craft-note b { color: #1e293b; }
+/* 保存前自检提示（P0）：只提示不改数 */
+.est-pf { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; }
+.est-pf-item { font-size: 11.5px; line-height: 1.5; padding: 5px 8px; border-radius: 6px; }
+.est-pf-item.warn { background: #fffbeb; color: #92400e; border: 1px solid #fde68a; }
+.est-pf-item.err { background: #fef2f2; color: #b91c1c; border: 1px solid #fca5a5; }
 /* 漏项提醒（桁架/舞台没填运输里程）：黄色，跟普通明细区分开 */
 .est-total-line.est-warn { color: #b45309; }
 .est-total-line.est-warn b { color: #b45309; font-weight: 600; }

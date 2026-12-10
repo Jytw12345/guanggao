@@ -229,6 +229,12 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
   ck('H', '对比默认含材料(合计)', rAux.compare.baseLabel === 'grand' && rAux.compare.diff === 1000 - rAux.grand);
   const rAuxC = E.calculate([{ kind: 'mat', n: '材料', u: '项', q: 10, p: 100 }], { params: pq, quote: 1000, compareBase: 'construction' });
   ck('H', '对比口径可切施工费', rAuxC.compare.baseLabel === 'construction' && rAuxC.compare.diff === 1000 - rAuxC.construction);
+  // 行级调整（P0）：本单工时系数 / 本行高空，只影响本单，不改全局 WH
+  const baseLed = E.resolveItem({ id: 'i_led', q: 1 }, { params: pq, height: 'low', wall: 'flat' });
+  const hmLed = E.resolveItem({ id: 'i_led', q: 1, hm: 1.5 }, { params: pq, height: 'low', wall: 'flat' });
+  ck('H', '行级工时系数×1.5', Math.abs(hmLed.hours - baseLed.hours * 1.5) < 1e-9, `${baseLed.hours} → ${hmLed.hours}`);
+  const hhLed = E.resolveItem({ id: 'i_led', q: 1, hh: true }, { params: pq, height: 'low', wall: 'flat' });
+  ck('H', '行级高空标记按高空价', Math.abs(hhLed.fee - baseLed.hours * pq.rateHigh) < 1e-9, `${hhLed.fee} vs ${baseLed.hours * pq.rateHigh}`);
 
   console.log('\n=== I. 智能拆解：原文保留 + 防重复累加 ===');
   const parseFn = slice('function estSmartParse(', '\n/* 添加一个施工项到清单');
@@ -246,6 +252,7 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     estParseWithCustom: (t) => [{ id: 'i_t', n: t, u: '项', q: 1 }],
     estFuzzyCandidates: () => [], estUnknownLog: () => {},
     estAddWork: (w) => pc._estUI.work.push(w), estAutoMaterialHits: () => [], estAutoLinkEquip: () => [],
+    estExtraWorkHits: () => ({ items: [], hints: [] }),
     renderEstimateWorkList: () => {}, estDistanceChange: () => {}, estRecalc: () => {},
     fmtEstMoney: (n) => '¥' + (Number(n) || 0).toFixed(2), confirm: () => true,
     _estUI: { work: [], lastParsedText: '', distanceKm: 0, roundTrip: false },
@@ -629,7 +636,7 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     return Object.keys(g).map((k) => ({ k, amt: g[k].amt, unit: g[k].bench && g[k].bench.qty > 0 ? g[k].amt / g[k].bench.qty : 0, hi: g[k].bench ? g[k].bench.hi : 0 }));
   };
   const stats6 = benchChk('门头 6米×2米 喷绘布');
-  ck('S', '6×2 八项工艺折合都在行业上限内', stats6.length === 8 && stats6.every((x) => x.hi > 0 && x.unit <= x.hi * 1.001),
+  ck('S', '6×2 十一项工艺折合都在行业上限内（含灯池折边/锚固/干挂）', stats6.length === 11 && stats6.every((x) => x.hi > 0 && x.unit <= x.hi * 1.001),
     JSON.stringify(stats6.map((x) => [x.k, Math.round(x.unit), x.hi])));
   // 参数填歪（材料单价 999）→ 折合必然超上限，UI 才能标红
   const doorBad = E.tryDoorRecipe('门头 6米×2米', { params: rp, extras: { drip: true }, extraDefs: [{ key: 'drip', mat: { p: 999 } }] });
@@ -689,8 +696,8 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
   ck('U', '单项采纳写 WH', appSrc.includes('function estApplyReverseItem') && /c\.WH\[id\] = v;/.test(appSrc));
   ck('U', '全部采纳只存一次（防 429）', appSrc.includes('function estApplyReverseAll') && appSrc.includes('已采纳 ${list.length} 项定额工时'));
   ck('U', '施工项管理页有「反推工时」入口', appSrc.includes('onclick="estOpenAccuracy()"') && appSrc.includes('🎯 反推工时'));
-  ck('U', '新建项目弹窗默认两栏宽窗（900）', /const defW = Math\.max\(560, Math\.min\(900, vw0 - 48\)\)/.test(appSrc));
-  ck('U', '窗口可拖到 440 窄窗（可收窄）', /Math\.max\(440, Math\.min\(Number\(x\.w\) \|\| defW, vw - 24\)\)/.test(appSrc));
+  ck('U', '新建项目弹窗默认两栏宽窗（900）', /Math\.max\(560, Math\.min\(900, vw0 - 48\)\)/.test(appSrc));
+  ck('U', '窗口可拖到 440 窄窗（可收窄）', /const minW = o\.minW \|\| 440/.test(appSrc) && /Math\.max\(minW, Math\.min\(Number\(x\.w\) \|\| defW, vw - 24\)\)/.test(appSrc));
   ck('U', '几何记忆换 v2 key（旧 560 不覆盖新默认）', appSrc.includes('"project_form_win_geom_v2"'));
   ck('U', '双击标题栏复位到新默认宽', /g = clamp\(\{ left: Math\.round\(\(window\.innerWidth - defW\) \/ 2\)/.test(appSrc));
 
@@ -959,10 +966,10 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     return appSrc.slice(i, appSrc.indexOf('</div>', appSrc.indexOf('estOpenHistory()', i)));
   })();
   ck('Z', '智能拆解用主 CTA 类（非普通 btn）', btnRow.includes('class="btn small est-parse-btn"') && btnRow.includes('est-parse-ico'));
-  ck('Z', '三个次要入口用幽灵样式（无 emoji，不与 CTA 抢注意力）',
-    (btnRow.match(/class="btn small ghost"/g) || []).length === 3 && !/[🧩🕒]/.test(btnRow));
-  ck('Z', '原有四入口文案都在（智能拆解/方案库/常用施工项/历史）',
-    ['智能拆解', '方案库', '常用施工项', '历史'].every((k) => btnRow.includes(k)));
+  ck('Z', '次要入口用幽灵样式（无 emoji，不与 CTA 抢注意力）',
+    (btnRow.match(/class="btn small ghost"/g) || []).length === 4 && !/[🧩🕒]/.test(btnRow));
+  ck('Z', '入口文案都在（智能拆解/分面算料/方案库/常用施工项/历史）',
+    ['智能拆解', '分面算料', '方案库', '常用施工项', '历史'].every((k) => btnRow.includes(k)));
   ck('Z', '主 CTA 有渐变 + 阴影 + 内高光', /\.est-btnrow \.est-parse-btn \{[\s\S]*?linear-gradient\(135deg[\s\S]*?box-shadow:[\s\S]*?inset 0 1px 0/.test(cssSrc));
   ck('Z', '主 CTA hover 有斜向扫光', cssSrc.includes('.est-btnrow .est-parse-btn:hover::after'));
   ck('Z', '幽灵入口浅底淡描边（看出是按钮）、hover 变靛蓝', /\.est-btnrow \.btn\.ghost \{[^}]*background: #f8fafc[^}]*border-color: #dbe3ee[^}]*color: #64748b/.test(cssSrc)
@@ -986,7 +993,7 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     return helpSrc.slice(i, helpSrc.indexOf('<div class="section" id="review">', i));
   })();
   ck('AA', '有 #estimate 章节且目录里可跳转', estSec.length > 4000 && /<li><a href="#estimate">施工费测算<\/a><\/li>/.test(helpSrc));
-  ck('AA', '说明书版本号已升到 v3.58', helpSrc.includes("使用说明书 v3.58"));
+  ck('AA', '说明书版本号已升到 v3.72', helpSrc.includes("使用说明书 v3.72"));
   ck('AA', '小节覆盖三步 / 明细 / 门头 / 填入 / 参数 / 反推 / 常见问题',
     ['三步出报价', '施工项清单的三种行', '门头：配方与工艺增项', '一键填入工程金额', '参数与单价（管理员）', '反推工时', '常见问题'].every((k) => estSec.includes(k)));
   ck('AA', '写明「测算不改金额链」与包工包料扣项', estSec.includes('测算不改金额链') && estSec.includes('材料费（测算）'));
@@ -1004,8 +1011,8 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
   // 起因 2026-11-22：说明书在 iframe 里一滚到底、回不去目录/系统；用户又问
   // 「自定义施工项是不是只能显示在自定义区，不能加进内置定额项」。
   console.log('\n=== AB. 帮助页导航 / 施工项存入定额库 ===');
-  ck('AB', '说明书版本升到 v3.58（顶部与页脚一致）',
-    helpSrc.includes("使用说明书 v3.58") && helpSrc.includes("文档版本：v3.58"));
+  ck('AB', '说明书版本升到 v3.72（顶部与页脚一致）',
+    helpSrc.includes("使用说明书 v3.72") && helpSrc.includes("文档版本：v3.72"));
   ck('AB', 'sticky 导航条：章节下拉 / 目录 / 上下节 / 顶部 / 返回系统',
     /\.help-nav \{[^}]*position: sticky/.test(helpSrc)
     && ['id="helpJump"', 'helpGoToc()', 'helpStep(-1)', 'helpStep(1)', 'helpGoTop()', 'helpBack()'].every((k) => helpSrc.includes(k)));
@@ -1950,9 +1957,9 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       && aiSrc.includes('apiUrlRaw + "/chat/completions"')
       && aiSrc.includes('completions$/i.test(apiUrlRaw)'));
     ck('AZ', '智谱不支持 response_format 时 400 降级重试（超时不重试）',
-      /for \(let attempt = 0; attempt < 2; attempt\+\+\)/.test(aiSrc)
-      && /attempt === 0\s*\? \{ \.\.\.baseBody, response_format/.test(aiSrc)
-      && /resp\.status === 400 && attempt === 0\) continue/.test(aiSrc)
+      /for \(let attempt = 0; attempt < maxAttempts; attempt\+\+\)/.test(aiSrc)
+      && /attempt === 0 && !cfg\.noJsonFormat\)\s*\? \{ \.\.\.baseBody, response_format/.test(aiSrc)
+      && /resp\.status === 400 && attempt === 0 && !cfg\.noJsonFormat\) continue/.test(aiSrc)
       && /catch \(_e\) \{\s*return \{ raw: "", code: "LLM_FAILED" \};\s*\}/.test(aiSrc));
     ck('AZ', '帮助文档写明智谱配置（管理员配 Key、默认 glm-4-flash）',
       helpSrc.includes('智谱 GLM') && helpSrc.includes('glm-4-flash') && helpSrc.includes('LLM_API_KEY'));
@@ -4126,6 +4133,582 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     ck('CN', '未施工移除仍不落袋、不锁定分成',
       logs3.length === 0 && !patched3[0].commissionCustom && !patched3[0].workerChangeHistory[0].autoHours,
       JSON.stringify([logs3, patched3[0]]));
+  }
+
+  console.log('\n=== CO. 门头厚度/离地口语解析：骨架直写 + 离地2米8 ===');
+  {
+    // 骨架类主语省略「厚」字（骨架20cm）——此前 parseDoorThickness 开头 !/厚/ 直接 return null，
+    // 厚度回退默认 0.2m，骨架/侧包少算料。
+    const cases = [
+      ['门头6米×2米 骨架20cm', 0.2],
+      ['骨架20公分', 0.2],
+      ['20cm的骨架', 0.2],
+      ['钢架30cm', 0.3],
+      ['框架15cm', 0.15],
+      ['6米×2米的门头 骨架20cm', 0.2],
+    ];
+    cases.forEach(([s, m]) => {
+      const r = E.parseDoorThickness(s);
+      ck('CO', `骨架直写厚度 ${s}`, !!r && r.meters === m, JSON.stringify(r));
+    });
+    // 误伤回归：板厚/字壳厚/骨架间距/无厚度 一律不算箱体厚度
+    ['板厚1.5厘米', '字壳厚3厘米', '门头6米×2米', '6米×2米的门头 骨架间距40公分'].forEach((s) => {
+      ck('CO', `不误伤 ${s}`, E.parseDoorThickness(s) === null, JSON.stringify(E.parseDoorThickness(s)));
+    });
+    // 原有写法不回退
+    [['门头厚20厘米', 0.2], ['骨架厚0.3米', 0.3], ['厚30cm的骨架', 0.3]].forEach(([s, m]) => {
+      const r = E.parseDoorThickness(s);
+      ck('CO', `原写法保持 ${s}`, !!r && r.meters === m, JSON.stringify(r));
+    });
+    // 离地口语归一：「离地2米8」此前只截到 2 米，作业高度少 0.8 米少算脚手架
+    [['离地2米8', 2.8], ['门头离地2米5', 2.5], ['离地3米', 3], ['距地30公分', 0.3],
+     ['离地2米8的骨架', 2.8], ['离地2米8 带台阶高20公分', 2.8]].forEach(([s, m]) => {
+      const r = E.parseDoorClearance(s);
+      ck('CO', `离地口语 ${s}`, !!r && r.meters === m, JSON.stringify(r));
+    });
+    // 端到端：离地2.8+门头高2.5 → 作业高5.3m → 6 组；误截成2米则 4 组（差96元）
+    const cOk = E.parseDoorClearance('门头 3米×2米 离地2米8');
+    const h = 2.5, w = 3;
+    const setsOk = E.scaffoldSets(w, Math.round((cOk.meters + h) * 1000) / 1000);
+    const setsBad = E.scaffoldSets(w, 2 + h);
+    ck('CO', '离地2米8端到端脚手架 6 组（误截2米只有4组，差96元）',
+      setsOk === 6 && setsBad === 4, `${setsOk} vs ${setsBad}`);
+  }
+
+  console.log('\n=== CP. 多面门头逐面展开 + 展开面积快录 ===');
+  {
+    const cfg = { depth: 0.2, gap: 0.6 };
+    const faces = [
+      { label: '前', w: 6, h: 2, qty: 1 }, { label: '上', w: 6, h: 0.8, qty: 1 },
+      { label: '底', w: 6, h: 0.8, qty: 1 }, { label: '右', w: 0.8, h: 2, qty: 1 }
+    ];
+    const m = E.tryDoorRecipe('多面门头 铝塑板', { ...cfg, faces });
+    ck('CP', '多面模式标记 + 面数回传', m.multi === true && m.faceCount === 4 && m.faces.length === 4,
+      JSON.stringify([m.multi, m.faceCount, m.faces]));
+    const areaExp = Math.round((6 * 2 + 6 * 0.8 + 6 * 0.8 + 0.8 * 2) * 100) / 100;
+    ck('CP', '多面总面积=各面之和（23.2㎡）', m.area === areaExp, `${m.area} vs ${areaExp}`);
+    // 单面同尺寸 vs 多面：多面板材应更多（各面独立排版，不拿一个大矩形糊弄）
+    const single = E.tryDoorRecipe('门头 6米×2米 铝塑板', cfg);
+    const aluM = m.hits.find(h => h.n === '铝塑板'), aluS = single.hits.find(h => h.n === '铝塑板');
+    ck('CP', '多面板材量 > 单面（逐面展开不是套一个矩形）', aluM.q > aluS.q,
+      `${aluM.q} vs ${aluS.q}`);
+    // 电源/接线 by:fixed 只算一次，不随面数翻倍
+    const psuM = m.hits.filter(h => h.n === 'LED电源');
+    ck('CP', '电源按多面总量重算、不按面数重复出多行', psuM.length === 1, JSON.stringify(psuM.map(x => x.q)));
+    // 骨架/焊点跨面累加
+    ck('CP', '多面骨架网格节点 > 单面', m.frame.gridNodes > single.frame.gridNodes,
+      `${m.frame.gridNodes} vs ${single.frame.gridNodes}`);
+    // 展开面积快录：净面积不再叠侧包
+    const a = E.tryDoorRecipe('多面门头 铝塑板', { ...cfg, faces: [{ label: '展开', area: 18, qty: 1 }] });
+    const aluA = a.hits.find(h => h.n === '铝塑板');
+    ck('CP', '展开面积18㎡ 按面积口径（18×1.1=19.8㎡）不叠侧包', a.area === 18 && aluA.netQty === 19.8,
+      JSON.stringify([a.area, aluA.netQty, aluA.calc]));
+    ck('CP', '展开面积按整张计价（19.8/2.98→7张）', aluA.sheets === 7 && aluA.sheetHow === '按展开面积',
+      JSON.stringify([aluA.sheets, aluA.sheetHow]));
+    // 单面路径零变化（faces 缺席时完全走老逻辑）
+    ck('CP', '单面未传 faces 时 multi 为假、口径不变', !single.multi && single.area === 12 && single.hits.length === 11,
+      JSON.stringify([single.multi, single.area, single.hits.length]));
+    // 无效面被过滤，不留空壳
+    const empty = E.tryDoorRecipe('多面门头 铝塑板', { ...cfg, faces: [{ label: '空', w: 0, h: 0, qty: 1 }] });
+    ck('CP', '无效面（无尺寸无面积）被过滤，不产出清单', empty == null || empty.multi === false,
+      JSON.stringify(empty && empty.multi));
+    // ---- app.js 接线（静态）----
+    ck('CP', '测算面板新增「多面门头」入口按钮', appSrc.includes('onclick="estOpenMultiDoor()"'));
+    ck('CP', '多面录入函数存在且支持逐面/面积两模式',
+      appSrc.includes('function estOpenMultiDoor()') && appSrc.includes("doorFacesMode === \"area\"")
+      && appSrc.includes('function estMdGenerate()'));
+    ck('CP', 'estSmartParse 把 doorFaces 传进内核并支持 recipeKey 覆盖',
+      appSrc.includes('doorCfg.faces = _estUI.doorFaces.slice()') && appSrc.includes('doorCfg.recipeKey = _estUI.doorFacesRecipe'));
+    ck('CP', '多面用完即清，避免下次普通拆解误带旧面', appSrc.includes('_estUI.doorFaces = null;'));
+    ck('CP', '内核 matchDoorRecipe 支持 recipeKey 覆盖', estSrc.includes('cfg.recipeKey && DOOR_RECIPES[cfg.recipeKey]'));
+    ck('CP', '多面 UI 样式已加（逐面行网格 + 移动端适配）',
+      fs.readFileSync(path.join(ROOT, 'styles.css'), 'utf8').includes('.est-md-row'));
+    ck('CP', '打开录入表即把默认面写回 _estUI（否则 estMdRow 改动丢失）',
+      appSrc.includes('if (!estMultiDoorFaces().length) {\n    _estUI.doorFaces = ['));
+  }
+
+  console.log('\n=== CQ. 门头传图识别（imagerecog）：静态接线 + 响应裁剪 ===');
+  {
+    const aiSrc = fs.readFileSync(path.join(ROOT, 'supabase/functions/estimate-ai/index.ts'), 'utf8');
+    const cssSrc = fs.readFileSync(path.join(ROOT, 'styles.css'), 'utf8');
+    // 1) Edge Function：模式白名单 / 多模态 content / 视觉模型 / 图片校验 / 尺寸丢弃
+    ck('CQ', 'mode 白名单含 imagerecog', /modeRaw === "imagerecog"/.test(aiSrc));
+    ck('CQ', 'llmChat 支持可选 imageUrl 多模态 content',
+      aiSrc.includes('imageUrl?: string') && aiSrc.includes('{ type: "image_url", image_url: { url: cfg.imageUrl } }'));
+    ck('CQ', '不传图片时 user content 保持纯字符串（现有模式零影响）',
+      aiSrc.includes('? [{ type: "text", text: cfg.user }') && aiSrc.includes(': cfg.user;'));
+    ck('CQ', '视觉模式用 VISION_MODEL 默认 glm-4.6v-flash（老 glm-4v-flash 已下线返回400），且要求智谱 key',
+      aiSrc.includes('Deno.env.get("VISION_MODEL") || "glm-4.6v-flash"') && aiSrc.includes('VISION_KEY_MISSING'));
+    ck('CQ', '视觉模式不走 DeepSeek 兜底', aiSrc.includes('if (deepKey && !isVision)'));
+    ck('CQ', '图片 data URI 白名单校验 + 大小限制',
+      aiSrc.includes('^data:image\\/(?:jpe?g|png|webp);base64,') && aiSrc.includes('IMAGE_TOO_LARGE'));
+    ck('CQ', '提示词禁止编造尺寸、faces 的 w/h 留空',
+      aiSrc.includes('禁止编造任何精确尺寸') && aiSrc.includes('w、h 两个字段一律填空字符串'));
+    // 2) 前端：按钮 / 压缩 / 请求 / 预填 / 材质白名单
+    ck('CQ', '前端有传图按钮与隐藏 file input',
+      appSrc.includes('📷 传图识别') && appSrc.includes('id="estMdImageFile"'));
+    ck('CQ', '压缩函数转 JPEG data URI 且防过大',
+      appSrc.includes('canvas.toDataURL("image/jpeg", quality)') && appSrc.includes('image/jpeg'));
+    ck('CQ', '调用 imagerecog 模式且带 image 字段',
+      appSrc.includes('estAiInvoke({ mode: "imagerecog", image }, 45000)'));
+    ck('CQ', '预填时 faces 的 w/h 强制空、尺寸现场量',
+      appSrc.includes('{ label: String(f.label).trim().slice(0, 8), w: "", h: "", qty:'));
+    ck('CQ', 'material 只提示、不按 key 白名单反设下拉（B 方案后改为手动核对）',
+      !appSrc.includes('Object.prototype.hasOwnProperty.call(recipes, data.material)'));
+    ck('CQ', '失败不写库、不碰金额，仅提示手动录入',
+      appSrc.includes('识别未成功：') && appSrc.includes('可手动逐面录入'));
+    ck('CQ', '传图识别提示条样式已加', cssSrc.includes('.est-md-recog-tip'));
+    ck('CQ', '帮助文档说明传图识别只出初稿、尺寸现场量',
+      fs.readFileSync(path.join(ROOT, 'help.html'), 'utf8').includes('传图识别只出「结构初稿」，尺寸必须现场量'));
+    // 4) 面名联动用词（纯文案，不动内核字段）
+    ck('CQ', '面名输入触发尺寸提示联动',
+      appSrc.includes('estMdRow(${i},\'label\',this.value); estMdFaceHintApply(${i})'));
+    ck('CQ', '表头改中性边①/边② + 说明三种面用词',
+      appSrc.includes('<span>边①</span>') && appSrc.includes('上/下/顶/底</b>=宽×进深'));
+    const hintSrc = appSrc.slice(appSrc.indexOf('function estMdFaceHint(label) {'), appSrc.indexOf('function estMdRow(i, field, val) {'));
+    const hc = { String };
+    vm.createContext(hc);
+    vm.runInContext(hintSrc, hc);
+    ck('CQ', '侧面→进深×高', hc.estMdFaceHint('左侧').a === '进深' && hc.estMdFaceHint('右侧面').b === '高');
+    ck('CQ', '顶底→宽×进深', hc.estMdFaceHint('顶面').b === '进深' && hc.estMdFaceHint('底').a === '宽');
+    ck('CQ', '正面/默认/座→宽×高', hc.estMdFaceHint('前').a === '宽' && hc.estMdFaceHint('座').b === '高' && hc.estMdFaceHint('').b === '高');
+    // 3) 运行时：把 imagerecog 响应裁剪逻辑切出来跑，确认模型编造的尺寸被丢弃
+    const a = aiSrc.indexOf('  if (mode === "imagerecog") {');
+    const b = aiSrc.indexOf('  if (mode === "polish") {', a);
+    // 去掉 TS 类型注解（如 (f: any)）后才是合法 JS，测的仍是真实裁剪逻辑
+    const cropBody = aiSrc.slice(a, b).replace(/\(\s*(\w+)\s*:\s*any\s*\)/g, '($1)');
+    const cropSrc = 'function crop(){' + cropBody + '}';
+    const cropCtx = { parsed: {
+      kind: '发光字门头', material: 'alc', glowChars: 5, notes: '尺寸现场量，骨架厚度需确认',
+      faces: [
+        { label: '前', w: '6', h: '2', qty: 1 },   // 模型编造尺寸 → 必须丢弃
+        { label: '上', w: 6, h: 0.8, qty: 2 },
+        { label: '', w: 1, h: 1, qty: 1 },          // 空 label → 过滤
+      ],
+    }, mode: 'imagerecog', engine: 'glm', String, Number, Math, Array, Object, json: (o) => o };
+    vm.createContext(cropCtx);
+    vm.runInContext(cropSrc, cropCtx);
+    const out = cropCtx.crop();
+    ck('CQ', '运行时：编造的 w/h 被丢弃为 ""',
+      out.ok === true && out.faces.length === 2 && out.faces.every((f) => f.w === '' && f.h === ''));
+    ck('CQ', '运行时：空 label 面被过滤、qty 归一',
+      out.faces.length === 2 && out.faces[1].qty === 2 && out.material === 'alc' && out.glowChars === 5);
+    // 造型参考文字：只作说明、不污染算料链
+    ck('CZ', '服务端提示词要求 shapeLook「看着像…」且看不清填造型看不清',
+      aiSrc.includes('shapeLook 只描述照片里【看得见的造型轮廓】')
+      && /看着像…/.test(aiSrc) && aiSrc.includes('造型看不清'));
+    ck('CZ', '服务端响应裁剪出 shapeLook 白名单字段',
+      /const shapeLook = String\(parsed\.shapeLook \|\| ""\)\.trim\(\)\.slice\(0, 40\)/.test(aiSrc)
+      && aiSrc.includes('faces, glowChars, shapeLook, craftLook, notes, engine'));
+    ck('CZ', '前端提示条显示材质名与造型参考',
+      appSrc.includes('材质看着像${matName}') && appSrc.includes('造型${shape}'));
+    ck('CZ', '造型只是参考文字，不写进 doorCfg.shape、不碰算料链',
+      appSrc.includes('绝不写进 doorCfg.shape、不碰算料链')
+      && !/data\.shapeLook[^\n]*doorCfg\.shape/.test(appSrc));
+  }
+
+  console.log('\n=== CR. 多面门头算料去重（功能面专属 / 板材统排 / 侧包去重）===');
+  {
+    const mkBox = () => [
+      { label: '前', w: 6, h: 2, qty: 1 }, { label: '上', w: 6, h: 0.3, qty: 1 },
+      { label: '底', w: 6, h: 0.3, qty: 1 }, { label: '左', w: 0.3, h: 2, qty: 1 },
+      { label: '右', w: 0.3, h: 2, qty: 1 },
+    ];
+    const r = E.tryDoorRecipe('多面门头 铝塑板', { faces: mkBox(), depth: 0.2, gap: 0.6, recipeKey: 'alc' });
+    const hit = (n) => r.hits.find((h) => h.n === n);
+    ck('CR', '发光字只由功能面出一次（4.8㎡，非 8.8）', hit('发光字').q === 4.8 && hit('发光字安装（按㎡）').q === 4.8);
+    ck('CR', '灯条只算正面一圈（24米，非 76）', hit('LED灯条').q === 24);
+    ck('CR', '射灯只算功能面（6个，非 10）', hit('LED射灯').q === 6);
+    ck('CR', '接线调试仍只一套（fixed 去重不破坏）', hit('接线/发光字调试').q === 1);
+    ck('CR', '侧包不重复：显式封板面时 wrapArea=0', r.wrapArea === 0);
+    ck('CR', '板材跨面统排：7张（非逐面14张）', hit('铝塑板').sheets === 7 && hit('铝塑板').q === 20.86);
+    ck('CR', '统排标注写「多面统排」', /多面统排/.test(hit('铝塑板').calc));
+    ck('CR', '骨架仍按面累加（去重不误伤结构料）', hit('热镀锌方管(骨架)').q === 94);
+    ck('CR', '净面积=各面之和 16.8㎡', r.area === 16.8);
+
+    // 单面路径零回归（v429）：单个功能面仍叠侧包、张数照旧
+    const one = E.tryDoorRecipe('多面门头 铝塑板', { faces: [{ label: '前', w: 6, h: 2, qty: 1 }], depth: 0.2, recipeKey: 'alc' });
+    ck('CR', '单功能面：侧包保留 3.2㎡（v429）', one.wrapArea === 3.2);
+    ck('CR', '单功能面：板 6 张照旧', one.hits.find((h) => h.n === '铝塑板').sheets === 6);
+
+    // 面名显式指定：封板面写「前」也不该出字（按名判定优先于顺序）
+    const named = E.tryDoorRecipe('多面门头 铝塑板', {
+      faces: [{ label: '顶', w: 6, h: 2, qty: 1 }, { label: '正面', w: 6, h: 2, qty: 1 }], depth: 0.2, recipeKey: 'alc',
+    });
+    ck('CR', '按面名判定功能面：「顶」不出字、「正面」出',
+      named.hits.find((h) => h.n === '发光字').q === 4.8);
+
+    // 未命名面：顺序即前→上→底，第 1 个当功能面
+    const nn = E.tryDoorRecipe('多面门头 铝塑板', {
+      faces: [{ w: 6, h: 2 }, { w: 6, h: 0.3 }, { w: 6, h: 0.3 }], depth: 0.2, recipeKey: 'alc',
+    });
+    ck('CR', '未命名多面：首个当功能面', nn.hits.find((h) => h.n === '发光字').q === 4.8 && nn.hits.find((h) => h.n === 'LED灯条').q === 24);
+
+    // 面积快录：多行仍统排，但单行保留「按展开面积」标签（不误伤 CP 组断言）
+    const area2 = E.tryDoorRecipe('多面门头 铝塑板', {
+      faces: [{ label: '正面', area: 12, qty: 1 }, { label: '侧面', area: 4.8, qty: 1 }], depth: 0.2, recipeKey: 'alc',
+    });
+    const alu2 = area2.hits.find((h) => h.n === '铝塑板');
+    ck('CR', '面积快录两行：统排 7 张', alu2.sheets === 7 && alu2.sheetHow === '多面统排');
+    const area1 = E.tryDoorRecipe('多面门头 铝塑板', {
+      faces: [{ label: '展开', area: 18, qty: 1 }], depth: 0.2, recipeKey: 'alc',
+    });
+    ck('CR', '面积快录单行：保留「按展开面积」标签', area1.hits.find((h) => h.n === '铝塑板').sheetHow === '按展开面积');
+
+    // 灯箱配方：漫反射灯条也只由功能面出（专属名匹配覆盖非 alc 配方）
+    const lb = E.tryDoorRecipe('多面门头 灯箱布', {
+      faces: [{ label: '前', w: 4, h: 2, qty: 1 }, { label: '上', w: 4, h: 0.2, qty: 1 }, { label: '底', w: 4, h: 0.2, qty: 1 }],
+      depth: 0.2, recipeKey: 'lightbox',
+    });
+    ck('CR', '灯箱布：漫反射灯条只算正面一次', lb.hits.find((h) => h.n === 'LED漫反射灯条（12V）') && lb.hits.filter((h) => h.n === 'LED漫反射灯条（12V）').length === 1);
+
+    const helpSrc = fs.readFileSync(path.join(ROOT, 'help.html'), 'utf8');
+    ck('CR', '帮助文档已同步去重口径（功能面/侧包/统排）',
+      helpSrc.includes('发光字/灯条/射灯只由功能面出一次') && helpSrc.includes('板材跨面统排') && helpSrc.includes('侧包不重复'));
+  }
+
+  console.log('\n=== CS. 灯池/折边造型：新增工艺增项（进深+槽宽→展开料+折边工时）===');
+  {
+    const base = { params: { rateNormal: 48 } };
+    const mk = (extra) => E.tryDoorRecipe('门头 6米×2米 铝塑板', { ...base, ...extra });
+    // 默认不勾：老门头零变化（v429 铁律）
+    const off = mk({});
+    ck('CS', '不勾时无折边工时/展开料行（老门头零变化）',
+      !off.hits.some((h) => h.extraKey === 'cove' || h.id === 'i_fold'));
+    // 勾选后：折边工时按周长×2（米），展开料按周长×(2×进深+槽宽)（㎡）
+    const on = mk({ extras: { cove: true }, coveDepth: 0.1, coveWidth: 0.15 });
+    const ch = on.hits.filter((h) => h.extraKey === 'cove');
+    const fold = ch.find((h) => h.type === 'lib' && h.id === 'i_fold');
+    const area = ch.find((h) => h.type === 'mat' && h.n === '铝塑板');
+    ck('CS', '新增 i_fold 按米折边定额项（不污染原定额表）',
+      !!E.getWorkItem('i_fold') && E.getWorkItem('i_fold').u === '米');
+    ck('CS', '折边工时=周长16×2=32米', !!fold && fold.q === 32 && fold.u === '米');
+    ck('CS', '展开增量料=16×(2×0.1+0.15)=5.6㎡', !!area && area.q === 5.6 && area.u === '㎡');
+    ck('CS', '展开料不套整张排版（窄条按净㎡）', !!area && area.sheets === 0);
+    ck('CS', '两项都带 extraKey=cove，取消勾选整组移除',
+      ch.length === 2 && ch.every((h) => h.extraKey === 'cove'));
+    // 进深/槽宽改变只动展开料，不动折边米数（折弯工时按折线长度，不含进深）
+    const deep = mk({ extras: { cove: true }, coveDepth: 0.3, coveWidth: 0.5 });
+    const dArea = deep.hits.find((h) => h.extraKey === 'cove' && h.type === 'mat');
+    const dFold = deep.hits.find((h) => h.extraKey === 'cove' && h.id === 'i_fold');
+    ck('CS', '进深0.3/槽宽0.5→展开料16×(0.6+0.5)=17.6㎡', !!dArea && dArea.q === 17.6);
+    ck('CS', '进深变化不影响折边米数（仍32米）', !!dFold && dFold.q === 32);
+    // 缺省参数（老配置没 coveDepth/coveWidth）：回退 0.1/0.15，不崩、不 NaN
+    const dflt = mk({ extras: { cove: true } });
+    const da = dflt.hits.find((h) => h.extraKey === 'cove' && h.type === 'mat');
+    ck('CS', '老配置缺参数→回退默认 0.1/0.15 得 5.6㎡', !!da && da.q === 5.6);
+    // 行业护栏：折合按周长（bench.per=m），6×2 门头不超 120 元/米
+    ck('CS', '灯池折边 bench 按周长米且在上限内', !!fold && fold.bench && fold.bench.per === 'm' && fold.bench.hi === 120);
+    // 计价方式白名单 + 帮助文档
+    ck('CS', 'coveFold/coveArea 进入计价方式白名单',
+      ['coveFold', 'coveArea'].every((v) => E.DOOR_EXTRA_METHODS.some((m) => m.v === v)));
+    const cfgDef = E.defaultConfig();
+    ck('CS', '默认配置带 coveDepth/coveWidth（0.1/0.15）',
+      cfgDef.door.coveDepth === 0.1 && cfgDef.door.coveWidth === 0.15);
+    const helpSrc = fs.readFileSync(path.join(ROOT, 'help.html'), 'utf8');
+    ck('CS', '帮助文档已同步灯池折边口径',
+      helpSrc.includes('灯池折边') && helpSrc.includes('2×进深') && helpSrc.includes('折线'));
+    // 前端：参数页两输入框 + 配置持久化 + doorCfg 透传
+    ck('CS', '参数页有灯池进深/槽宽输入（data-est-door）',
+      appSrc.includes('data-est-door="coveDepth"') && appSrc.includes('data-est-door="coveWidth"'));
+    ck('CS', 'estCfg 持久化校验 coveDepth/coveWidth',
+      appSrc.includes('coveDepth: num(src.coveDepth, 0.1, 0.02, 1)') && appSrc.includes('coveWidth: num(src.coveWidth, 0.15, 0.02, 1)'));
+    ck('CS', 'doorCfg 用 ...estCfg().door 展开→新参数自动透传内核',
+      appSrc.includes('const doorCfg = { ...((estCfg().door) || {})'));
+  }
+
+  console.log('\n=== CT. 行业口径融合：墙体锚固 + 板面机械固定（干挂）增项 ===');
+  {
+    const base = { params: { rateNormal: 48 } };
+    const mk = (extra) => E.tryDoorRecipe('门头 6米×2米 铝塑板', { ...base, ...extra });
+    // 默认不勾：老门头零变化（v429 铁律）
+    const off = mk({});
+    ck('CT', '不勾时无锚固/干挂行（老门头零变化）',
+      !off.hits.some((h) => h.extraKey === 'anchor' || h.extraKey === 'fixing' || h.id === 'i_bolt' || h.id === 'i_aluclad'));
+    // 墙体锚固：周长16米÷0.6=27锚点，工时用 i_bolt、料用化学锚栓同名行
+    const an = mk({ extras: { anchor: true } });
+    const ah = an.hits.filter((h) => h.extraKey === 'anchor');
+    const boltW = ah.find((h) => h.type === 'lib' && h.id === 'i_bolt');
+    const boltM = ah.find((h) => h.type === 'mat' && h.n === '化学锚栓/不锈钢锚固');
+    ck('CT', '锚固工时复用 i_bolt、数量=周长/0.6=27个', boltW && boltW.q === 27);
+    ck('CT', '锚固材料用单价库同名行、单价12元/个', boltM && boltM.q === 27 && boltM.p === 12);
+    ck('CT', '锚固折合单价在行业上限内（bench qty=面积12, hi=60）',
+      boltW && boltW.bench && boltW.bench.qty === 12 && boltW.bench.hi === 60);
+    // 小门头锚点至少4个（1×1米周长4米→4个，不会因÷0.6得7却更离谱；至少4兜底）
+    const small = E.tryDoorRecipe('门头 1米×1米 铝塑板', { ...base, extras: { anchor: true } });
+    const smallBolt = small.hits.find((h) => h.type === 'lib' && h.id === 'i_bolt' && h.extraKey === 'anchor');
+    ck('CT', '锚点至少4个/套兜底', smallBolt && smallBolt.q >= 4);
+    // 板面机械固定：12㎡×0.9h干挂工时 + 12㎡×12个/㎡=144铆钉
+    const fx = mk({ extras: { fixing: true } });
+    const fh = fx.hits.filter((h) => h.extraKey === 'fixing');
+    const cladW = fh.find((h) => h.type === 'lib' && h.id === 'i_aluclad');
+    const rivetM = fh.find((h) => h.type === 'mat' && h.n === '不锈钢铆钉/干挂件');
+    ck('CT', '干挂工时复用 i_aluclad（不新增定额项）、按面积12㎡', cladW && cladW.q === 12);
+    ck('CT', '铆钉按@300网格 12个/㎡ → 144个、单价库同名2元', rivetM && rivetM.q === 144 && rivetM.p === 2);
+    ck('CT', '干挂折合单价在行业上限内（bench hi=90）', cladW && cladW.bench && cladW.bench.hi === 90);
+    // 两项同勾互不冲突、都不影响骨架网格
+    const both = mk({ extras: { anchor: true, fixing: true } });
+    ck('CT', '两项同勾各出工时+材料共4行', both.hits.filter((h) => h.extraKey === 'anchor' || h.extraKey === 'fixing').length === 4);
+    const steel = both.hits.find((h) => h.type === 'mat' && h.n === '热镀锌方管(骨架)');
+    const offSteel = off.hits.find((h) => h.type === 'mat' && h.n === '热镀锌方管(骨架)');
+    ck('CT', '骨架方管用量不因新增项改变（算法未动）', steel && offSteel && steel.q === offSteel.q);
+    // 新口径进白名单
+    const methods = E.DOOR_EXTRA_METHODS.map((x) => x.v);
+    ck('CT', 'anchorN/rivetN 已进计量方式白名单', methods.includes('anchorN') && methods.includes('rivetN'));
+    // 前端：清单常驻规范提示（纯文案、不进金额）
+    ck('CT', '清单有门头行业口径常驻提示（投影/展开+干挂+壁厚）',
+      appSrc.includes('function estDoorCraftNote()') && appSrc.includes('estDoorCraftNote()'));
+    ck('CT', '规范提示挂在汇总条、只读清单不改数',
+      appSrc.includes('${estDoorCraftNote()}') && appSrc.includes('上海 6.2.12') && appSrc.includes('壁厚≥3mm'));
+    // 单价库一致性：新铆钉行同名同价
+    ck('CT', '铆钉材料在⑪组有同名同价行（AD 铁律）',
+      E.CATALOG.some((g) => (g.rows || []).some((r) => r[1] === '不锈钢铆钉/干挂件' && r[2] === 2)));
+  }
+
+  console.log('\n=== CU. 立体箱体三边录入：共用边只填一次，自动生成各面 ===');
+  {
+    const boxSrc = slice('function estBoxFaces(', 'function estMultiDoorFaces()');
+    const ctx = {}; vm.createContext(ctx); vm.runInContext(boxSrc, ctx);
+    const f = ctx.estBoxFaces;
+    const all = ["前", "上", "底", "左", "右"];
+    // 规则箱体 6×2×0.6：前=宽×高，上/底=宽×进深，左/右=进深×高，共用边完全一致
+    const faces = f(6, 2, 0.6, all);
+    ck('CU', '三边展开生成5面', faces.length === 5);
+    const get = (n) => faces.find((x) => x.label === n);
+    ck('CU', '前=宽×高（6×2）', get("前").w === 6 && get("前").h === 2);
+    ck('CU', '上/底=宽×进深（6×0.6）', get("上").w === 6 && get("上").h === 0.6 && get("底").w === 6 && get("底").h === 0.6);
+    ck('CU', '左/右=进深×高（0.6×2）', get("左").w === 0.6 && get("左").h === 2 && get("右").w === 0.6 && get("右").h === 2);
+    // 共用边一致性：正面宽=上/底宽；正面高=左/右高；上深=左宽
+    ck('CU', '共用边一致：宽前=宽上=宽底、高前=高左=高右',
+      get("前").w === get("上").w && get("前").w === get("底").w && get("前").h === get("左").h && get("前").h === get("右").h);
+    // 贴墙平面（进深0）：上/底/左/右自动略过，只剩前/后，不产生0尺寸面
+    const flat = f(6, 2, 0, ["前", "上", "底", "左", "右", "后"]);
+    ck('CU', '进深0贴墙平面只出前/后（无0尺寸面）', flat.length === 2 && flat.every((x) => x.w > 0 && x.h > 0));
+    // 只选前后：不因三边齐就强塞封板面
+    const fw = f(6, 2, 0.6, ["前", "后"]);
+    ck('CU', '只勾前/后时不出上/底/左/右', fw.length === 2 && fw.every((x) => /前|后/.test(x.label)));
+    // 缺省 pick = 前+上+底+左+右（与旧默认一致）
+    ck('CU', '不传面选择时用默认5面', f(6, 2, 0.6, null).length === 5);
+    // 边长为0/负：该面跳过，不产生 NaN 面
+    ck('CU', '宽或高缺失返回空数组（不产生NaN面）', f(6, 0, 0.6, all).length === 0 && f(0, 2, 0.6, all).length === 0);
+    // 面名别名：正/背/顶/下/侧也能展开
+    const alias = f(6, 2, 0.6, ["正", "背", "顶", "下", "侧"]);
+    ck('CU', '面名别名（正/背/顶/下/侧）都认', alias.length === 5);
+    // UI 接线：立体箱体 tab + SVG 示意 + 三输入框 + 预览/应用函数
+    ck('CU', '弹窗有立体箱体 tab 与 SVG 三维示意',
+      appSrc.includes('estMdSwitch(\'box\')') && appSrc.includes('class="est-md-cube"') && appSrc.includes('宽（米）'));
+    ck('CU', '三边输入与面选择都在（共用边不重复填）',
+      appSrc.includes('id="estBoxW"') && appSrc.includes('id="estBoxH"') && appSrc.includes('id="estBoxD"') && appSrc.includes('id="estBoxPicks"'));
+    ck('CU', '预览与应用函数接线（生成后回逐面可微调）',
+      appSrc.includes('function estMdBoxPreview()') && appSrc.includes('function estMdBoxApply()') && appSrc.includes('_estUI.doorFacesMode = "faces"'));
+    // 生成后的 faces 喂给内核仍走原 expandDoorMulti（不新开算法）
+    const gen = f(6, 2, 0.6, all);
+    const r = E.tryDoorRecipe('立体门头 铝塑板', { params: { rateNormal: 48 }, faces: gen });
+    ck('CU', '三边生成的 faces 喂内核正常展开（multi/面数一致）', r && r.multi === true && r.faceCount === 5);
+    ck('CU', '帮助文档写了立体箱体三边录入（共用边只填一次）',
+      helpSrc.includes('立体箱体（推荐，共用边只填一次）') && helpSrc.includes('进深填 0'));
+    // 窗口可拖动/缩放：独立 key，不与项目预约表单串尺寸
+    ck('CU', '分面算料弹窗启用可拖动缩放（独立 key 不串预约表单）',
+      appSrc.includes('door_faces_win_geom_v1') && appSrc.includes('winOpts: { key: "door_faces_win_geom_v1"'));
+    ck('CU', 'initModalWindowControls 支持自定义 key/默认尺寸/最小尺寸/不分栏',
+      appSrc.includes('function initModalWindowControls(box, opts)') && appSrc.includes('const KEY = o.key ||') && appSrc.includes('if (o.noXl) return'));
+    ck('CU', '分面算料不显示最小化按钮（noMin）',
+      appSrc.includes('wide: true, noMin: true') && appSrc.includes('!options.noMin'));
+    // 布局：材质工艺/宽高进深标签不换行（包 span + nowrap）
+    ck('CU', '布局修复：材质工艺与三边标签包 span 防竖排',
+      appSrc.includes('<span>材质工艺</span>') && appSrc.includes('<span>宽（米）</span>') && appSrc.includes('<span>进深（米）</span>'));
+    const cssSrc = fs.readFileSync(path.join(__dirname, 'styles.css'), 'utf8');
+    ck('CU', 'CSS：标签 nowrap + flex 固定、可拉伸窗口样式在',
+      /\.est-md-boxfields label > span \{ flex: 0 0 auto; white-space: nowrap; \}/.test(cssSrc) && /\.est-md-top label > span/.test(cssSrc));
+    // 三边横排：输入框固定宽度、不随窗口拉长（防止退回 width:100% 长条）
+    ck('CU', '立体箱体三边横排、输入框固定宽度不拉伸',
+      /\.est-md-boxfields \{[^}]*flex-direction: row/.test(cssSrc) &&
+      /\.est-md-boxfields input \{ flex: 0 0 auto; width: 92px;/.test(cssSrc) &&
+      !/\.est-md-boxfields input \{[^}]*width: 100%/.test(cssSrc));
+
+    // UI 冒烟：真跑 estOpenMultiDoor 拼 body，确认立体箱体 tab/SVG/三输入框都在且不抛错
+    {
+      const smokeCtx = {
+        console, window: { Estimate: E }, Estimate: E,
+        document: { getElementById: () => null },
+        modal: { open: (t, b) => { smokeCtx.__body = b; }, close: () => {} },
+        toast: () => {}, esc: (x) => String(x == null ? '' : x),
+        estCfg: () => ({ door: {}, synonyms: {}, params: {} }),
+        estMdFaceHint: () => ({ a: '宽', b: '高', tipA: '', tipB: '' }),
+      };
+      vm.createContext(smokeCtx);
+      const uiSrc = [
+        'let _estUI = { doorFaces: null };',
+        slice('function estMultiDoorFaces()', 'function estOpenMultiDoor()'),
+        slice('function estOpenMultiDoor()', '/* 按面名给出两条边的用词提示'),
+      ].join('\n');
+      let threw = false;
+      try { vm.runInContext(uiSrc, smokeCtx); vm.runInContext('estOpenMultiDoor()', smokeCtx); } catch (e) { threw = true; }
+      const b = smokeCtx.__body || '';
+      ck('CU', 'estOpenMultiDoor 真跑不抛错（防函数定义被覆盖回归）', !threw && b.length > 0);
+      ck('CU', '弹窗 body 含立体箱体 tab/SVG/三输入框/面选择',
+        b.includes('estMdSwitch(\'box\')') && b.includes('est-md-cube') && b.includes('estBoxW') && b.includes('estBoxH') && b.includes('estBoxD') && b.includes('estBoxPicks'));
+    }
+  }
+
+  console.log('\n=== CV. 传图识别：状态可见 + 服务端视觉超时 ===');
+  {
+    // 前端状态函数切片：就地写提示条 + localStorage，错误 tone 生效
+    const stateSrc = slice('function estMdRecogState(', 'function estMdPickImage()');
+    const store = {};
+    const tip = { textContent: '', cls: {}, classList: { toggle: (c, on) => { tip.cls[c] = !!on; } } };
+    const cvCtx = {
+      _estUI: {}, localStorage: { setItem: (k, v) => { store[k] = v; } },
+      document: { getElementById: (id) => id === 'estMdImageTip' ? tip : null, querySelector: () => null },
+      console,
+    };
+    vm.createContext(cvCtx); vm.runInContext(stateSrc, cvCtx);
+    cvCtx.estMdRecogState('识别未成功：未部署', 'error');
+    ck('CV', '状态函数就地写提示条文本', tip.textContent === '识别未成功：未部署');
+    ck('CV', '错误状态带 is-error 样式', tip.cls['is-error'] === true);
+    ck('CV', '状态写 localStorage 供回溯', JSON.parse(store.est_recog_last).msg === '识别未成功：未部署');
+    cvCtx.estMdRecogState('正在识别…', 'busy');
+    ck('CV', 'busy 状态清掉 error、带 is-busy', tip.cls['is-error'] === false && tip.cls['is-busy'] === true);
+    // 前端守卫与文案：本地模式/失败原因都在提示条写着，不靠一闪而过的 toast
+    ck('CV', '传图按钮本地模式直接提示并 return',
+      appSrc.includes('MODE !== "cloud" || !sb') && appSrc.includes('传图识别需先登录云端账号'));
+    ck('CV', '识别失败原因覆盖未配key/超时/未部署',
+      appSrc.includes('服务端未配智谱 LLM_API_KEY') && appSrc.includes('视觉模型超时') && appSrc.includes('识别函数未部署'));
+    ck('CV', '状态条 CSS 有 error/busy 变体',
+      /\.est-md-recog-tip\.is-error/.test(cssSrc) && /\.est-md-recog-tip\.is-busy/.test(cssSrc));
+    // 服务端：imagerecog 40s 超时 + 跳过 response_format（避免 400 重试叠加超时）
+    const aiSrc = fs.readFileSync(path.join(__dirname, 'supabase', 'functions', 'estimate-ai', 'index.ts'), 'utf8');
+    ck('CV', '服务端 imagerecog 视觉超时 40s、跳过 json_format',
+      /imageUrl: visionImageUrl, timeoutMs: 40000, noJsonFormat: true/.test(aiSrc));
+    ck('CV', '服务端 llmChat 支持 noJsonFormat 跳过 response_format',
+      aiSrc.includes('noJsonFormat?: boolean') && /attempt === 0 && !cfg\.noJsonFormat/.test(aiSrc));
+    ck('CV', '其他模式超时口径未改（quotecheck 仍 11s/9s）',
+      /glmCfg\.timeoutMs = 11000/.test(aiSrc) && /deepCfg\.timeoutMs = 9000/.test(aiSrc));
+    // CW：400 根因修复——老 glm-4v-flash 被智谱下线返回 400，换主推模型 + 把真实原因带回前端
+    ck('CW', '默认视觉模型换 glm-4.6v-flash（不再用被拒的 glm-4v-flash）',
+      aiSrc.includes('Deno.env.get("VISION_MODEL") || "glm-4.6v-flash"'));
+    ck('CW', 'llmChat 从 400 响应体提取真实原因（llmErrDetail）',
+      /function llmErrDetail\(t: string\): string/.test(aiSrc)
+      && aiSrc.includes('j?.error?.message || j?.error?.code'));
+    ck('CW', 'llmChat 返回 detail 字段并随 400 错误码带出',
+      /Promise<\{ raw: string; code: string; detail\?: string \}>/.test(aiSrc)
+      && /code: "LLM_HTTP_" \+ resp\.status, detail/.test(aiSrc));
+    ck('CW', 'noJsonFormat 下 400 不无谓重试（直接返回原因）',
+      /resp\.status === 400 && attempt === 0 && !cfg\.noJsonFormat\) continue/.test(aiSrc));
+    ck('CW', '错误文案把 LLM 原因拼进 errText，前端可见',
+      aiSrc.includes('const detailPart = errDetail ? `；原因：${errDetail}` : ""')
+      && aiSrc.includes('${engineDetail.glmErr || "未配置"}${detailPart}'));
+    ck('CW', '前端错误文案截断放宽到 200（原 90 会截掉智谱原因）',
+      appSrc.includes('String(why).slice(0, 200)') && !appSrc.includes('String(why).slice(0, 90)'));
+    // CX：429 限流自动退避重试（免费视觉模型并发高时毫秒级拒绝）
+    ck('CX', 'LlmCfg 支持 retry429 开关（仅视觉启用）',
+      aiSrc.includes('retry429?: boolean'));
+    ck('CX', '视觉 glmCfg 启用 retry429',
+      /imageUrl: visionImageUrl, timeoutMs: 40000, noJsonFormat: true, retry429: true/.test(aiSrc));
+    ck('CX', '重试上限 maxAttempts：retry429 时 3 次、否则 2 次',
+      aiSrc.includes('const maxAttempts = cfg.retry429 ? 3 : 2'));
+    ck('CX', '429 退避重试带总耗时闸 8s（防叠加撞破前端 45s）',
+      /resp\.status === 429 && cfg\.retry429 && attempt < maxAttempts - 1/
+        .test(aiSrc) && aiSrc.includes('(Date.now() - startAt) < 8000'));
+    ck('CX', '退避等待递增（700×(attempt+1)）',
+      aiSrc.includes('setTimeout(r, 700 * (attempt + 1))'));
+    // CY：传图识别成功提示不再重复（服务端 notes 已含尺寸/骨架提醒，前端曾硬编码同一句）
+    ck('CY', '识别成功文案：有 notes 用 notes、不叠加兜底（防重复）',
+      appSrc.includes('parts.push(note || "尺寸请现场量后填入')
+      && !/parts\.push\("尺寸请现场量后填入；骨架\/厚度\/离地照片看不到，需现场确认"\);\s*\n\s*if \(data\.notes\)/.test(appSrc));
+    ck('CY', '识别成功文案：无 notes 时仍有本地兜底',
+      appSrc.includes('|| "尺寸请现场量后填入；骨架/厚度/离地照片看不到，需现场确认"'));
+  }
+
+  console.log('\n=== CZ. 分面算料发光字字数/字高：识别回填 + 按字数×字高²精算 ===');
+  {
+    // 内核算料：有字数+字高 → 精算；只有字数 → 40% 暂估（老口径不变）
+    const faces = [{ label: '前', w: 6, h: 2, qty: 1 }, { label: '上', w: 6, h: 0.6, qty: 1 }];
+    const cfg = { faces, recipeKey: 'alc', extras: {}, extraDefs: {}, extraHidden: {} };
+    const dFull = E.tryDoorRecipe('立体门头 铝塑板 发光字6个60厘米', cfg);
+    const dQtyOnly = E.tryDoorRecipe('立体门头 铝塑板 发光字6个', cfg);
+    const dNone = E.tryDoorRecipe('立体门头 铝塑板', cfg);
+    const ledFull = (dFull.hits || []).find((h) => h.id === 'i_led');
+    const ledQty = (dQtyOnly.hits || []).find((h) => h.id === 'i_led');
+    const ledNone = (dNone.hits || []).find((h) => h.id === 'i_led');
+    ck('CZ', '多面+字数+字高：charQty/charH 正确解析', dFull.charQty === 6 && Math.abs(dFull.charH - 0.6) < 1e-9,
+      JSON.stringify([dFull.charQty, dFull.charH]));
+    ck('CZ', '字数+字高 → 字面积=6×0.6²=2.16㎡（工+料都精算）',
+      ledFull && Math.abs(ledFull.q - 2.16) < 0.01
+        && (dFull.hits || []).some((h) => h.type === 'mat' && /发光字/.test(h.n || '') && Math.abs(h.q - 2.16) < 0.01),
+      JSON.stringify({ led: ledFull && ledFull.q, calc: ledFull && ledFull.calc }));
+    ck('CZ', '只有字数（无字高）→ 退回门头面积40%暂估（老口径不变）',
+      dQtyOnly.charQty === 6 && dQtyOnly.charH == null && ledQty && Math.abs(ledQty.q - 4.8) < 0.01,
+      JSON.stringify([dQtyOnly.charH, ledQty && ledQty.q]));
+    ck('CZ', '无字数无字高 → 与旧版一致仍 4.8㎡', ledNone && Math.abs(ledNone.q - 4.8) < 0.01, String(ledNone && ledNone.q));
+    // app.js 接线静态断言
+    ck('CZ', '弹窗新增字数/字高输入框（固定宽样式）',
+      appSrc.includes('id="estMdCharQty"') && appSrc.includes('id="estMdCharH"')
+      && fs.readFileSync(path.join(ROOT, 'styles.css'), 'utf8').includes('.est-md-chars'));
+    ck('CZ', 'estMdCharInput 存字数/字高到 _estUI',
+      appSrc.includes('function estMdCharInput(') && appSrc.includes('"doorCharQty" : "doorCharH"'));
+    ck('CZ', '识别字数回填个数框、字高留空现场量',
+      appSrc.includes('if (Number(data.glowChars) > 0) _estUI.doorCharQty = Number(data.glowChars)')
+      && appSrc.includes('已填入个数框，请现场量单字字高'));
+    ck('CZ', '生成清单合成文本拼「发光字N个X厘米」交内核精算',
+      appSrc.includes('txt += ` 发光字${charQty}个${charH}厘米`') && appSrc.includes('txt += ` 发光字${charQty}个`'));
+    ck('CZ', '拆完即清字数/字高，避免下次误带',
+      appSrc.includes('_estUI.doorCharQty = 0;') && appSrc.includes('_estUI.doorCharH = 0;'));
+  }
+
+  console.log('\n=== DA. craftLook 做法参考文字：识别展示但不碰算料链 ===');
+  {
+    const aiSrc = fs.readFileSync(path.join(ROOT, 'supabase/functions/estimate-ai/index.ts'), 'utf8');
+    // 服务端：提示词四项白名单、JSON schema、响应裁剪、返回字段
+    ck('DA', 'IMAGERECOG_SYS 要求 craftLook 只写四项看得见做法',
+      /craftLook 只描述照片里【看得见的做法线索】，限四项：字壳材质/.test(aiSrc)
+      && aiSrc.includes('发光方式（正发光/背发光/侧发光/内打光/不发光）')
+      && aiSrc.includes('包边（有无不锈钢包边/折边）') && aiSrc.includes('安装方式（贴墙/外挑/吊装/落地）'));
+    ck('DA', 'craftLook 用「看着像」开头、≤60字、看不清填做法看不清',
+      aiSrc.includes('用「看着像…」开头，≤60字') && aiSrc.includes('看不清就填「做法看不清」'));
+    ck('DA', 'craftLook 禁止据此自动选工艺/改配方/断言精确做法',
+      aiSrc.includes('禁止据此自动选工艺、改配方或断言精确做法'));
+    ck('DA', 'JSON 输出模板含 craftLook 字段', /"craftLook":"看着像…（≤60字/.test(aiSrc));
+    ck('DA', '响应裁剪白名单收 craftLook（slice 60）',
+      aiSrc.includes('const craftLook = String(parsed.craftLook || "").trim().slice(0, 60);'));
+    ck('DA', 'imagerecog 返回 craftLook 字段',
+      /return json\(\{ ok: true, kind, material, faces, glowChars, shapeLook, craftLook, notes, engine \}\)/.test(aiSrc));
+    ck('DA', '答复注释明确 craftLook 不写进 doorCfg、不碰算料/金额链',
+      aiSrc.includes('绝不写进 doorCfg.shape/recipeKey/extras，不碰算料链与金额链'));
+    // 前端：只展示，不写 _estUI/doorCfg
+    ck('DA', '前端展示 craftLook（看着像/做法看不清原样）',
+      appSrc.includes('const craft = String(data.craftLook || "").trim().slice(0, 60);')
+      && appSrc.includes('parts.push(/^看着像/.test(craft) ? `做法${craft}` : `做法看着像${craft}`)'));
+    ck('DA', '前端 craftLook 不写任何 doorCfg/算料字段',
+      !/doorCfg\.[A-Za-z]+\s*=\s*craft/.test(appSrc) && !/_estUI\.[A-Za-z]+\s*=\s*craft/.test(appSrc));
+    // 帮助文档
+    ck('DA', '说明书补 craftLook 做法参考说明',
+      fs.readFileSync(path.join(ROOT, 'help.html'), 'utf8').includes('做法看着像'));
+    // DB：防把「背发光字+灯箱面」误判成铝塑板门头（用户 6328 图反馈）
+    ck('DB', '提示词加防误判规则：主体是字时 kind 以字工艺命名、不叫铝塑板门头',
+      aiSrc.includes('7. 防误判（重要）') && aiSrc.includes('不要把整块门头叫成「铝塑板门头」')
+      && aiSrc.includes('kind 以字工艺命名（发光字门头/背发光字门头/立体字门头）'));
+    ck('DB', '面板整块发光/透光优先 lightbox、不判 alc',
+      aiSrc.includes('面板整块均匀发光/透光（软膜/灯箱面）优先 lightbox，不是 alc 铝塑板')
+      && aiSrc.includes('整块均匀发光/透光的面板选 lightbox，不要选 alc'));
+    ck('DB', '字壳材质写 craftLook、material 指底板；金属字背发光/包边/灯槽都进 craftLook',
+      aiSrc.includes('【底板/面板】材质才进 material，字壳材质写 craftLook')
+      && aiSrc.includes('金属字背发光、玫瑰金/钛金字壳、不锈钢包边、顶部灯槽等写进 craftLook'));
+    ck('DB', 'kind 示例补背发光字门头/软膜灯箱',
+      /发光字门头\/背发光字门头\/软膜灯箱\/灯箱\/铝塑板门头/.test(aiSrc));
+    ck('DB', 'glowChars 只数发光字、logo图形和不发光小字不算',
+      aiSrc.includes('只数发光字，logo 图形和不发光的小字不算'));
+    ck('DB', 'material 分不清填 generic、不硬套 alc', aiSrc.includes('分不清填 generic，不要硬套 alc'));
+    // DC：B 方案——材质只提示、不自动选配方（根治认不准直接改算料起点）
+    ck('DC', '识别成功不再自动写 doorFacesRecipe',
+      !appSrc.includes('_estUI.doorFacesRecipe = data.material')
+      && appSrc.includes('B 方案（2026-12-10）：材质推测只作提示，绝不自动选中配方'));
+    ck('DC', '材质提示改为「仅参考，请手动核对材质工艺」',
+      appSrc.includes('材质看着像${matName}（仅参考，请手动核对上方「材质工艺」）'));
+    ck('DC', '识别到的字数仍回填（B 方案不影响字数回填）',
+      appSrc.includes('if (Number(data.glowChars) > 0) _estUI.doorCharQty = Number(data.glowChars)'));
+    ck('DC', '生成清单仍按用户当前下拉值选配方（rk 来自 estMdRecipe）',
+      appSrc.includes('const rk = sel ? sel.value : "generic"') && appSrc.includes('_estUI.doorFacesRecipe = rk;'));
   }
 
   console.log(`\n=== 汇总：${PASS} 通过 / ${FAIL} 失败 ===`);

@@ -27440,25 +27440,27 @@ async function requireAdminPassword(actionName) {
    手机端不启用（保持全宽居中）。位置/尺寸存 localStorage 沿用；双击标题栏恢复默认居中；
    清理时复位内联样式，避免复用同一 .modal 的其他弹窗继承浮窗尺寸。 */
 let _modalWinCleanup = null;
-function initModalWindowControls(box) {
+function initModalWindowControls(box, opts) {
   if (typeof _modalWinCleanup === "function") { _modalWinCleanup(); _modalWinCleanup = null; }
   if (!box || window.innerWidth <= 768) return;
   const popup = document.getElementById("modal");
   if (!popup) return;
-  // key 换 v2：老版本存的是 560 窄窗，若沿用会让「默认两栏宽窗」永远不生效（一次性迁移）
-  const KEY = "project_form_win_geom_v2";
+  const o = opts || {};
+  // key 换 v2：老版本存的是 560 窄窗，若沿用会让「默认两栏宽窗」永远不生效（一次性迁移）。
+  // 不同弹窗用自己的 key，避免项目预约表单的尺寸/位置串到别的弹窗（2026-12-10）。
+  const KEY = o.key || "project_form_win_geom_v2";
   let saved = null;
   try { saved = JSON.parse(localStorage.getItem(KEY) || "null"); } catch (_) {}
   const vw0 = window.innerWidth, vh0 = window.innerHeight;
   // 初始默认＝两栏宽窗（2026-11-22 用户要求）：≥680 自动分栏、≥940 左列封顶。
   // 900 是「左右两列都不挤」的实测宽度；视口不够就按 vw-48 收，最低 560。
-  const defW = Math.max(560, Math.min(900, vw0 - 48));
-  const defH = Math.round(vh0 * 0.9);
-  // 最小宽度 440：允许拖到单列窄窗；再窄时间行/明细行会被压成一列字
+  const defW = o.defW != null ? Math.min(o.defW, vw0 - 24) : Math.max(560, Math.min(900, vw0 - 48));
+  const defH = o.defH != null ? Math.min(o.defH, vh0 - 24) : Math.round(vh0 * 0.9);
+  const minW = o.minW || 440, minH = o.minH || 360;
   const clamp = (x) => {
     const vw = window.innerWidth, vh = window.innerHeight;
-    const w = Math.max(440, Math.min(Number(x.w) || defW, vw - 24));
-    const h = Math.max(360, Math.min(Number(x.h) || defH, vh - 24));
+    const w = Math.max(minW, Math.min(Number(x.w) || defW, vw - 24));
+    const h = Math.max(minH, Math.min(Number(x.h) || defH, vh - 24));
     return {
       w, h,
       left: Math.max(8, Math.min(Number(x.left) || Math.round((vw - w) / 2), vw - w - 8)),
@@ -27479,6 +27481,7 @@ function initModalWindowControls(box) {
   // 左右分栏（1fr:1.1fr，两列都不至于太窄）；≥940px 再挂 .modal--xl2，
   // 左列封顶 540px、多余宽度全给右列（见 styles.css .modal--xl 段）。
   const syncXl = () => {
+    if (o.noXl) return; // 非表单弹窗不启用两栏分栏
     const w = box.getBoundingClientRect().width;
     box.classList.toggle("modal--xl", w >= 680);
     box.classList.toggle("modal--xl2", w >= 940);
@@ -27677,7 +27680,7 @@ const modal = {
     }
     // 最小化按钮只对宽弹窗（预约表单）显示，手机端不显示
     const modalMinBtn = document.getElementById("modalMin");
-    if (modalMinBtn) modalMinBtn.style.display = (options && options.wide && window.innerWidth > 768) ? "" : "none";
+    if (modalMinBtn) modalMinBtn.style.display = (options && options.wide && !options.noMin && window.innerWidth > 768) ? "" : "none";
 
     if (options.hideFooter) {
       modalFooter.classList.add("hidden");
@@ -27704,7 +27707,7 @@ const modal = {
     document.body.classList.add("modal-open");
     document.documentElement.classList.add("modal-open");
     initCustomSelects(document.getElementById("modalBody"));
-    if (options && options.wide && modalBox) initModalWindowControls(modalBox);
+    if (options && options.wide && modalBox) initModalWindowControls(modalBox, options.winOpts);
     else if (typeof _modalWinCleanup === "function") { _modalWinCleanup(); _modalWinCleanup = null; }
     if (typeof options.onOpen === "function") {
       try { options.onOpen(); } catch (e) { console.warn("modal.onOpen failed:", e); }
@@ -33556,9 +33559,9 @@ if ("serviceWorker" in navigator && window.location.protocol !== "file:") {
   }, true);
 
   // 当前前端版本号，由 release.js 按源文件内容自动计算并与 sw.js 的 VERSION 保持同步。
-  const APP_VERSION = "vac9f1e1d";
+  const APP_VERSION = "v3fac55d5";
   // 展示用发布序号（每次内容变化 +1）；只给界面看，缓存/更新判断仍用上面的内容指纹。
-  const BUILD_NO = 63;
+  const BUILD_NO = 80;
   // 暴露给全局（「我的」页版本块 / 关于弹窗 / 版本状态查询使用）
   window.__APP_VERSION__ = APP_VERSION;
   window.__BUILD_NO__ = BUILD_NO;
@@ -36033,6 +36036,9 @@ function normalizeEstimateConfig(cfg) {
         lampGap: num(src.lampGap, 0.2, 0.1, 1),
         // 铝方通/格栅中心间距（米）：行业 8–15cm，默认 12cm；只影响「铝方通/格栅门头」配方
         lvfGap: num(src.lvfGap, 0.12, 0.05, 0.5),
+        // 灯池折边（2026-12-10）：进深=立边折起高度、槽宽=池底开口宽（米），只在勾「灯池/折边造型」时参与算量
+        coveDepth: num(src.coveDepth, 0.1, 0.02, 1),
+        coveWidth: num(src.coveWidth, 0.15, 0.02, 1),
         extras: ex,
       };
     })(),
@@ -36680,7 +36686,7 @@ function buildCostEstimate(work, result, ctx, items) {
     at: new Date().toISOString(),
     by: currentProfile ? (currentProfile.id || null) : null,
     items: normalizeWorkItems(items), // 施工明细（内容/数量/单位/工时/备注），与测算 work/rows 同快照
-    work: (work || []).map((w) => ({ n: w.n, u: w.u, q: w.q, id: w.id || "", calc: w.calc || "", isMat: !!w.isMat, kind: w.kind || "", p: w.p, cid: w.cid || "", mode: w.mode || "", h: w.h, tr: w.tr })),
+    work: (work || []).map((w) => ({ n: w.n, u: w.u, q: w.q, id: w.id || "", calc: w.calc || "", isMat: !!w.isMat, kind: w.kind || "", p: w.p, cid: w.cid || "", mode: w.mode || "", h: w.h, tr: w.tr, hm: w.hm, hh: !!w.hh })),
     // id 带上定额项 id：完工后「按项反推工时」要按 id 把实际工时分摊回具体项
     // （老快照没有 id，反推时按 work/rows 顺序对齐并校验行数，对不齐就跳过该单）
     rows: (result && result.rows || []).map((r) => ({ id: (r.it && r.it.id) || "", n: r.n, u: r.u, q: r.q, hours: r.hours, fee: r.fee, isMat: !!r.isMat, note: r.note || "" })),
@@ -36943,6 +36949,7 @@ function openEstimateModal(opts) {
             <div class="est-btnrow">
               <button class="btn small est-parse-btn" onclick="estSmartParse()" title="按施工内容自动拆解：识别尺寸/数量/材质，匹配定额工时与材料"><span class="est-parse-ico" aria-hidden="true">✨</span>智能拆解</button>
               <button class="btn small ghost est-ai-btn" id="estAiPolishBtn" onclick="estAiPolish()" title="AI 按内置标准施工项转写口语描述（不编数字，只提醒补尺寸/字数），回填输入框、不自动拆解、不改金额">✨ 智能转化</button>
+              <button class="btn small ghost" onclick="estOpenMultiDoor()" title="立体门头分面算料：前/上/底/左/右各填尺寸，自动按面展开算料；也可按展开面积快录">分面算料</button>
               <button class="btn small ghost" onclick="estOpenScenes('combo')" title="整套方案 + 专项测算（脚手架 / 土建 / 精神堡垒）">方案库</button>
               <button class="btn small ghost" onclick="estOpenQuickAdd()" title="从常用施工项里勾选加入清单">常用施工项</button>
               <button class="btn small ghost" onclick="estOpenHistory()" title="最近的测算记录">历史</button>
@@ -38611,14 +38618,23 @@ function estSmartParse(picked, skipCombo) {
   let autoInfo = "";
   let transInfo = "";   // 自动识别到的运输里程说明
   let transHint = "";   // 有运输需求但没写公里数时的提示
+  let extraInfo = "";   // 自动追加的工况附加项说明
   let glowGuess = 0;    // 门头只写尺寸、没写字数时：发光字面积按门头 40% 暂估，需提示用户补字数
   // 门头/店招：先按材质配方展开（骨架/面板/焊点/材料逐项），这是原测算器的核心能力（2026-11-19 补接入）
   // 判定统一走内核 isDoorText（2026-11-22）：门头/店招/门脸 + 带尺寸的「招牌」，纯拆除不展开
   const isDoorText = (Estimate && Estimate.isDoorText) ? Estimate.isDoorText(txt) : /门头|店招|门脸/.test(txt);
   if (isDoorText && Estimate.tryDoorRecipe) {
+    const hasFaces = Array.isArray(_estUI.doorFaces) && _estUI.doorFaces.length > 0;
     const doorCfg = { ...((estCfg().door) || {}), synonyms: estCfg().synonyms, params: estCfg().params,
       catP: estCatPriceMap(),
       extras: _estUI.doorExtras || {}, extraDefs: estCfg().doorEx, extraHidden: estCfg().doorExHide };
+    if (hasFaces) {
+      doorCfg.faces = _estUI.doorFaces.slice();
+      if (_estUI.doorFacesRecipe) {
+        // 用户选的材质配方覆盖内置识别：把内核 matchDoorRecipe 结果强制成所选 key
+        doorCfg.recipeKey = _estUI.doorFacesRecipe;
+      }
+    }
     let door = Estimate.tryDoorRecipe(txt, doorCfg);
     // 主干已含侧包时内核已忽略包边类勾选，这里把状态也清掉，避免下次换配方又冒出来重复计价
     ((door && door.hiddenExtras) || []).forEach((k) => { if (_estUI.doorExtras && _estUI.doorExtras[k]) delete _estUI.doorExtras[k]; });
@@ -38635,6 +38651,7 @@ function estSmartParse(picked, skipCombo) {
       const wc = door.hits.filter((h) => h.type !== "mat").length;
       const mc = door.hits.filter((h) => h.type === "mat").length;
       doorInfo = `（${door.recipe.label}：${wc}项施工+${mc}项材料）`;
+      if (door.multi) doorInfo += ` · 多面${door.faceCount}面展开，合计${door.area}㎡`;
       // 文字写明厚度时已覆盖本次侧包深度+骨架厚度，提示用户核对（配置值本身不改）
       if (door.thickness > 0) doorInfo += ` · 厚度${door.thickness}米已计入侧包和双层骨架`;
       if (door.clearance > 0 && Estimate.scaffoldSets) {
@@ -38751,6 +38768,16 @@ function estSmartParse(picked, skipCombo) {
   // 机械工序自动关联设备租赁（2026-11-25）：挖机/高空车/吊篮补台班费+进场费。
   // 传「已加入的清单」让函数判重（台班累加、进场费只收一次）；同样先确认再补。
   estAutoLinkEquip();
+  // P0 工况附加项：拆除/清运/搬运上楼/吊篮。只在识别到且清单里没有时建议，确认后加入。
+  const extra = estExtraWorkHits(txt, parsed);
+  if (extra.items.length) {
+    const listTxt = extra.items.map((x) => `· ${x.n} ${x.q}${x.u}`).join("\n");
+    if (confirm(`检测到以下工况，是否一起加入清单？\n${listTxt}\n\n加入后可改数量或删除。`)) {
+      extra.items.forEach((w) => estAddWork(w));
+      extraInfo = `，补工况 ${extra.items.length} 项`;
+    }
+  }
+  const extraHint = extra.hints.length ? "；" + extra.hints.join("；") : "";
   renderEstimateWorkList();
   // 运输里程识别（2026-11-22）：施工内容里写了「拉货 20公里 / 送货15km / 来回」时自动带出运输费。
   // 此前只认施工项，把「去拉货 X 公里」整段忽略，用户还得手填里程才不会漏车费。
@@ -38789,9 +38816,13 @@ function estSmartParse(picked, skipCombo) {
   // 原文保留在输入框（2026-11-22 用户反馈）：只记 lastParsedText 防重复累加，不再清空。
   // 直接清空会让人以为输入丢了；保留后既能核对来源文字，改几个字还能继续拆解。
   _estUI.lastParsedText = txt;
-  toast("已拆解 " + parsed.length + " 项" + doorInfo + autoInfo + transInfo + matInfo
+  // 多面 faces 只在本次拆解生效，用完即清，避免下次普通「智能拆解」误带上一组旧面/旧字数
+  _estUI.doorFaces = null;
+  _estUI.doorCharQty = 0;
+  _estUI.doorCharH = 0;
+  toast("已拆解 " + parsed.length + " 项" + doorInfo + autoInfo + transInfo + matInfo + extraInfo
     + (glowGuess ? "，⚠️发光字按门头面积40%暂估，请补字数/字高" : "")
-    + "，数量/单价可改；原文已保留（改字后可再拆）" + transHint);
+    + "，数量/单价可改；原文已保留（改字后可再拆）" + transHint + extraHint);
   const gh = document.getElementById("estGlowHint");
   if (gh) {
     gh.hidden = !glowGuess;
@@ -38828,6 +38859,38 @@ function estAddWork(w) {
     if (w.extraKey) item.extraKey = w.extraKey; // 门头工艺增项：取消勾选时整组移除
     _estUI.work.push(item);
   }
+}
+
+/* P0 工况附加项识别（2026-11-22）：拆除/清运/搬运上楼/吊篮。
+   只建议清单里还没有的项；面积型按门头面积算，识别不到面积就只提示不自动加（避免凭空估量）。
+   夜间施工只提示加价，不自动生成工时。 */
+function estExtraWorkHits(txt, parsed) {
+  const has = (id) => (parsed || []).some((h) => h && h.id === id) || (_estUI.work || []).some((w) => w.id === id);
+  const areas = (parsed || [])
+    .filter((h) => h && (h.id === "i_door" || h.id === "i_fascia" || h.id === "i_steel"))
+    .map((h) => Number(h.q) || 0);
+  const area = areas.length ? Math.max(...areas) : 0;
+  const mk = (id, q) => {
+    const it = (window.Estimate && Estimate.getWorkItem) ? Estimate.getWorkItem(id) : null;
+    return it ? { type: "lib", id, n: it.n, u: it.u, q: Math.round((Number(q) || 1) * 100) / 100, calc: "工况自动追加，可改数量/删除" } : null;
+  };
+  const items = [], hints = [];
+  if (/拆除|拆旧|旧招牌|旧字|拆掉|拆卸/.test(txt) && !has("i_remove")) {
+    if (area > 0) { const x = mk("i_remove", area); if (x) items.push(x); }
+    else hints.push("拆除旧招牌：未识别到面积，请手动加「旧字/旧招牌拆除」");
+  }
+  if (/清运|垃圾|运走|清理现场/.test(txt) && !has("i_trash")) {
+    if (area > 0) { const x = mk("i_trash", area); if (x) items.push(x); }
+    else hints.push("垃圾清运：未识别到面积，请手动加「建筑垃圾清运」");
+  }
+  if (/无电梯|搬楼|上楼|楼层高|二次搬运/.test(txt) && !has("i_carry")) {
+    const x = mk("i_carry", 1); if (x) items.push(x);
+  }
+  if (/吊篮/.test(txt) && !has("i_basket")) {
+    const x = mk("i_basket", 1); if (x) items.push(x);
+  }
+  if (/夜间|晚上|加班|赶工/.test(txt)) hints.push("夜间/加急施工通常加收 20–30%，可在行内「×工时」上调或提高单价");
+  return { items, hints };
 }
 
 /* 拆解结果中可补材料的画面/板材项：按 id 合并工程量，单价取单价库；已在清单中的不重复补。
@@ -39078,6 +39141,13 @@ function renderEstimateWorkList() {
     const nameHtml = renamable
       ? `<div class="est-work-name"><input class="est-work-name-in" value="${esc(w.n)}" placeholder="填写名称" list="estMatNameDl" title="点击直接改名称；自定义施工项打定额名会自动带出单位/工时/工种" onchange="estWorkNameChange(${i},this.value)"/>${tag}</div>`
       : `<div class="est-work-name" title="${esc(w.calc || w.n)}">${esc(w.n)}</div>`;
+    // 行级调整（2026-11-22）：定额项可设「本单工时系数」；受高度影响的项可单独标「高空」。
+    // 只影响本单快照，不写全局 WH——老墙/夜间/搭架等特殊情况不再污染以后所有单。
+    const libIt = (!isHours && !w.isMat && w.id && window.Estimate && Estimate.getWorkItem) ? Estimate.getWorkItem(w.id) : null;
+    const adjustHtml = libIt
+      ? `<label class="est-work-hm-wrap" title="本单工时系数：老墙/夜间/搭架等特殊情况，只影响本单，不改全局定额"><span>×</span><input class="est-work-hm" type="number" min="0.1" max="3" step="0.1" value="${w.hm || 1}" data-est-hm="${i}" onchange="estWorkHmChange(${i},this.value)"/></label>`
+        + (libIt.hf ? `<button type="button" class="est-work-hh${w.hh ? " is-on" : ""}" onclick="estWorkHighToggle(${i})" title="本行按高空作业计（工时系数+高空工价），只影响本单">高</button>` : "")
+      : "";
     // 数量区：按工时行给「工时/单位 + 工种 + 金额 + 切换」，其余给「单价」
     const qHtml = isHours
       ? `<div class="est-work-q est-work-q--hours">
@@ -39089,7 +39159,7 @@ function renderEstimateWorkList() {
           <span class="est-work-amt" data-est-amt="${i}" title="${esc(estHoursTitle(w))}">≈ ${fmtEstMoney(estCustomHoursInfo(w).fee)}</span>
           <button type="button" class="est-work-switch" data-est-switch="${i}" onclick="estWorkModeToggle(${i})" title="${esc(estHoursTitle(w))}；点这里改成按金额计价">⇄</button>
         </div>`
-      : `<div class="est-work-q"><input type="number" min="0" step="0.1" value="${w.q}" data-est-q="${i}" onchange="estWorkQtyChange(${i},this.value)" oninput="estWorkQtyChange(${i},this.value)"/>${(w.isMat || w.cid) ? `<input type="number" class="est-work-price" data-est-price="${i}" min="0" step="1" value="${w.p || 0}" title="${w.isMat ? '材料' : '专项'}单价(元)" onchange="estWorkPriceChange(${i},this.value)" oninput="estWorkPriceChange(${i},this.value)"/>` : ''}<span>${w.isMat ? '元/' + esc(w.u || '项') : esc(w.u || '')}</span></div>`;
+      : `<div class="est-work-q"><input type="number" min="0" step="0.1" value="${w.q}" data-est-q="${i}" onchange="estWorkQtyChange(${i},this.value)" oninput="estWorkQtyChange(${i},this.value)"/>${(w.isMat || w.cid) ? `<input type="number" class="est-work-price" data-est-price="${i}" min="0" step="1" value="${w.p || 0}" title="${w.isMat ? '材料' : '专项'}单价(元)" onchange="estWorkPriceChange(${i},this.value)" oninput="estWorkPriceChange(${i},this.value)"/>` : ''}<span>${w.isMat ? '元/' + esc(w.u || '项') : esc(w.u || '')}</span>${adjustHtml}</div>`;
     let calcHtml = "";
     if (w.custom && !isHours && w.mode !== "equip") {
       const amt = (Number(w.q) || 0) * (Number(w.p) || 0);
@@ -39136,6 +39206,28 @@ function estWorkQtyChange(i, v) {
   _estUI.work[i].q = q;
   estWorkRefreshCalc(i); // 按工时行：合计随数量变
   estRecalc(); // 只更新结果，不重绘清单（避免输入焦点丢失）
+}
+
+/* 行级工时系数（只影响本单，不写全局 WH）：老墙/夜间/搭架等特殊工况直接 ×1.2~1.5 */
+function estWorkHmChange(i, v) {
+  if (!_estUI || !_estUI.work[i]) return;
+  let n = parseFloat(v);
+  if (!isFinite(n) || n <= 0) n = 1;
+  n = Math.min(3, Math.max(0.1, Math.round(n * 10) / 10));
+  const w = _estUI.work[i];
+  if (n === 1) delete w.hm; else w.hm = n;
+  const el = document.querySelector(`#estWorkList [data-est-hm="${i}"]`);
+  if (el) el.value = n;
+  estRecalc();
+}
+
+/* 行级「高空」标记：一单里门头 4 米 + 楼顶字 25 米时，只给楼顶字这行标高空 */
+function estWorkHighToggle(i) {
+  if (!_estUI || !_estUI.work[i]) return;
+  const w = _estUI.work[i];
+  w.hh = !w.hh;
+  renderEstimateWorkList();
+  estRecalc();
 }
 
 function estRemoveWork(i) {
@@ -39204,6 +39296,53 @@ function fmtEstHours(n) { return (Math.round((Number(n) || 0) * 10) / 10).toFixe
 function updateDrawerSummary(r) {
   const sum = document.getElementById("estDrawerSummary");
   if (sum) sum.textContent = r ? `${fmtEstHours(r.totalHours)}h · ${fmtEstMoney(r.grand)}` : "";
+}
+
+/* 保存/插入前自检（P0 防错）：只提示不改数，确认后继续。
+   规则都来自实际踩过的坑：数量为 0、同名重复、发光字面积超过门头、有字无材料、合计低于材料成本、人工占比异常。 */
+function estPreflight(r) {
+  const out = [];
+  if (!r || !_estUI) return out;
+  const work = _estUI.work || [];
+  const add = (lv, t) => out.push({ lv, t });
+  const zeros = work.filter((w) => !(Number(w.q) > 0) && w.mode !== "equip");
+  if (zeros.length) add("warn", `${zeros.length} 项数量为 0：${zeros.slice(0, 3).map((w) => w.n).join("、")}${zeros.length > 3 ? "…" : ""}`);
+  const seen = new Map();
+  work.forEach((w) => {
+    const k = (w.isMat ? "M:" : "") + w.n + "|" + (w.u || "");
+    seen.set(k, (seen.get(k) || 0) + 1);
+  });
+  const dups = [...seen.entries()].filter(([, c]) => c > 1).map(([k]) => k.split("|")[0].replace(/^M:/, ""));
+  if (dups.length) add("warn", `清单里有重复项：${dups.slice(0, 3).join("、")}${dups.length > 3 ? "…" : ""}，确认是否合并`);
+  const doorA = Math.max(0, ...work.filter((w) => /门头|招牌/.test(w.n) && w.u === "㎡").map((w) => Number(w.q) || 0));
+  const ledA = work.filter((w) => /发光字/.test(w.n) && w.u === "㎡").reduce((s, w) => s + (Number(w.q) || 0), 0);
+  if (doorA > 0 && ledA > doorA * 0.6) add("warn", `发光字 ${ledA}㎡ 超过门头 ${doorA}㎡ 的 60%，核对字数/字高`);
+  const names = work.map((w) => w.n).join(" ");
+  if (/发光字|灯箱|亚克力|铝塑板|喷绘/.test(names) && !(Number(r.matFee) > 0)) add("warn", "含发光字/灯箱/板材，但材料费为 0，可能漏了材料项");
+  if (Number(r.matTotal) > 0 && Number(r.grand) < Number(r.matTotal) * 1.02) add("err", `合计 ${fmtEstMoney(r.grand)} 低于材料成本 ${fmtEstMoney(r.matTotal)}，会亏`);
+  if (Number(r.matFee) > 0 && Number(r.grand) > 0 && Number(r.labor) / Number(r.grand) < 0.1) add("warn", `人工只占 ${Math.round(Number(r.labor) / Number(r.grand) * 100)}%，核对是否漏工时`);
+  return out;
+}
+function estPreflightHtml(r) {
+  const list = estPreflight(r);
+  if (!list.length) return "";
+  return `<div class="est-pf">${list.map((x) => `<div class="est-pf-item ${x.lv}">${x.lv === "err" ? "⛔" : "⚠️"} ${esc(x.t)}</div>`).join("")}</div>`;
+}
+/* 门头行业口径提示（2026-12-10）：只读清单、不写任何金额/工时。
+   检测到门头骨架或面板项时常驻显示，提醒三件行业里最容易因口径不同差钱/验收不过的事：
+   ①投影 vs 展开面积 ②上海/深圳规范禁粘贴法（干挂）③型钢壁厚报批≥3mm。 */
+function estDoorCraftNote() {
+  const has = (_estUI.work || []).some((w) => w && (w.id === "i_steel" || w.id === "i_fascia" || w.id === "i_aluclad"));
+  if (!has) return "";
+  return `<div class="est-craft-note">行业口径：面板按<b>投影面积</b>还是<b>展开面积</b>（含上下/侧包）报价可差 30–80%，签单前写明；` +
+    `上海 6.2.12 / 深圳 5.2.17 要求铝塑板<b>干挂</b>、不得粘贴法（需报批项目按此验收）；` +
+    `报批用室外型钢壁厚≥3mm，行业常用 1.5–2.0mm 负差管，报价单写清规格壁厚。</div>`;
+}
+/* 插入/导出前的确认闸：有提示时先让用户看一眼，确认后再继续 */
+function estPreflightGate() {
+  const list = estPreflight(_estUI && _estUI.result);
+  if (!list.length) return true;
+  return confirm("测算提示：\n\n" + list.map((x) => "· " + x.t).join("\n") + "\n\n仍要继续吗？");
 }
 
 function renderEstimateResult(r, ctx) {
@@ -39299,7 +39438,9 @@ function renderEstimateResult(r, ctx) {
       <div class="est-total-line grand"><span>合计</span><b>${fmtEstMoney(r.grand)}</b></div>
       <div class="est-total-line"><span>施工组织建议</span><b>${crewTxt}</b></div>
       ${exWarn ? `<div class="est-ex-warn">⚠ 工艺增项已占主干 ${Math.round(exRatio * 100)}%：包边/檐口/雨棚/底板这类多为可选项，核对是否重复勾选或计量方式不合适（门头工艺在拆解面板可取消）。</div>` : ''}
-    </div>`;
+    </div>
+    ${estDoorCraftNote()}
+    ${estPreflightHtml(r)}`;
 
   if (foot) {
     const btns = [];
@@ -39366,7 +39507,7 @@ function estRenderAdvanced() {
     const c = estCfg();
     const TR = (Estimate && Estimate.TRADES) || {};
     const tradeTxt = Object.keys(TR).map((k) => `${TR[k].n} ¥${c.params[TR[k].k]}/时`).join(" · ");
-    note.innerHTML = `工种单价：${tradeTxt}。人工费＝工时×本项工种单价；标「高」的项在高空时改按高空工单价。自定义施工项按「工时/单位 × 所选工种单价」计，不再叠高度/墙面系数。定额工时与工种单价属全局配置${estCanManage() ? `，<button class="linkbtn" onclick="estOpenCfgHub('items')">去「配置管理」修改</button>` : "，由管理员在「配置管理」维护"}。`;
+    note.innerHTML = `工种单价：${tradeTxt}。人工费＝工时×本项工种单价；标「高」的项在高空时改按高空工单价。清单每行可单独调「×工时」或标「高」，只影响本单（老墙/夜间/搭架不必改全局定额）。自定义施工项按「工时/单位 × 所选工种单价」计，不再叠高度/墙面系数。定额工时与工种单价属全局配置${estCanManage() ? `，<button class="linkbtn" onclick="estOpenCfgHub('items')">去「配置管理」修改</button>` : "，由管理员在「配置管理」维护"}。`;
   }
   estUpdateCondHint();
 }
@@ -39498,6 +39639,384 @@ function estOpenQuickAdd() {
   estShowDrawer("常用施工项（点选 / 联想 / 批量）", `${adminBar}${batch}${search}<div id="estPickList">${rows}</div>`);
 }
 
+/* ===== 多面门头录入（2026-12-10）=====
+   立体门头「上/座/前/底/左/右」每面尺寸不同，单 w×h 表达不了。这里逐面录入，
+   交给内核 expandDoorMulti 逐面展开再合并；另给「展开面积快录」给只知道总面积的场合。
+   口径：逐面尺寸=全口径（骨架/侧包/灯条/板材排版按面实尺）；展开面积=净板材面积，不再叠侧包。*/
+/* 立体箱体三边→各面（2026-12-10）：长方体只有宽/高/进深三个独立尺寸，
+   共用的边不该重复填。按面名语义展开：前/后=宽×高，上/底=宽×进深，左/右=进深×高。
+   pick 是要生成的面名数组；返回 [{label,w,h,qty}]，尺寸缺失的面自动跳过。
+   纯函数、不碰 _estUI/金额链，便于测试直接切片调用。 */
+function estBoxFaces(w, h, d, pick) {
+  const W = Number(w) || 0, H = Number(h) || 0, D = Number(d) || 0;
+  // 宽/高是箱体的主尺寸，缺任一则整体不成立（避免只剩侧面这种半截结果）
+  if (!(W > 0) || !(H > 0)) return [];
+  const map = {
+    "前": [W, H], "正": [W, H], "后": [W, H], "背": [W, H],
+    "上": [W, D], "顶": [W, D], "底": [W, D], "下": [W, D],
+    "左": [D, H], "右": [D, H], "侧": [D, H]
+  };
+  const want = Array.isArray(pick) && pick.length ? pick : ["前", "上", "底", "左", "右"];
+  const out = [];
+  want.forEach((name) => {
+    const dim = map[name];
+    if (!dim || !(dim[0] > 0) || !(dim[1] > 0)) return;
+    out.push({ label: name, w: dim[0], h: dim[1], qty: 1 });
+  });
+  return out;
+}
+function estMultiDoorFaces() {
+  return (_estUI && Array.isArray(_estUI.doorFaces)) ? _estUI.doorFaces : [];
+}
+function estOpenMultiDoor() {
+  if (!_estUI) { toast("请先打开测算器"); return; }
+  if (!window.Estimate || !Estimate.tryDoorRecipe) { toast("测算内核未加载"); return; }
+  const recipes = (Estimate.DOOR_RECIPES) || {};
+  const opts = Object.keys(recipes).map((k) => `<option value="${esc(k)}">${esc(recipes[k].label || k)}</option>`).join("");
+  if (!estMultiDoorFaces().length) {
+    _estUI.doorFaces = [
+      { label: "前", w: "", h: "", qty: 1 }, { label: "上", w: "", h: "", qty: 1 },
+      { label: "底", w: "", h: "", qty: 1 }, { label: "左", w: "", h: "", qty: 1 }, { label: "右", w: "", h: "", qty: 1 }
+    ];
+  }
+  const faces = estMultiDoorFaces();
+  const mode = _estUI.doorFacesMode === "area" ? "area" : (_estUI.doorFacesMode === "faces" ? "faces" : "box");
+  const rows = faces.map((f, i) => {
+    const hint = estMdFaceHint(f.label || "");
+    return `
+    <div class="est-md-row" data-md-row="${i}">
+      <input class="input" data-md-label value="${esc(f.label || "")}" placeholder="面名" title="如 前/上/底/左/右/座；尺寸提示随面名变" style="width:64px;" oninput="estMdRow(${i},'label',this.value); estMdFaceHintApply(${i})"/>
+      <input class="input" type="number" min="0" step="0.1" value="${f.w || ""}" placeholder="${esc(hint.a)}" title="${esc(hint.tipA)}" oninput="estMdRow(${i},'w',this.value)"/>
+      <span class="est-md-x">×</span>
+      <input class="input" type="number" min="0" step="0.1" value="${f.h || ""}" placeholder="${esc(hint.b)}" title="${esc(hint.tipB)}" oninput="estMdRow(${i},'h',this.value)"/>
+      <span class="est-md-m">米</span>
+      <input class="input" type="number" min="1" step="1" value="${f.qty || 1}" title="该面数量" style="width:52px;" oninput="estMdRow(${i},'qty',this.value)"/>
+      <button class="btn ghost small" onclick="estMdDelRow(${i})" title="删除这一面">×</button>
+    </div>`;
+  }).join("");
+  const areaRows = (faces.length ? faces : [{ label: "展开", area: "", qty: 1 }]).map((f, i) => `
+    <div class="est-md-row" data-md-row="${i}">
+      <input class="input" value="${esc(f.label || "")}" placeholder="名称" title="如 正面/灯池/整组" style="width:88px;" oninput="estMdRow(${i},'label',this.value)"/>
+      <input class="input" type="number" min="0" step="0.1" value="${f.area || ""}" placeholder="展开面积" title="净展开面积（㎡，已含折边/侧包）" oninput="estMdRow(${i},'area',this.value)"/>
+      <span class="est-md-m">㎡</span>
+      <input class="input" type="number" min="1" step="1" value="${f.qty || 1}" title="数量" style="width:52px;" oninput="estMdRow(${i},'qty',this.value)"/>
+      <button class="btn ghost small" onclick="estMdDelRow(${i})" title="删除这一行">×</button>
+    </div>`).join("");
+  const savedRecipe = _estUI.doorFacesRecipe || "";
+  const optsWithSel = Object.keys(recipes).map((k) => `<option value="${esc(k)}"${k === savedRecipe ? " selected" : ""}>${esc(recipes[k].label || k)}</option>`).join("");
+  const recogTip = _estUI.doorImageTip
+    ? `<div class="est-md-recog-tip${/^(识别未成功|传图识别需先登录|图片格式不支持|图片太大|图片输入不可用)/.test(_estUI.doorImageTip) ? " is-error" : ""}" id="estMdImageTip">${esc(_estUI.doorImageTip)}</div>`
+    : "";
+  const body = `
+    <div class="est-md">
+      <div class="est-md-top">
+        <label><span>材质工艺</span><select class="input" id="estMdRecipe">${optsWithSel}</select></label>
+        <button class="btn small ghost" onclick="estMdPickImage()" title="上传门头照片，AI 识别面结构和材质初稿；尺寸仍需现场量">📷 传图识别</button>
+        <input type="file" id="estMdImageFile" accept="image/jpeg,image/png,image/webp" style="display:none" onchange="estMdImageChanged(this)"/>
+      </div>
+      ${recogTip}
+      <div class="est-md-chars">
+        <label><span>发光字个数</span><input class="input" type="number" min="0" step="1" id="estMdCharQty" value="${_estUI.doorCharQty || ""}" placeholder="如 6" title="照片数出的字数，或现场点数" oninput="estMdCharInput('qty',this.value)"/></label>
+        <label><span>单字字高（厘米）</span><input class="input" type="number" min="0" step="0.5" id="estMdCharH" value="${_estUI.doorCharH || ""}" placeholder="如 60" title="现场量：一个字的竖向高度，厘米" oninput="estMdCharInput('h',this.value)"/></label>
+        <span class="est-md-chars-tip">填了字高才按「字数 × 字高²」精算字面积；只填字数仍按门头面积 40% 暂估，需现场补量。</span>
+      </div>
+      <div class="est-md-tip">逐面算骨架/侧包/灯条/板材；未填尺寸的面不参与</div>
+      <div class="est-md-tabs">
+        <button class="btn small ${mode === "box" ? "primary" : "ghost"}" id="estMdTabBox" onclick="estMdSwitch('box')">立体箱体</button>
+        <button class="btn small ${mode === "faces" ? "primary" : "ghost"}" id="estMdTabFaces" onclick="estMdSwitch('faces')">逐面尺寸</button>
+        <button class="btn small ${mode === "area" ? "primary" : "ghost"}" id="estMdTabArea" onclick="estMdSwitch('area')">展开面积快录</button>
+      </div>
+      <div id="estMdBox" ${mode === "box" ? "" : "hidden"}>
+        <div class="est-md-boxwrap">
+          <svg class="est-md-cube" viewBox="0 0 210 165" role="img" aria-label="立体门头三维示意：宽、高、进深">
+            <path d="M35 50 L115 25 L175 50 L95 77 Z" fill="var(--md-face-top,#eef2f7)" stroke="var(--md-line,#64748b)" stroke-width="1"/>
+            <path d="M35 50 L95 77 L95 137 L35 110 Z" fill="var(--md-face-left,#e2e8f0)" stroke="var(--md-line,#64748b)" stroke-width="1"/>
+            <path d="M95 77 L175 50 L175 110 L95 137 Z" fill="var(--md-face-front,#cbd5e1)" stroke="var(--md-line,#64748b)" stroke-width="1"/>
+            <text x="105" y="18" text-anchor="middle" font-size="10" fill="var(--muted)">上/顶（宽×进深）</text>
+            <text x="22" y="95" text-anchor="middle" font-size="10" fill="var(--muted)">左（进深×高）</text>
+            <text x="136" y="97" text-anchor="middle" font-size="10" fill="var(--muted)">前（宽×高）</text>
+            <line x1="35" y1="150" x2="95" y2="150" stroke="var(--md-line,#64748b)" stroke-width="1"/>
+            <line x1="35" y1="146" x2="35" y2="154" stroke="var(--md-line,#64748b)" stroke-width="1"/>
+            <line x1="95" y1="146" x2="95" y2="154" stroke="var(--md-line,#64748b)" stroke-width="1"/>
+            <text x="65" y="162" text-anchor="middle" font-size="9" fill="var(--muted)">进深</text>
+          </svg>
+          <div class="est-md-boxfields">
+            <label><span>宽（米）</span><input class="input" type="number" min="0" step="0.1" id="estBoxW" placeholder="如 6" value="${esc(_estUI.doorBoxW || "")}" oninput="estMdBoxPreview()"/></label>
+            <label><span>高（米）</span><input class="input" type="number" min="0" step="0.1" id="estBoxH" placeholder="如 2" value="${esc(_estUI.doorBoxH || "")}" oninput="estMdBoxPreview()"/></label>
+            <label><span>进深（米）</span><input class="input" type="number" min="0" step="0.1" id="estBoxD" placeholder="如 0.6" value="${esc(_estUI.doorBoxD != null ? _estUI.doorBoxD : 0.6)}" oninput="estMdBoxPreview()"/></label>
+          </div>
+        </div>
+        <div class="est-md-boxpicks" id="estBoxPicks">
+          ${[["前", "正面·发光字面"], ["上", "顶面"], ["底", "底面"], ["左", "左侧"], ["右", "右侧"], ["后", "背面"]].map(([k, n]) => {
+            const defOn = k !== "后";
+            const on = _estUI.doorBoxPicks ? _estUI.doorBoxPicks.includes(k) : defOn;
+            return `<label class="est-md-boxpick"><input type="checkbox" value="${k}" ${on ? "checked" : ""} onchange="estMdBoxPreview()"/> ${esc(n)}</label>`;
+          }).join("")}
+        </div>
+        <div class="est-md-boxpreview" id="estBoxPreview">填好三边后点「按三边生成各面」，共用边只填一次</div>
+        <button class="btn small primary" onclick="estMdBoxApply()">按三边生成各面 →</button>
+        <p class="est-md-note">只需量<strong>宽/高/进深</strong>三个数：前/后自动=宽×高，上/底=宽×进深，左/右=进深×高。贴墙平面门头进深填 0（只生成前/后）。生成后可在「逐面尺寸」里单独改某一面。</p>
+      </div>
+      <div id="estMdFaces" ${mode === "faces" ? "" : "hidden"}>
+        <div class="est-md-head"><span>面名</span><span>边①</span><span></span><span>边②</span><span></span><span>数量</span><span></span></div>
+        <div id="estMdRows">${rows}</div>
+        <button class="btn ghost small" onclick="estMdAddRow('faces')">＋ 加一面</button>
+        <p class="est-md-note">边①/边②是这一面真实的两条边长（米）：<b>正/背面</b>=宽×高，<b>上/下/顶/底</b>=宽×进深，<b>左/右/侧</b>=进深×高。填面名后框内提示会自动变。</p>
+      </div>
+      <div id="estMdArea" ${mode === "area" ? "" : "hidden"}>
+        <div class="est-md-head"><span>名称</span><span>展开面积</span><span></span><span>数量</span><span></span></div>
+        <div id="estMdAreaRows">${areaRows}</div>
+        <button class="btn ghost small" onclick="estMdAddRow('area')">＋ 加一行</button>
+        <p class="est-md-note">「展开面积」填板材净展开面积（已含折边），系统不再叠加侧包；骨架/灯条按等效尺寸估算，介意精度请用「逐面尺寸」。</p>
+      </div>
+      <div class="est-md-foot">
+        <button class="btn primary" onclick="estMdGenerate()">生成清单</button>
+        <button class="btn ghost" onclick="modal.close()">取消</button>
+      </div>
+    </div>`;
+  modal.open("立体门头 · 分面算料", body, {
+    hideFooter: true, closeOnMask: false,
+    wide: true, noMin: true,
+    // 桌面端可拖动/拉伸（2026-12-10）：独立 key 不与预约表单串尺寸，默认 640 宽刚好铺开逐面表
+    winOpts: { key: "door_faces_win_geom_v1", defW: 640, defH: Math.min(620, window.innerHeight - 40), minW: 480, minH: 420, noXl: true }
+  });
+}
+/* 按面名给出两条边的用词提示。内核不区分语义（只拿两数算矩形），这里纯文案引导。 */
+function estMdFaceHint(label) {
+  const s = String(label || "");
+  // 左/右/侧：进深 × 高（第一条边是箱体往外伸的深度）
+  if (/左|右|侧|侧面|东侧|西侧/.test(s)) {
+    return { a: "进深", b: "高", tipA: "进深（米）：箱体往外伸多少", tipB: "高（米）：这一面的竖向高度" };
+  }
+  // 上/下/顶/底：宽 × 进深（顶面没有"高"，第二条边是进深）
+  if (/上|下|顶|底|天面|顶面|底面/.test(s)) {
+    return { a: "宽", b: "进深", tipA: "宽（米）：门头横向宽度", tipB: "进深（米）：箱体往外伸多少" };
+  }
+  // 前/后/正面/背面/座 及默认：宽 × 高
+  return { a: "宽", b: "高", tipA: "宽（米）：这一面横向宽度", tipB: "高（米）：这一面竖向高度" };
+}
+/* 面名输入时联动更新同一行两个尺寸框的 placeholder/title，不改字段值。 */
+function estMdFaceHintApply(i) {
+  const row = document.querySelector('.est-md-row[data-md-row="' + i + '"]');
+  if (!row) return;
+  const inp = row.querySelector('input[data-md-label]');
+  const label = inp ? inp.value : "";
+  const hint = estMdFaceHint(label);
+  const nums = row.querySelectorAll('input[type="number"]');
+  if (nums[0]) { nums[0].placeholder = hint.a; nums[0].title = hint.tipA; }
+  if (nums[1]) { nums[1].placeholder = hint.b; nums[1].title = hint.tipB; }
+}
+function estMdRow(i, field, val) {
+  const f = estMultiDoorFaces()[i];
+  if (!f) return;
+  f[field] = (field === "label") ? val : (parseFloat(val) || (field === "qty" ? 1 : 0));
+}
+/* 发光字字数/字高：只存 _estUI，生成清单时拼「发光字N个X厘米」交内核按字数×字高²精算。
+   字高留空则内核退回门头面积40%暂估（老口径不变），不碰金额链。 */
+function estMdCharInput(field, val) {
+  if (!_estUI) return;
+  _estUI[field === "qty" ? "doorCharQty" : "doorCharH"] = parseFloat(val) || 0;
+}
+function estMdDelRow(i) {
+  if (_estUI && Array.isArray(_estUI.doorFaces)) { _estUI.doorFaces.splice(i, 1); }
+  estOpenMultiDoor();
+}
+function estMdAddRow(mode) {
+  if (!_estUI) return;
+  if (!Array.isArray(_estUI.doorFaces)) _estUI.doorFaces = [];
+  _estUI.doorFaces.push(mode === "area" ? { label: "", area: "", qty: 1 } : { label: "", w: "", h: "", qty: 1 });
+  estOpenMultiDoor();
+}
+/* 立体箱体：读三边输入框，实时预览将生成哪几面（纯展示，不写 faces） */
+function estMdBoxPreview() {
+  const box = document.getElementById("estBoxPreview");
+  if (!box) return;
+  const g = (id) => { const e = document.getElementById(id); return e ? e.value : ""; };
+  const picks = Array.from(document.querySelectorAll("#estBoxPicks input:checked")).map((x) => x.value);
+  const faces = estBoxFaces(g("estBoxW"), g("estBoxH"), g("estBoxD"), picks);
+  if (!faces.length) { box.textContent = "填好宽/高和进深（贴墙填0）后，选择要算的面"; return; }
+  box.innerHTML = faces.map((f) => `${esc(f.label)} ${f.w}×${f.h}m`).join("　·　") + `　（共${faces.length}面）`;
+}
+/* 立体箱体：三边展开写入 doorFaces，再切到逐面尺寸让用户可微调；不改金额链 */
+function estMdBoxApply() {
+  if (!_estUI) return;
+  const g = (id) => { const e = document.getElementById(id); return e ? e.value : ""; };
+  const w = g("estBoxW"), h = g("estBoxH"), d = g("estBoxD");
+  if (!(Number(w) > 0) || !(Number(h) > 0)) { toast("至少填宽和高"); return; }
+  const picks = Array.from(document.querySelectorAll("#estBoxPicks input:checked")).map((x) => x.value);
+  if (!picks.length) { toast("至少选一个要算的面"); return; }
+  const faces = estBoxFaces(w, h, d, picks);
+  if (!faces.length) { toast("按所选面算不出尺寸，检查进深是否填了"); return; }
+  _estUI.doorBoxW = Number(w); _estUI.doorBoxH = Number(h); _estUI.doorBoxD = Number(d);
+  _estUI.doorBoxPicks = picks;
+  _estUI.doorFaces = faces;
+  _estUI.doorFacesMode = "faces";
+  estOpenMultiDoor();
+  toast(`已按三边生成 ${faces.length} 个面，可逐面微调`);
+}
+function estMdSwitch(mode) {
+  if (!_estUI) return;
+  _estUI.doorFacesMode = mode;
+  estOpenMultiDoor();
+}
+function estMdGenerate() {
+  if (!_estUI) return;
+  const sel = document.getElementById("estMdRecipe");
+  const rk = sel ? sel.value : "generic";
+  const mode = _estUI.doorFacesMode === "area" ? "area" : "faces";
+  const raw = estMultiDoorFaces();
+  const faces = raw.map((f) => {
+    const qty = Number(f.qty) > 0 ? Math.round(Number(f.qty)) : 1;
+    return mode === "area"
+      ? { label: f.label || "展开", area: Number(f.area) || 0, qty }
+      : { label: f.label || "面", w: Number(f.w) || 0, h: Number(f.h) || 0, qty };
+  }).filter((f) => mode === "area" ? f.area > 0 : (f.w > 0 && f.h > 0));
+  if (!faces.length) { toast(mode === "area" ? "至少填一行的展开面积" : "至少填一面的宽和高"); return; }
+  _estUI.doorFaces = faces;
+  _estUI.doorFacesMode = mode;
+  _estUI.doorFacesRecipe = rk;
+  // 合成文本供门头判定/字数解析；faces 走内核 expandDoorMulti（内核会忽略这句里的单一尺寸）
+  const matWord = { alc: "铝塑板", ss: "不锈钢", acr: "亚克力", pvc: "PVC", lightbox: "灯箱布", spray: "喷绘布", lvf: "铝方通", stone: "石材", coat: "真石漆", sheet: "镀锌板" }[rk] || "门头";
+  let txt = `立体门头 ${matWord}`;
+  // 发光字字数/字高拼成内核能解析的口径（tryDoorRecipe 的 charQty/charH）：
+  // 有字数+字高→"发光字N个X厘米"按字数×字高²精算；只有字数→"发光字N个"仍走40%暂估（老口径）。
+  // 字数在上一轮 estSmartParse 末尾会被清 faces 但不清 doorCharQty，这里读完一并清掉。
+  const charQty = Math.max(0, Math.round(Number(_estUI.doorCharQty) || 0));
+  const charH = Math.max(0, Number(_estUI.doorCharH) || 0);
+  if (charQty > 0 && charH > 0) txt += ` 发光字${charQty}个${charH}厘米`;
+  else if (charQty > 0) txt += ` 发光字${charQty}个`;
+  const inp = document.getElementById("estInput");
+  if (inp) inp.value = txt;
+  modal.close();
+  window._estParseForced = txt;
+  estSmartParse(null, true);
+}
+/* 传图识别门头：把照片压成 data URI 交 estimate-ai 视觉模式，返回面结构初稿预填多面表。
+   只读建议，不写库、不碰金额链；照片无尺度，尺寸一律留空让用户现场量。 */
+/* 传图识别状态就地显示（不整窗重绘、不打断录入）：同步写 _estUI 供重绘保留，
+   并存 localStorage 最近一条，便于用户截图反馈「卡在哪一步」。 */
+function estMdRecogState(msg, tone) {
+  const text = String(msg || "");
+  _estUI.doorImageTip = text;
+  try { localStorage.setItem("est_recog_last", JSON.stringify({ t: Date.now(), msg: text.slice(0, 200) })); } catch (_) {}
+  const tip = document.getElementById("estMdImageTip");
+  if (tip) {
+    tip.textContent = text;
+    tip.classList.toggle("is-error", tone === "error");
+    tip.classList.toggle("is-busy", tone === "busy");
+  } else if (document.getElementById("estMdBox")) {
+    // 提示条尚未渲染时补一条，避免「点了没反应」
+    const host = document.querySelector(".est-md");
+    if (host && !host.querySelector(".est-md-recog-tip")) {
+      const d = document.createElement("div");
+      d.className = "est-md-recog-tip";
+      d.id = "estMdImageTip";
+      d.textContent = text;
+      host.insertBefore(d, host.querySelector(".est-md-tip"));
+    }
+  }
+}
+function estMdPickImage() {
+  if (MODE !== "cloud" || !sb) {
+    estMdRecogState("传图识别需先登录云端账号：请退出本地模式并登录后再试。", "error");
+    toast("传图识别需云端登录");
+    return;
+  }
+  const el = document.getElementById("estMdImageFile");
+  if (el) {
+    estMdRecogState("已打开选图窗口，请选择一张门头照片（JPG / PNG / WebP，≤12MB）…", "busy");
+    el.click();
+  } else {
+    estMdRecogState("图片输入不可用：请关闭弹窗后重新打开「分面算料」。", "error");
+    toast("图片输入不可用");
+  }
+}
+async function estImageToDataUri(file, maxEdge = 1280, quality = 0.66) {
+  const url = URL.createObjectURL(file);
+  try {
+    const im = await new Promise((res, rej) => {
+      const el = new Image();
+      el.onload = () => res(el);
+      el.onerror = () => rej(new Error("图片解码失败"));
+      el.src = url;
+    });
+    const w0 = im.naturalWidth || im.width, h0 = im.naturalHeight || im.height;
+    if (!w0 || !h0) throw new Error("无法读取图片尺寸");
+    const scale = Math.min(1, maxEdge / Math.max(w0, h0));
+    const w = Math.max(1, Math.round(w0 * scale)), h = Math.max(1, Math.round(h0 * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = w; canvas.height = h;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("无法创建画布");
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, w, h); // PNG 透明底填白，避免转 JPEG 变黑
+    ctx.drawImage(im, 0, 0, w, h);
+    const uri = canvas.toDataURL("image/jpeg", quality);
+    if (uri.length > 2 * 1024 * 1024) throw new Error("图片压缩后仍过大，请换一张");
+    return uri;
+  } finally {
+    try { URL.revokeObjectURL(url); } catch (_) {}
+  }
+}
+async function estMdImageChanged(input) {
+  const file = input && input.files && input.files[0];
+  if (!file) return;
+  if (MODE !== "cloud" || !sb) { estMdRecogState("传图识别需先登录云端账号（本地模式不可用）。", "error"); toast("传图识别需云端登录"); input.value = ""; return; }
+  if (!/^image\/(jpe?g|png|webp)$/i.test(file.type || "")) { estMdRecogState("图片格式不支持：" + (file.type || "未知") + "，请选 JPG / PNG / WebP。", "error"); toast("请选 JPG / PNG / WebP 图片"); input.value = ""; return; }
+  if (file.size > 12 * 1024 * 1024) { estMdRecogState("图片太大（>12MB），请先压缩到 12MB 以内。", "error"); toast("图片太大，请先压缩"); input.value = ""; return; }
+  estMdRecogState("正在识别门头照片…（视觉模型处理约需十几秒，请勿关闭弹窗）", "busy");
+  try {
+    const image = await estImageToDataUri(file);
+    estMdRecogState("照片已压缩，正在提交 AI 识别…", "busy");
+    const { data, error } = await estAiInvoke({ mode: "imagerecog", image }, 45000);
+    if (error) throw error;
+    if (!data || !data.ok) throw new Error((data && data.error) || "识别失败");
+    const faces = (Array.isArray(data.faces) ? data.faces : [])
+      .filter((f) => f && String(f.label || "").trim()).slice(0, 8)
+      .map((f) => ({ label: String(f.label).trim().slice(0, 8), w: "", h: "", qty: Math.max(1, Math.round(Number(f.qty) || 1)) }));
+    if (!faces.length) throw new Error("没识别到可见面，请手动逐面录入");
+    _estUI.doorFaces = faces;
+    _estUI.doorFacesMode = "faces";
+    // 识别到的字数回填到「发光字个数」框，用户现场补量字高即可精算；字高照片看不到，一律留空。
+    if (Number(data.glowChars) > 0) _estUI.doorCharQty = Number(data.glowChars);
+    // B 方案（2026-12-10）：材质推测只作提示，绝不自动选中配方。
+    // 照片判材质天花板低、同图换批次都可能变，自动选配方=认不准直接改算料起点；
+    // 下拉保持现状，由用户现场核对后手动选。matShort 只用于展示，不写 doorFacesRecipe。
+    const matShort = { alc: "铝塑板", ss: "不锈钢", acr: "亚克力", pvc: "PVC", lightbox: "灯箱布",
+      spray: "喷绘布", lvf: "铝方通", stone: "石材", coat: "真石漆", sheet: "镀锌板" };
+    const parts = [`AI 初稿：${data.kind || "门头"}，${faces.length} 个面`];
+    // 材质/造型都只是照片推测，标「看着像」供现场核对；绝不写进 doorCfg.shape、不碰算料链。
+    const matName = matShort[data.material];
+    if (matName) parts.push(`材质看着像${matName}（仅参考，请手动核对上方「材质工艺」）`);
+    if (Number(data.glowChars) > 0) parts.push(`约 ${data.glowChars} 个发光字（已填入个数框，请现场量单字字高）`);
+    const shape = String(data.shapeLook || "").trim().slice(0, 30);
+    if (shape && shape !== "造型看不清") parts.push(/^看着像/.test(shape) ? `造型${shape}` : `造型看着像${shape}`);
+    else if (shape) parts.push(shape); // 模型明说看不清时照原样显示
+    // craftLook 是做法线索的一段参考文字，只展示供现场核对；绝不写进 doorCfg，不碰算料链/金额链。
+    const craft = String(data.craftLook || "").trim().slice(0, 60);
+    if (craft && craft !== "做法看不清") parts.push(/^看着像/.test(craft) ? `做法${craft}` : `做法看着像${craft}`);
+    // 服务端提示词已强制 notes 含「尺寸现场量 + 骨架/厚度/离地需现场确认」，
+    // 这里曾硬编码同一句兜底导致重复（截图里说了两遍）。有 notes 就不再加兜底，
+    // 仅模型没给 notes 时才用本地兜底，避免文案重复。
+    const note = String(data.notes || "").slice(0, 60);
+    parts.push(note || "尺寸请现场量后填入；骨架/厚度/离地照片看不到，需现场确认");
+    estMdRecogState(parts.join("；"), "ok");
+    estOpenMultiDoor(); // 重绘：保留 selected 材质与提示条
+    toast("已生成面结构初稿，请现场量尺寸后生成清单");
+  } catch (e) {
+    const msg = String((e && e.message) || e || "识别失败");
+    const code = String((e && e.code) || "");
+    const detail = (e && e.body && (e.body.error || e.body.code)) ? String(e.body.error || e.body.code) : "";
+    const why = code === "VISION_KEY_MISSING" ? "服务端未配智谱 LLM_API_KEY"
+      : /timeout|超时/i.test(msg) || code === "LLM_FAILED" ? "视觉模型超时或未响应（需确认函数已部署并把视觉超时调到 40 秒）"
+        : /404|not found/i.test(msg) ? "识别函数未部署（estimate-ai）"
+          : detail ? detail : msg;
+    estMdRecogState("识别未成功：" + String(why).slice(0, 200) + "。可手动逐面录入。", "error");
+    console.warn("[imagerecog]", e);
+    toast("图片识别失败，可手动录入");
+  } finally {
+    input.value = ""; // 允许重复选同一张图
+  }
+}
 /* 单项标准工时校准（总经理可改，存 estimate_config.WH；工种单价同页可改） */
 function estOpenWhCalib() {
   if (!estCanManage()) { toast("无测算管理权限，无法校准定额工时"); return; }
@@ -41328,6 +41847,8 @@ function estOpenConfig() {
     <label class="est-cfg-row"><span>骨架厚度</span><input type="number" min="0" max="1" step="0.05" value="${c.door.thick}" data-est-door="thick"/><em>米 · 0=单层</em></label>
     <label class="est-cfg-row"><span>灯箱灯条行距</span><input type="number" min="0.1" max="1" step="0.05" value="${c.door.lampGap != null ? c.door.lampGap : 0.2}" data-est-door="lampGap"/><em>米 · 灯箱布用</em></label>
     <label class="est-cfg-row"><span>铝方通间距</span><input type="number" min="0.05" max="0.5" step="0.01" value="${c.door.lvfGap != null ? c.door.lvfGap : 0.12}" data-est-door="lvfGap"/><em>米 · 格栅/方通用</em></label>
+    <label class="est-cfg-row"><span>灯池进深</span><input type="number" min="0.02" max="1" step="0.01" value="${c.door.coveDepth != null ? c.door.coveDepth : 0.1}" data-est-door="coveDepth"/><em>米 · 折边立边高</em></label>
+    <label class="est-cfg-row"><span>灯池槽宽</span><input type="number" min="0.02" max="1" step="0.01" value="${c.door.coveWidth != null ? c.door.coveWidth : 0.15}" data-est-door="coveWidth"/><em>米 · 池底开口宽</em></label>
     <label class="est-cfg-row"><span>门头造型</span><select data-est-door="shape" class="input">
       <option value="rect"${c.door.shape === "rect" ? " selected" : ""}>规则矩形</option>
       <option value="slant"${c.door.shape === "slant" ? " selected" : ""}>斜边/凹凸</option>
@@ -41442,6 +41963,7 @@ function estOpenInsertPicker() {
 function estInsertNewProject() {
   if (!_estUI || !_estUI.work.length) { toast("清单是空的，先加施工项"); return; }
   if (!_estUI.result) estRecalc();
+  if (!estPreflightGate()) return;
   const snapshot = buildCostEstimate(_estUI.work, _estUI.result, _estUI.ctx, null);
   const names = (_estUI.work || []).map((w) => w.n).filter(Boolean);
   closeEstimateModal();
@@ -41480,6 +42002,7 @@ async function estInsertIntoProject(pid) {
   const p = getProject(pid);
   if (!p) { toast("项目不存在"); return; }
   if (typeof perm.editProject === "function" && !perm.editProject(p)) { toast("没有该项目的编辑权限"); return; }
+  if (!estPreflightGate()) return;
   const detailItems = mergeEstimateRowsIntoItems(getWorkItems(p), _estUI.result && _estUI.result.rows);
   const snapshot = buildCostEstimate(_estUI.work, _estUI.result, _estUI.ctx, detailItems);
   const workNames = (_estUI.work || []).map((w) => w.n).filter(Boolean);
@@ -41497,11 +42020,13 @@ async function estInsertIntoProject(pid) {
 function estInsertToProject() {
   if (!_estUI || !_estUI.result) return;
   if (!(_estUI.work || []).length) { toast("清单是空的，先在方案库 / 常用项里加几项"); return; }
+  if (!estPreflightGate()) return;
   const snapshot = buildCostEstimate(_estUI.work, _estUI.result, _estUI.ctx, _estUI.items);
   const names = (_estUI.work || []).map((w) => w.n).filter(Boolean);
   if (typeof _estUI.onInsert === "function") {
     _estUI.onInsert({ snapshot, workNames: names, result: _estUI.result, construction: _estUI.result.construction });
   }
+  return true;
 }
 
 /* 结果页直连「填入工程金额」（2026-11-24）：从预约表单打开测算器时，金额就在眼前，
@@ -41517,7 +42042,7 @@ function estFillAmountFromResult() {
   if (inp.disabled) { toast("没有修改工程金额的权限"); return; }
   if (!_estUI || !_estUI.result || !(_estUI.work || []).length) { toast("清单是空的，先加施工项"); return; }
   if (typeof _estUI.onInsert !== "function") { toast("请从预约表单里打开测算器再填入金额"); return; }
-  estInsertToProject();   // 同步快照+明细+施工内容进表单（回调内关闭测算器、恢复表单）
+  if (!estInsertToProject()) return;   // 同步快照+明细+施工内容进表单（回调内关闭测算器、恢复表单）；自检取消则中止
   wcFillProjectAmount();  // 复用统一写入函数（含替换确认、包工包料材料扣项联动）
 }
 
@@ -41567,6 +42092,7 @@ function estFromProjectForm(kind) {
    设备费/运输费/辅材费也进入汇总，金额统一千分位。 */
 function estExportImage() {
   if (!_estUI || !_estUI.result || !_estUI.work.length) { toast("清单是空的，先加施工项"); return; }
+  if (!estPreflightGate()) return;
   const r = _estUI.result;
   const company = (_estUI.expInfo.company || "").trim();
   const customer = (_estUI.expInfo.customer || "").trim();

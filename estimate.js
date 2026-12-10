@@ -151,6 +151,7 @@ const CATALOG = [
     ['dm:sheetp','镀锌板/彩钢板',42,'元/㎡',''],
     ['dm:lvf','铝方通（U型槽）',16,'元/米','间距 lvfGap 在「参数与单价」调'],
     ['dm:clip','方通卡件/角码',2,'元/个',''],
+    ['dm:rivet','不锈钢铆钉/干挂件',2,'元/个','干挂@300网格约12个/㎡；与 dm:hang 干挂件区分（含铆钉）'],
     ['dm:screw','自攻钉/铆钉（含密封胶）',0.4,'元/个','约 20 个/㎡'],
     ['dm:drip','檐口铝板(成型)',55,'元/米','含折 U 加工'],
     ['dm:canopy','雨棚板（阳光板）',120,'元/㎡','出挑 0.8 米（配方）']
@@ -258,7 +259,9 @@ const WORK_GROUPS = [
     ['i_steelremove','钢架拆除','㎡',0.90,1,0,'pg','气割/角磨切割→拆落→清运'],
     // 2026-11-23 补「工地围挡」（用户反馈：围挡这种常用工艺内置库没有）。按㎡计，
     // 0.35h/㎡×安装技工48≈17元/㎡人工，对齐三四线彩钢板围挡安装行情；材料走单价库另补。
-    ['i_fence','工地围挡安装（彩钢板/冲孔）','㎡',0.35,0,0,'az','放线→立柱/配重→拼板固定→加固收口']
+    ['i_fence','工地围挡安装（彩钢板/冲孔）','㎡',0.35,0,0,'az','放线→立柱/配重→拼板固定→加固收口'],
+    // 折边成型（2026-12-10）：立体门头内凹灯池/造型板要沿折线折弯，按米计（折弯机/手工折边+修边）。
+    ['i_fold','折边/折弯成型','米',0.30,1,0,'az','放样→折弯机成型→修边校平']
   ]},
   {g:'④ 电气 / 光源 / 调试', rows:[
     ['i_ledmod','LED模组安装','㎡',0.55,1,0,'dg','贴装/打孔固定→串接'],
@@ -907,6 +910,8 @@ const DOOR_RECIPES = {
      edgeLen    = 门头宽 + 两侧返边（米）——檐口/滴水线只走上沿+两个上转角，不能按整圈周长算
      canopy     = 门头宽 × 0.8 ㎡（雨棚，出挑按 0.8 米）
      scaffold   = 门架组数：横向 ceil(宽/1.8) × 竖向 ceil((高−1.8)/1.7)（超高叠层）
+     coveFold   = 灯池折边米数：周长 × 2（U 型槽两道立边各折一次）
+     coveArea   = 灯池展开增量㎡：周长 × (2×进深 + 槽宽)
      fixed      = 套数
    work 必须是定额项 id；work / mat 任一项可省略（只加材料或只加人工）。
    on=true 表示新装默认勾选；默认全部 false —— 老单金额一分不变（v429 铁律）。
@@ -920,6 +925,10 @@ const DOOR_EXTRA_METHODS = [
   { v: 'edgeLen', n: '宽+返边米' },
   { v: 'canopy', n: '宽×0.8㎡' },
   { v: 'scaffold', n: '门架组数' },
+  { v: 'coveFold', n: '灯池折边米' },
+  { v: 'coveArea', n: '灯池展开㎡' },
+  { v: 'anchorN', n: '墙体锚点个' },
+  { v: 'rivetN', n: '面板铆钉个' },
   { v: 'fixed', n: '套数' }
 ];
 /* 门式脚手架尺寸（行业常见 1.8m 宽一片、1.7m 一层）：
@@ -959,7 +968,24 @@ const DOOR_EXTRAS = [
   { key: 'demolish', n: '旧招牌拆除', on: false, bench: { per: 'area', hi: 45 },
     work: { id: 'i_remove', by: 'area', k: 1, note: '拆旧→叠放清运' } },
   { key: 'scaffold', n: '脚手架', on: false, bench: { per: 'group', hi: 95 },
-    work: { id: 'i_mobilescaffold', by: 'scaffold', k: 1, note: '门架组拼→铺板→护栏（按宽高算组数）' } }
+    work: { id: 'i_mobilescaffold', by: 'scaffold', k: 1, note: '门架组拼→铺板→护栏（按宽高算组数）' } },
+  // 灯池折边（2026-12-10）：正面内凹一圈 U 型灯槽，面板沿折线折弯。工时按折线总长（米）计，
+  // 材料按展开增量（周长×(2×进深+槽宽)，即这圈槽实际展开占用的板料）计，避免"折了边却只按投影面积收料"。
+  // 默认不勾，老门头零变化。展开料是窄条、不套整张排版（sheet 不开）。
+  { key: 'cove', n: '灯池/折边造型', on: false, bench: { per: 'm', hi: 120 },
+    work: { id: 'i_fold', by: 'coveFold', k: 1, note: 'U型槽两道立边+池底折弯成型→修边校平' },
+    mat: { n: '铝塑板', u: '㎡', by: 'coveArea', k: 1, p: 95 } },
+  // 墙体锚固（2026-12-10）：行业按骨架与墙连接点算，混凝土墙 M8–M10 膨胀螺栓、承重/报批用化学锚栓，
+  // 沿骨架周边每 600mm 一个锚点（与骨架网格同档）。工复用 i_bolt、料按锚点个数。默认不勾。
+  { key: 'anchor', n: '墙体锚固/化学锚栓', on: false, bench: { per: 'area', hi: 60 },
+    work: { id: 'i_bolt', by: 'anchorN', k: 1, note: '放线→钻孔→膨胀/化学锚栓紧固（按骨架周边@0.6m锚点）' },
+    mat: { n: '化学锚栓/不锈钢锚固', u: '个', by: 'anchorN', k: 1, p: 12 } },
+  // 板面机械固定（2026-12-10）：上海6.2.12/深圳5.2.17 要求铝塑板干挂、不得粘贴法。
+  // 行业铆钉间距横250–300/纵300–400mm，取 @300×300 ≈ 12 个/㎡；工复用 i_aluclad（干挂0.9h/㎡）。
+  // 默认不勾——勾选即按规范干挂口径补人工+铆钉，不勾维持当地打胶/涨塞做法（清单另行提示验收风险）。
+  { key: 'fixing', n: '板面机械固定（干挂/铆钉）', on: false, bench: { per: 'area', hi: 90 },
+    work: { id: 'i_aluclad', by: 'area', k: 1, note: '板折边20–25mm→不锈钢挂件/铆钉@300固定→打胶校平' },
+    mat: { n: '不锈钢铆钉/干挂件', u: '个', by: 'rivetN', k: 1, p: 2 } }
 ];
 // 侧包深度为 0（贴墙平面）时，勾了包边仍按 0.1 米最小收边算，避免"勾了却是 0 元"
 const EXTRA_MIN_DEPTH = 0.1;
@@ -1483,6 +1509,154 @@ const EXTRA_MIN_DEPTH = 0.1;
     }
     return { work, mat, area, perim, wrapArea, depth: dep, gap: gp, vN, hN, frame };
   }
+  /* ===== 多面门头展开（2026-12-10）=====
+     立体门头「上/座/前/底/左/右」每面尺寸、材质、厚度可能不同，单个 w×h 表达不了。
+     faces = [{ label, w, h, qty, depth, gap, thick, shape, lampGap, lvfGap }, …]
+       · 每项有 w/h → 全口径（骨架网格/侧包周长/灯条/板材排版均按该面实尺算）
+       · 只有 area（无 w/h）→ 展开面积快录模式：等效正方形估算周长/骨架，板材按整张 area/2.98 计（不套排版）
+     逐面调 expandDoorRecipe 后把 work/mat 合并：面积/周长/骨架/焊点按面累加，
+     「by:fixed」的行（接线、电源）只取一次（一个门头只有一套电源），其余按 id/名累加数量。
+     返回结构与 expandDoorRecipe 完全一致，tryDoorRecipe 后半段（发光字/电源/电线/工艺）照常跑一次。*/
+  function expandDoorMulti(recipe, faces, cfg) {
+    const c = cfg || {}, elCfg = WORK_PARAM_DEFAULT;
+    const defDep = (c.depth != null && Number.isFinite(Number(c.depth))) ? Number(c.depth) : DOOR_DEPTH;
+    const defGap = (c.gap != null && Number.isFinite(Number(c.gap))) ? Number(c.gap) : DOOR_GAP;
+    const defThick = (c.thick != null) ? Number(c.thick) : 0;
+    const defLp = (c.lampGap != null && Number(c.lampGap) >= 0.05) ? Number(c.lampGap) : (Number(elCfg.lampGap) || 0.2);
+    const defVg = (c.lvfGap != null && Number(c.lvfGap) >= 0.05) ? Number(c.lvfGap) : (Number(elCfg.lvfGap) || 0.12);
+    const defShape = c.shape || 'rect';
+    const fixedWorkIds = new Set((recipe.work || []).filter(x => x.by === 'fixed').map(x => x.id));
+    const fixedMatNames = new Set((recipe.mat || []).filter(x => x.by === 'fixed').map(x => x.n));
+    /* 多面去重（2026-12-10）：立体门头只有「功能面」（正面/发光字面）才出字、灯条、射灯；
+       顶/底/左/右/后是封板面，只出骨架+面板。旧版每面都套一遍完整配方→发光字×5、灯条按每面周长各算一圈。
+       面名含「前/正/主/字/发光」或首个面 = 功能面；「顶/上/下/底/左/右/侧/后/背」= 封板面。
+       未命名面：第一个当功能面，其余当封板面（顺序即前→上→底→左→右）。*/
+    const FUNC_RE = /前|正|主|字|发光|front|face/i;
+    const COVER_RE = /顶|上|下|底|左|右|侧|后|背|top|bottom|side|back/i;
+    const isFuncFace = (f, i) => {
+      const label = String((f && f.label) || '');
+      if (FUNC_RE.test(label)) return true;
+      if (COVER_RE.test(label)) return false;
+      return i === 0; // 未命名：首个=功能面
+    };
+    // 功能面专属：发光字安装工/料、灯条、射灯只由功能面出一次（按 id/名精确匹配，不碰骨架/面板）
+    const FUNC_WORK_IDS = /^(i_led|i_acrword)$/;
+    const isFuncMat = (n) => /^(发光字|不锈钢包边发光字|PVC字|LED灯条|LED射灯|LED漫反射灯条（12V）)$/.test(String(n || ''));
+    const hasExplicitCover = (faces || []).some((f, i) => f && !isFuncFace(f, i)); // 是否显式列出封板面（决定功能面是否还叠侧包）
+    const workMap = new Map(), matMap = new Map();
+    let area = 0, perim = 0, wrapArea = 0, maxW = 0, maxH = 0;
+    let vN = 0, hN = 0, braceN = 0, braceLen = 0, gridNodes = 0, weldPts = 0, weldHrs = 0;
+    // 板材跨面统排：累计各面净用量与排版约束，循环结束后一次性取整张（不再每面各凑整张）
+    const sheetTotals = new Map(); // name -> { net, maxLayout }
+    const rnd = (x) => Math.round(x * 100) / 100;
+    (faces || []).forEach((f, fi) => {
+      if (!f) return;
+      const funcFace = isFuncFace(f, fi);
+      let w = Number(f.w), h = Number(f.h);
+      const areaOnly = !(w > 0 && h > 0) && Number(f.area) > 0;
+      if (areaOnly) { w = h = Math.sqrt(Number(f.area)); }
+      if (!(w > 0 && h > 0)) return;
+      const qty = Number(f.qty) > 0 ? Number(f.qty) : 1;
+      const dep = f.depth != null && Number.isFinite(Number(f.depth)) ? Number(f.depth) : defDep;
+      const gp = f.gap != null && Number.isFinite(Number(f.gap)) ? Number(f.gap) : defGap;
+      const tk = f.thick != null ? Number(f.thick) : defThick;
+      const lp = f.lampGap != null && Number(f.lampGap) >= 0.05 ? Number(f.lampGap) : defLp;
+      const vg = f.lvfGap != null && Number(f.lvfGap) >= 0.05 ? Number(f.lvfGap) : defVg;
+      const ex = expandDoorRecipe(recipe, w, h, qty, dep, gp, tk, f.shape || defShape, lp, vg);
+      // 纯面积输入：「展开面积」按字面就是板材净展开面积，已含折边，不能再叠侧包；
+      // 板材张数按展开面积/整张，不套宽高排版（没有真实宽高可排）。
+      if (areaOnly) {
+        const effMats = ex.mat.filter(m => m.wrap);
+        effMats.forEach((m) => {
+          // 反推：expandDoorRecipe 里 baseArea=area+wrapArea，这里用输入面积替换掉
+          const def = (recipe.mat || []).find(d => d.n === m.n);
+          const k = def ? (Number(def.k) || 1) : 1;
+          const plainQty = rnd(Number(f.area) * qty * k);
+          m.netQty = plainQty; m.q = plainQty;
+          m.calc = `展开面积 ${Number(f.area)}㎡ × ${k} = ${plainQty}㎡（面积口径已含侧包，不重复加）`;
+        });
+        ex.mat.forEach((m) => {
+          if (m.sheets) {
+            const sh = Math.max(1, Math.ceil((m.netQty > 0 ? m.netQty : m.q) / SHEET_AREA));
+            m.sheets = sh; m.q = rnd(sh * SHEET_AREA); m.sheetHow = '按展开面积';
+            m.calc = m.calc.replace(/→ 按整张.*$/, '') + ` → 按展开面积 ${sh}张 × ${SHEET_AREA}㎡`;
+          }
+        });
+      }
+      /* 侧包去重：显式列出上/下/左/右/后封板面时，这些面本身就是箱体的围边，
+         每个面再按 perim×depth 叠一层侧包就重复了。此时所有面的 wrap 板材都按纯面积算。
+         只有单个功能面（没列封板）时维持原口径，v429 单面路径不受影响。*/
+      if (hasExplicitCover && !areaOnly) {
+        ex.mat.forEach((m) => {
+          if (!m.wrap || !(m.netQty > 0) || !(ex.wrapArea > 0)) return;
+          const base = rnd(m.netQty / (1 + ex.wrapArea / Math.max(0.001, ex.area)));
+          m.netQty = base; m.q = base;
+          m.calc = m.calc.replace(/正面[\d.]+ \+ 侧包[\d.]+[^\=]*= [\d.]+㎡/, `面板净面积 ${base}㎡`) + '（已列封板面，不叠侧包）';
+        });
+      }
+      const faceTag = f.label ? `【${f.label}】` : '';
+      area += ex.area; perim += ex.perim;
+      // 侧包面积：显式多面时围边已由封板面体现，不再累加
+      if (!hasExplicitCover) wrapArea += ex.wrapArea;
+      maxW = Math.max(maxW, w); maxH = Math.max(maxH, h);
+      vN += ex.vN; hN += ex.hN;
+      braceN += ex.frame.braceN; braceLen += ex.frame.braceLen;
+      gridNodes += ex.frame.gridNodes; weldPts += ex.frame.weldPts; weldHrs += ex.frame.weldHrs;
+      ex.work.forEach((x) => {
+        // 发光字安装工只由功能面出（封板面不发光）
+        if (!funcFace && FUNC_WORK_IDS.test(x.id)) return;
+        const prev = workMap.get(x.id);
+        if (!prev) { workMap.set(x.id, { ...x, note: faceTag + x.note, calc: faceTag + x.calc }); return; }
+        if (fixedWorkIds.has(x.id)) return; // 接线/电源一套即可
+        prev.q = rnd(prev.q + x.q);
+        prev.calc += ` +${faceTag}${x.q}${x.u}`;
+      });
+      ex.mat.forEach((x) => {
+        // 发光字/灯条/射灯只由功能面出一次（封板面不装字、不布灯）
+        if (!funcFace && isFuncMat(x.n)) return;
+        const prev = matMap.get(x.n);
+        if (!prev) { matMap.set(x.n, { ...x, calc: faceTag + x.calc }); }
+        else if (!fixedMatNames.has(x.n)) {
+          prev.q = rnd(prev.q + x.q);
+          prev.bars = (prev.bars || 0) + (x.bars || 0);
+          prev.barLeft = rnd((prev.barLeft || 0) + (x.barLeft || 0));
+          if (!x.sheets) prev.netQty = rnd((prev.netQty || 0) + (x.netQty || 0));
+        }
+        if (fixedMatNames.has(x.n)) return;
+        // 板材：累计净用量+排版约束，循环后统一取整张（不在每面各凑一张）
+        if (x.sheets) {
+          const st = sheetTotals.get(x.n) || { net: 0, maxLayout: 0 };
+          st.net += (x.netQty > 0 ? x.netQty : x.q);
+          st.maxLayout = Math.max(st.maxLayout, x.sheets);
+          sheetTotals.set(x.n, st);
+          const target = matMap.get(x.n);
+          if (target) target.netQty = rnd(st.net);
+        }
+        if (prev) prev.calc += ` +${faceTag}${x.q}${x.u}`;
+      });
+    });
+    // 板材跨面统排：所有面的净面积合计后一次取整张，避免 5 面各凑整张导致张数虚高
+    sheetTotals.forEach((st, n) => {
+      const m = matMap.get(n);
+      if (!m) return;
+      const need = Math.max(1, Math.ceil(st.net / SHEET_AREA - 1e-9));
+      const sh = Math.max(need, st.maxLayout); // 拼接约束：单面排版张数更多时取大者
+      m.sheets = sh; m.netQty = rnd(st.net); m.q = rnd(sh * SHEET_AREA);
+      // 只有一个面时保留原有「按展开面积/按整张」标签，不动单面口径
+      if ((faces || []).length > 1) {
+        m.sheetHow = '多面统排';
+        m.calc = m.calc.replace(/→ 按整张.*$/, '') + ` → 多面统排：各面净 ${rnd(st.net)}㎡ ÷ ${SHEET_AREA} = ${need}张${sh > need ? `，单面排版最多${st.maxLayout}张→取${sh}张` : ''}`;
+      }
+    });
+    const layers = (faces || []).some(f => Number(f.thick) > 0 || (f.thick == null && defThick > 0)) ? 2 : 1;
+    const shp = (faces || []).find(f => f.shape)?.shape || defShape;
+    const shapeK = SHAPE_FACTOR[shp] || 1;
+    const gp0 = (faces || []).find(f => f.gap != null)?.gap ?? defGap;
+    const frame = { thick: defThick, shape: shp, shapeK, layers, gap: gp0, vN, hN, braceN, braceLen, gridNodes, weldPts, weldHrs };
+    return { work: Array.from(workMap.values()), mat: Array.from(matMap.values()),
+      area: rnd(area), perim: rnd(perim), wrapArea: rnd(wrapArea),
+      depth: defDep, gap: gp0, vN, hN, frame, multi: true, faceCount: (faces || []).length };
+  }
   /* 工艺增项算量：sel 为 {key:true} 勾选表，defs 为工艺库（内置 + 自定义）。
      返回 { work:[], mat:[] }，结构与 expandDoorRecipe 的输出一致，供 tryDoorRecipe 合并。*/
   function expandDoorExtras(defs, sel, d) {
@@ -1494,12 +1668,26 @@ const EXTRA_MIN_DEPTH = 0.1;
     const scExtra = scH > d.h ? `（门头${d.h}米+离地${(scH - d.h).toFixed(2).replace(/\.00$/, '')}米）` : '';
     // 檐口/滴水线的有效长度：上沿（=宽）+ 两个上转角返边，不按整圈周长
     const edgeLen = (d.w + 2 * effDepth) * qtyN;
+    // 灯池折边（2026-12-10）：进深=立边折起高度，槽宽=池底开口宽，均按米；缺省 0.1/0.15 米。
+    // 折边工时按"两道立边沿周长各折一次"= 周长×2；展开增量料按"周长×(2×进深+槽宽)"=这圈 U 型槽的展开板料。
+    const cd = Number(d.coveDepth) > 0 ? Number(d.coveDepth) : 0.1;
+    const cw = Number(d.coveWidth) > 0 ? Number(d.coveWidth) : 0.15;
+    const coveFold = d.perim * 2 * qtyN;
+    const coveArea = d.perim * (2 * cd + cw) * qtyN;
+    // 墙体锚点：骨架周边每 0.6 米一个（与骨架网格同档），至少 4 个/套；d.perim 已含套数。
+    const anchorN = Math.max(4 * qtyN, Math.round(d.perim / 0.6));
+    // 面板铆钉：@300×300mm 网格 ≈ 11 个/㎡，边缘加密取 12 个/㎡；d.area 已含套数。
+    const rivetN = Math.round(d.area * 12);
     const baseOf = (by) => {
       if (by === 'perim') return d.perim;
       if (by === 'perimDepth') return d.perim * effDepth;
       if (by === 'edgeLen') return edgeLen;
       if (by === 'canopy') return d.w * 0.8 * qtyN;
       if (by === 'scaffold') return scaffoldSets(d.w, scH);
+      if (by === 'coveFold') return coveFold;
+      if (by === 'coveArea') return coveArea;
+      if (by === 'anchorN') return anchorN;
+      if (by === 'rivetN') return rivetN;
       if (by === 'fixed') return qtyN;
       return d.area;
     };
@@ -1508,8 +1696,12 @@ const EXTRA_MIN_DEPTH = 0.1;
       : by === 'perim' ? `周长 ${d.perim.toFixed(1)}米`
         : by === 'edgeLen' ? `宽 ${d.w}米 + 两侧返边 ${(2 * effDepth).toFixed(1)}米 = ${edgeLen.toFixed(1)}米`
           : by === 'canopy' ? `宽 ${d.w}米 × 0.8米出挑`
-            : by === 'scaffold' ? `宽 ${d.w}米÷1.8=${Math.ceil(d.w / 1.8)}片 × 有效高 ${scH}米${scExtra}叠${Math.ceil(Math.max(0, scH - SCAFFOLD_REACH) / SCAFFOLD_UNIT_H)}层 = ${scaffoldSets(d.w, scH)}组`
-              : by === 'fixed' ? `${qtyN} 套` : `面积 ${d.area.toFixed(2)}㎡`;
+            : by === 'coveFold' ? `周长 ${d.perim.toFixed(1)}米 × 2道立边 = ${coveFold.toFixed(1)}米折边`
+              : by === 'coveArea' ? `周长 ${d.perim.toFixed(1)}米 × (2×进深${cd}米 + 槽宽${cw}米) = ${coveArea.toFixed(2)}㎡展开`
+                : by === 'scaffold' ? `宽 ${d.w}米÷1.8=${Math.ceil(d.w / 1.8)}片 × 有效高 ${scH}米${scExtra}叠${Math.ceil(Math.max(0, scH - SCAFFOLD_REACH) / SCAFFOLD_UNIT_H)}层 = ${scaffoldSets(d.w, scH)}组`
+                  : by === 'anchorN' ? `周长 ${d.perim.toFixed(1)}米 ÷ 0.6米/锚点 = ${anchorN}个（每套至少4个）`
+                    : by === 'rivetN' ? `面积 ${d.area.toFixed(2)}㎡ × 12个/㎡（@300网格+边缘加密）= ${rivetN}个`
+                      : by === 'fixed' ? `${qtyN} 套` : `面积 ${d.area.toFixed(2)}㎡`;
     const rnd = (x) => Math.round(x * 100) / 100;
     // 折合护栏：把 bench.per 换成「这一项的对照量」，配置页/勾选区按 金额÷对照量 与行业上限比
     const benchOf = (ex) => {
@@ -1632,19 +1824,26 @@ const EXTRA_MIN_DEPTH = 0.1;
   }
   function parseDoorThickness(t) {
     const s = String(t || '');
-    if (!/厚/.test(s)) return null;
+    // 骨架类主语+尺寸也可能省略「厚」字（骨架20cm），不能一刀切挡掉；
+    // 但必须是「厚」或「骨架/钢架/框架」之一，避免任意数字被当厚度。
+    if (!/厚|骨架|钢架|框架/.test(s)) return null;
     const NUM = '([0-9]+(?:\\.[0-9]+)?|[一二两三四五六七八九十]+)';
     const UNIT = '(毫米|mm|厘米|公分|cm|米|m)';
+    const FRAME = '(?:骨架|钢架|框架)';
     const pats = [
       new RegExp('厚\\s*度?\\s*' + NUM + '\\s*' + UNIT, 'gi'),       // 厚20厘米 / 厚度 0.3 米
-      new RegExp(NUM + '\\s*' + UNIT + '\\s*(?:的)?\\s*厚\\s*度?', 'gi') // 20cm厚 / 30公分厚的门头
+      new RegExp(NUM + '\\s*' + UNIT + '\\s*(?:的)?\\s*厚\\s*度?', 'gi'), // 20cm厚 / 30公分厚的门头
+      // 骨架厚度口语省略「厚」字：「骨架20cm / 钢架30公分 / 框架15cm」，只认骨架类主语，
+      // 后面 still 走 before 过滤（板厚/字壳厚不算），且米数>1 会被下面的范围闸挡掉。
+      new RegExp(FRAME + '\\s*' + NUM + '\\s*' + UNIT, 'gi'),
+      new RegExp(NUM + '\\s*' + UNIT + '\\s*(?:的)?\\s*' + FRAME, 'gi') // 20cm的骨架
     ];
     const hits = [];
     pats.forEach(re => { let m; while ((m = re.exec(s)) != null) hits.push(m); });
     hits.sort((a, b) => a.index - b.index);
     for (const m of hits) {
       const before = s.slice(0, m.index).replace(/\s+$/, '');
-      if (/(?:字|字壳|字面)$/.test(before)) continue; // 字壳厚≠箱体厚
+      if (/(?:字|字壳|字面)$/.test(before)) continue; // 字壳厚≠箱体厚；板厚由下面<0.05m范围闸挡掉
       const raw = doorThickNum(m[1]);
       if (!(raw > 0)) continue;
       const unit = m[2];
@@ -1664,7 +1863,9 @@ const EXTRA_MIN_DEPTH = 0.1;
      脚手架按「离地净高 + 门头高」折算层数；台阶只当通行方式，不抵减高度。
      与板厚同理：只作用于本次拆解，不写回配置。*/
   function parseDoorClearance(t) {
-    const s = String(t || '');
+    // 「离地2米8」这类口语走统一归一（=2.8米），否则正则只截到 2 米，
+    // 作业高度少 0.8 米会少算脚手架（离地2.8+2.5高：6组→4组，差96元）。
+    const s = normalizeSpokenSize(String(t || ''));
     const NUM = '([0-9]+(?:\\.[0-9]+)?|[一二两三四五六七八九十]+)';
     const UNIT = '(毫米|mm|厘米|公分|cm|米|m)';
     const re = new RegExp('(?:离|距(?:离)?)\\s*(?:地(?:面)?)?\\s*(?:高度|高)?\\s*' + NUM + '\\s*' + UNIT, 'i');
@@ -1684,8 +1885,14 @@ const EXTRA_MIN_DEPTH = 0.1;
   function tryDoorRecipe(t, doorCfg) {
     const cfg = doorCfg || {};
     if (!isDoorText(t)) return null;
+    // 多面模式（2026-12-10）：cfg.faces 是逐面尺寸数组，逐面展开后再合并；
+    // 不再要求原文里有单一「宽×高」，w/h 取最大面作为脚手架/电线的代表宽度。
+    const rawFaces = (Array.isArray(cfg.faces) && cfg.faces.length) ? cfg.faces : null;
+    const faces = rawFaces
+      ? rawFaces.filter(f => f && ((Number(f.w) > 0 && Number(f.h) > 0) || Number(f.area) > 0)) : null;
+    if (rawFaces && !faces.length) return null; // 传了 faces 但全无效：不退回单一尺寸路径，直接不识别
     const sz = parseSize(t);
-    if (!sz || !sz.area) return null;
+    if (!faces && (!sz || !sz.area)) return null;
     let w = 0, h = 0;
     let m = t.match(/(\d+(?:\.\d+)?)\s*(?:米|m|cm|厘米|公分|mm|毫米)?\s*[×x*＊.]\s*(\d+(?:\.\d+)?)/i);
     if (m) {
@@ -1697,7 +1904,14 @@ const EXTRA_MIN_DEPTH = 0.1;
       if (!hasM && !hasCm) { const meter = String(m[1]).indexOf('.') >= 0 || String(m[2]).indexOf('.') >= 0; if (!meter) { a /= 100; b /= 100; } }
       w = Math.max(a, b); h = Math.min(a, b);
     }
-    if (!w || !h) { w = Math.sqrt(sz.area); h = w; }
+    if (faces && faces.length) {
+      const rep = faces.reduce((a, f) => {
+        const fw = Number(f.w) > 0 && Number(f.h) > 0 ? Math.max(Number(f.w), Number(f.h)) : Math.sqrt(Number(f.area) || 0);
+        const fh = Number(f.w) > 0 && Number(f.h) > 0 ? Math.min(Number(f.w), Number(f.h)) : fw;
+        return (fw * fh >= a.w * a.h) ? { w: fw, h: fh } : a;
+      }, { w: 0, h: 0 });
+      w = rep.w; h = rep.h;
+    } else if (!w || !h) { w = Math.sqrt(sz.area); h = w; }
     // 「发光字高60厘米5个」「5个不锈钢发光字60厘米的」：字数≠门头套数——字高/字数分开检测，先摘字数段防整体×N
     let charQty = null, charH = null, charPat = null;
     const hm = t.match(/(?:发光字|字)\s*[,，]?\s*高?\s*(\d+(?:\.\d+)?)\s*(mm|毫米|cm|厘米|公分|米|m)\s*(?:的)?/i); // 字高：带单位（高字可省）
@@ -1754,7 +1968,10 @@ const EXTRA_MIN_DEPTH = 0.1;
       const isOther = /^(射灯|灯|电源|灯条|字|发光|不锈钢|亚克力|pvc|钛金|螺丝|螺杆|螺栓|膨胀)/i.test(afterKey); // 「5个射灯/不锈钢发光字」等：数量属于其他物料，不是门头套数
       if (!/[×x*＊.]\s*$/.test(before) && !isOther) qty = parseFloat(qm[1]) || 1;
     }
-    const recipe = matchDoorRecipe(t);
+    // 多面录入可由 UI 指定材质配方（cfg.recipeKey），覆盖从合成文本匹配的结果
+    const recipe = (cfg.recipeKey && DOOR_RECIPES[cfg.recipeKey])
+      ? Object.assign({ key: cfg.recipeKey }, DOOR_RECIPES[cfg.recipeKey])
+      : matchDoorRecipe(t);
     const elCfg = cfg.params || WORK_PARAM_DEFAULT;
     // 文字写明厚度时，本次拆解覆盖配置的侧包深度/骨架厚度（配置值不动）；
     // 没写厚度则完全沿用旧口径（v429：不污染高频正常路径）。
@@ -1764,11 +1981,13 @@ const EXTRA_MIN_DEPTH = 0.1;
     // 离地净高只影响脚手架组数（离地+门头高=有效作业高度），不改骨架/面板用料
     const clearance = parseDoorClearance(t);
     const scaffoldH = clearance ? Math.round((clearance.meters + h) * 1000) / 1000 : h;
-    const ex = expandDoorRecipe(recipe, w, h, qty,
-      dep, cfg.gap != null ? cfg.gap : DOOR_GAP,
-      tk, cfg.shape || 'rect',
-      cfg.lampGap != null ? cfg.lampGap : elCfg.lampGap,
-      cfg.lvfGap != null ? cfg.lvfGap : elCfg.lvfGap);
+    const ex = faces
+      ? expandDoorMulti(recipe, faces, cfg)
+      : expandDoorRecipe(recipe, w, h, qty,
+        dep, cfg.gap != null ? cfg.gap : DOOR_GAP,
+        tk, cfg.shape || 'rect',
+        cfg.lampGap != null ? cfg.lampGap : elCfg.lampGap,
+        cfg.lvfGap != null ? cfg.lvfGap : elCfg.lvfGap);
     // 新配方（铝方通/石材/真石漆/镀锌板）主干不含发光字：只有文字里点了「发光字」才补一行，
     // 避免像铝塑板那样默认按面积 40% 估字、白加一笔钱。
     let addedGlow = false;
@@ -1840,7 +2059,8 @@ const EXTRA_MIN_DEPTH = 0.1;
         const skip = new Set(doorExtraRedundantKeys(recipe));
         const effSel = skip.size ? Object.keys(sel).reduce((m, k) => { if (!skip.has(k)) m[k] = sel[k]; return m; }, {}) : sel;
         const defs = doorExtraDefs(cfg.extraDefs, cfg.extraHidden);
-        const exd = expandDoorExtras(defs, effSel, { area: ex.area, perim: ex.perim, w, h, qtyN: qty > 0 ? qty : 1, depth: ex.depth, scaffoldH });
+        const exd = expandDoorExtras(defs, effSel, { area: ex.area, perim: ex.perim, w, h, qtyN: qty > 0 ? qty : 1, depth: ex.depth, scaffoldH,
+          coveDepth: cfg.coveDepth, coveWidth: cfg.coveWidth });
         exd.work.forEach(x => ex.work.push(x));
         exd.mat.forEach(x => ex.mat.push(x));
       }
@@ -1874,7 +2094,9 @@ const EXTRA_MIN_DEPTH = 0.1;
     return { hits, recipe, area: ex.area, perim: ex.perim, wrapArea: ex.wrapArea, depth: ex.depth, gap: ex.gap, w, h, qty, charQty, charH,
       hiddenExtras: doorExtraRedundantKeys(recipe),
       thickness: thickness ? thickness.meters : 0, thicknessText: thickness ? thickness.text : '',
-      clearance: clearance ? clearance.meters : 0, scaffoldHeight: scaffoldH, frame: ex.frame };
+      clearance: clearance ? clearance.meters : 0, scaffoldHeight: scaffoldH, frame: ex.frame,
+      multi: !!ex.multi, faceCount: ex.faceCount || 0,
+      faces: faces ? faces.map(f => ({ label: f.label || '', w: Number(f.w) || 0, h: Number(f.h) || 0, area: Number(f.area) || 0 })) : null };
   }
 
   // ============ 单项解析（万能录入，三种计价模式） ============
@@ -1941,14 +2163,20 @@ const EXTRA_MIN_DEPTH = 0.1;
     const hf = { low: p.hfLow, mid: p.hfMid, high: p.hfHigh }[ctx.height || 'low'];
     const wf = { flat: p.wfFlat, tile: p.wfTile, glass: p.wfGlass }[ctx.wall || 'flat'];
     const coef = (it.hf ? hf : 1) * (it.wf ? wf : 1);
-    const hours = (parseFloat(w.q) || 0) * getH(it, WH) * coef;
+    // 行级调整（2026-11-22）：hm=本单工时系数（只影响本单，不写全局 WH）；
+    // hh=本行按高空作业计（一单里同时有门头和楼顶字时用，不再全单按最高档）。
+    const hm = Math.min(3, Math.max(0.1, parseFloat(w.hm) || 1));
+    const hours = (parseFloat(w.q) || 0) * getH(it, WH) * coef * hm;
+    const lineHigh = !!w.hh;
     // 工种分价（2026-11）：装板/装字按安装技工、焊接按焊工、接线调试按电工，
     // 不再一律按普工 36 元/时记（等于把技术工当小工算）。高空作业仍取高空工单价且不低于本工种价。
     const baseRate = tradeRate(it, p);
-    const isHighWork = ctx.height && ctx.height !== 'low' && it.hf;
+    const isHighWork = (lineHigh || (ctx.height && ctx.height !== 'low')) && it.hf;
     const rate = isHighWork ? Math.max(baseRate, Number(p.rateHigh) || baseRate) : baseRate;
     const fee = hours * rate;
-    const note = `标准 ${getH(it, WH)} 工时/${it.u}` + (WH[w.id] != null ? ' · 已校准' : '') + (coef !== 1 ? ` × 系数 ${coef.toFixed(2)}` : '') + ` · ${TRADES[tradeKeyOf(it)].n} ${rate}元/时`;
+    const note = `标准 ${getH(it, WH)} 工时/${it.u}` + (WH[w.id] != null ? ' · 已校准' : '') + (coef !== 1 ? ` × 系数 ${coef.toFixed(2)}` : '')
+      + (hm !== 1 ? ` × 本单 ${hm}` : '') + (lineHigh ? ' · 按高空' : '')
+      + ` · ${TRADES[tradeKeyOf(it)].n} ${rate}元/时`;
     return { n: it.n, u: it.u, q: w.q, hours, fee, note, isCustom: false, it };
   }
 
@@ -2091,7 +2319,7 @@ const EXTRA_MIN_DEPTH = 0.1;
       qmem: {},
       synonyms: {},             // 词 → 定额项 id（管理员绑定，优先于内置 SMART_DICT，全员共享）
       expInfo: { company: '', customer: '', no: '' },
-      door: { depth: 0.2, gap: 0.6, thick: 0, shape: 'rect', lampGap: 0.2, lvfGap: 0.12, extras: {} }, // extras: 新装默认勾选的门头工艺
+      door: { depth: 0.2, gap: 0.6, thick: 0, shape: 'rect', lampGap: 0.2, lvfGap: 0.12, coveDepth: 0.1, coveWidth: 0.15, extras: {} }, // extras: 新装默认勾选的门头工艺；coveDepth/coveWidth=灯池折边进深/槽宽
       doorEx: []               // 自定义门头工艺（内置工艺的隐藏 id 另存 doorExHide）
     };
   }
@@ -2107,7 +2335,7 @@ const EXTRA_MIN_DEPTH = 0.1;
     getWorkItem, getH, tradeKeyOf, tradeRate, itemUnitPrice, money, esc, unitOf,
     parseSize, parseDims, parsePitVolume, parseWordArea, parseDoorThickness, parseDoorClearance, normalizeSpokenSize, parseSpec, extractArea, extractQty, splitItems,
     trussUsage, TRUSS_SECTION,
-    matchDoorRecipe, expandDoorRecipe, tryDoorRecipe, isDoorText, isRemoveOnly, isNoDigOnly,
+    matchDoorRecipe, expandDoorRecipe, expandDoorMulti, tryDoorRecipe, isDoorText, isRemoveOnly, isNoDigOnly,
     resolveItem, calcCrew, calculate, quoteText, defaultConfig
   };
   global.Estimate = API;
