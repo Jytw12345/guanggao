@@ -16340,22 +16340,38 @@ table.data.project-hours-diff thead th {
 .est-md-top label > span { flex: 0 0 auto; }
 .est-md-top select { min-width: 175px; flex: 1 1 175px; }
 .est-md-tip { font-size: 11px; color: var(--muted); margin-bottom: 8px; }
-.est-md-recog-tip { font-size: 11.5px; line-height: 1.6; color: var(--accent, #2563eb); background: rgba(37,99,235,.08); border: 1px solid rgba(37,99,235,.2); border-radius: 6px; padding: 7px 9px; margin-bottom: 10px; }
-.est-md-recog-tip.is-error { color: #b91c1c; background: rgba(220,38,38,.07); border-color: rgba(220,38,38,.25); }
-.est-md-recog-tip.is-busy { color: var(--muted); background: var(--hover, #f8fafc); border-color: var(--border); }
 .est-md-tabs { display: flex; gap: 6px; margin-bottom: 10px; }
-.est-md-head, .est-md-row { display: grid; grid-template-columns: 66px 1fr 14px 1fr 20px 54px 30px; align-items: center; gap: 5px; }
+/* 尺寸框固定窄宽，窗口拉大也不会拉成长条（原 1fr 会撑满弹窗） */
+.est-md-head, .est-md-row { display: grid; grid-template-columns: 66px 120px 14px 120px 20px 54px 30px; align-items: center; gap: 5px; }
 .est-md-head { font-size: 10.5px; color: var(--muted); margin-bottom: 4px; }
 .est-md-row { margin-bottom: 5px; }
 .est-md-row .input { min-width: 0; width: 100%; padding: 5px 6px; }
+/* 常驻语义标注：填了值 placeholder 会消失，框下方 em 始终显示是宽/高/进深 */
+.est-md-dim { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.est-md-dim .input { width: 100%; min-width: 0; }
+.est-md-dimlab { font-style: normal; font-size: 10px; line-height: 1.2; color: var(--muted); padding-left: 2px; }
 .est-md-x, .est-md-m { text-align: center; font-size: 11px; color: var(--muted); }
+/* 逐面尺寸 tab 的立体图 + 说明：图整幅在上、说明在下（不再左右分栏留白） */
+.est-md-faceref { display: flex; flex-direction: column; align-items: stretch; gap: 7px; margin-bottom: 10px; }
+.est-md-faceref-tip { font-size: 10.5px; line-height: 1.5; color: var(--muted); }
+/* 逐面尺寸对照（faces 模式）：单箱体画不出多种进深，用条形图按实际数字展示 */
+.est-face-map { border: 1px solid var(--border); border-radius: 8px; background: var(--hover, #f8fafc); padding: 7px 9px; margin: 8px 0 12px; }
+.est-face-map-title { font-size: 11px; font-weight: 700; color: var(--text); margin-bottom: 4px; }
+.est-face-map-svg { display: block; width: 100%; height: auto; }
+.est-face-map-warn { font-size: 10.5px; line-height: 1.5; color: var(--muted); margin-top: 4px; border-top: 1px dashed var(--border); padding-top: 4px; }
+.est-face-map-warn b { font-weight: 700; }
 #estMdArea .est-md-head, #estMdArea .est-md-row { grid-template-columns: 90px 1fr 20px 54px 30px; }
 .est-md-note { font-size: 11px; line-height: 1.6; color: var(--muted); margin: 8px 0 0; }
-/* 立体箱体三边录入（2026-12-10）：示意图 + 三输入框 + 面选择，共用边只填一次 */
-/* 立体箱体三边录入：横排一行、每个输入框固定宽度，窗口拉宽也不会拉成长条 */
-.est-md-boxwrap { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
-.est-md-cube { width: 168px; max-width: 46%; flex: 0 0 auto; }
-.est-md-boxfields { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+/* 立体箱体三边录入：图示整幅在上（大图卡片），三输入框横排在下，共用边只填一次 */
+.est-md-boxwrap { display: flex; flex-direction: column; gap: 10px; align-items: stretch; }
+/* 图区卡片：占满整行、随 viewBox 紧贴内容按比例放大；限高避免长条门头撑爆弹窗 */
+.est-md-cube-box { width: 100%; max-width: 100%; border: 1px solid var(--border); border-radius: 10px; background: var(--hover, #f8fafc); padding: 8px 10px 6px; box-sizing: border-box; }
+.est-md-cube-host { display: block; width: 100%; height: 190px; cursor: grab; touch-action: none; border-radius: 8px; }
+.est-md-cube-host:active { cursor: grabbing; }
+.est-md-cube { width: 100%; height: 100%; display: block; user-select: none; }
+.est-md-cube-bar { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 10.5px; color: var(--muted); margin-top: 4px; }
+.btn.mini { padding: 2px 8px; font-size: 10.5px; line-height: 1.5; }
+.est-md-boxfields { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px 18px; }
 .est-md-boxfields label { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: var(--muted); white-space: nowrap; }
 .est-md-boxfields label > span { flex: 0 0 auto; white-space: nowrap; }
 .est-md-boxfields input { flex: 0 0 auto; width: 92px; min-width: 0; padding: 6px 7px; }
@@ -16373,6 +16389,8 @@ table.data.project-hours-diff thead th {
 @media (max-width: 600px) {
   .est-md-top select { min-width: 0; flex: 1; }
   .est-md-tip { width: 100%; }
+  .est-md-cube-host { height: 150px; }
+  .est-md-cube-box { padding: 6px 8px 4px; }
   .est-md-head, .est-md-row { grid-template-columns: 58px 1fr 12px 1fr 16px 46px 26px; gap: 3px; }
   #estMdArea .est-md-head, #estMdArea .est-md-row { grid-template-columns: 74px 1fr 16px 46px 26px; }
 }

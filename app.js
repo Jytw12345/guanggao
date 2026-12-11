@@ -33559,9 +33559,9 @@ if ("serviceWorker" in navigator && window.location.protocol !== "file:") {
   }, true);
 
   // 当前前端版本号，由 release.js 按源文件内容自动计算并与 sw.js 的 VERSION 保持同步。
-  const APP_VERSION = "v3fac55d5";
+  const APP_VERSION = "v680115e6";
   // 展示用发布序号（每次内容变化 +1）；只给界面看，缓存/更新判断仍用上面的内容指纹。
-  const BUILD_NO = 80;
+  const BUILD_NO = 91;
   // 暴露给全局（「我的」页版本块 / 关于弹窗 / 版本状态查询使用）
   window.__APP_VERSION__ = APP_VERSION;
   window.__BUILD_NO__ = BUILD_NO;
@@ -38818,6 +38818,9 @@ function estSmartParse(picked, skipCombo) {
   _estUI.lastParsedText = txt;
   // 多面 faces 只在本次拆解生效，用完即清，避免下次普通「智能拆解」误带上一组旧面/旧字数
   _estUI.doorFaces = null;
+  // 模式归位到立体箱体：否则上次生成的 faces 模式残留，下次打开弹窗直接停在逐面尺寸的 5 个空行，
+  // 被推回"重复填宽/高/进深"的老路（用户反馈）。归位后下次打开先看到简洁的三边输入。
+  _estUI.doorFacesMode = "box";
   _estUI.doorCharQty = 0;
   _estUI.doorCharH = 0;
   toast("已拆解 " + parsed.length + " 项" + doorInfo + autoInfo + transInfo + matInfo + extraInfo
@@ -39668,6 +39671,356 @@ function estBoxFaces(w, h, d, pick) {
 function estMultiDoorFaces() {
   return (_estUI && Array.isArray(_estUI.doorFaces)) ? _estUI.doorFaces : [];
 }
+/* 立体门头可旋转示意（纯 SVG 伪 3D，离线可用，无外部库）：
+   按输入真实尺寸画长方体，x=宽、y=高、z=进深（米）；默认 6×2×0.6 的典型门头比例。
+   绕 Y(yaw)/X(pitch) 旋转后正交投影；viewBox 紧贴投影包围盒（四周只留一点标注空间），
+   配合 CSS 固定高度容器使图例尽量放大 —— 6 米宽画扁、2 米宽 10 米高画竖，比例随输入变。
+   只画朝向观察者的面（法线旋转后 z>0），画家算法按深度远→近叠放；
+   棱标注取最靠近观察者顶点出发的三条棱，放在棱中点并沿外法线外移、加底签避免压线。 */
+function estCubeSvg(yaw, pitch, dims) {
+  const dm = dims && typeof dims === "object" ? dims : {};
+  const w = Math.abs(Number(dm.w)) || 6;
+  const h = Math.abs(Number(dm.h)) || 2;
+  const dRaw = Number(dm.d);
+  // 贴墙平面进深填 0：仍给一条极薄的可视厚度，避免上/下面退化成一条线；其余严格按比例
+  const d = dRaw > 0 ? dRaw : Math.max(w, h) * 0.004;
+  const hw = w / 2, hh = h / 2, hd = d / 2;
+  const cy = Math.cos(yaw || 0), sy = Math.sin(yaw || 0);
+  const cp = Math.cos(pitch || 0), sp = Math.sin(pitch || 0);
+  const V = [[-hw,-hh,-hd],[hw,-hh,-hd],[hw,hh,-hd],[-hw,hh,-hd],[-hw,-hh,hd],[hw,-hh,hd],[hw,hh,hd],[-hw,hh,hd]];
+  const R = V.map(([x, y, z]) => {
+    const x1 = x * cy + z * sy, z1 = -x * sy + z * cy;
+    const y2 = y * cp - z1 * sp, z2 = y * sp + z1 * cp;
+    return { x: x1, y: -y2, d: z2 }; // SVG y 向下，取反
+  });
+  const FACES = [
+    { idx: [4,5,6,7], n: [0,0,1],  label: "前（宽×高）", fill: "var(--md-face-front,#cbd5e1)" },
+    { idx: [1,0,3,2], n: [0,0,-1], label: "后（宽×高）", fill: "var(--md-face-top,#eef2f7)" },
+    { idx: [3,2,6,7], n: [0,1,0],  label: "上（宽×进深）", fill: "var(--md-face-top,#eef2f7)" },
+    { idx: [0,1,5,4], n: [0,-1,0], label: "底（宽×进深）", fill: "var(--md-face-left,#e2e8f0)" },
+    { idx: [2,1,5,6], n: [1,0,0],  label: "右（进深×高）", fill: "var(--md-face-left,#e2e8f0)" },
+    { idx: [0,3,7,4], n: [-1,0,0], label: "左（进深×高）", fill: "var(--md-face-front,#cbd5e1)" },
+  ];
+  const vis = [];
+  FACES.forEach((f) => {
+    const [nx, ny, nz] = f.n;
+    const z1 = -nx * sy + nz * cy, z2 = ny * sp + z1 * cp;
+    if (z2 <= 0.02) return; // 背向观察者，跳过
+    const pts = f.idx.map((i) => R[i]);
+    vis.push({ f, pts, d: pts.reduce((s, p) => s + p.d, 0) / 4 });
+  });
+  vis.sort((a, b) => a.d - b.d); // 远→近叠放，近处遮远处
+  // viewBox 紧贴投影包围盒，四周留 12% 给标注（不再固定画布留白）
+  const xs = R.map((p) => p.x), ys = R.map((p) => p.y);
+  const minX = Math.min.apply(null, xs), maxX = Math.max.apply(null, xs);
+  const minY = Math.min.apply(null, ys), maxY = Math.max.apply(null, ys);
+  const spanX = Math.max(maxX - minX, 0.01), spanY = Math.max(maxY - minY, 0.01);
+  const pad = Math.max(spanX, spanY) * 0.12;
+  const vbX = minX - pad, vbY = minY - pad;
+  const vbW = spanX + 2 * pad, vbH = spanY + 2 * pad;
+  const fs = vbH * 0.055; // 棱标注字号：渲染后约 11px（固定高度容器内）
+  let facesSvg = "", faceLabels = "";
+  vis.forEach(({ f, pts }) => {
+    facesSvg += '<polygon points="' + pts.map((p) => p.x.toFixed(2) + "," + p.y.toFixed(2)).join(" ") +
+      '" fill="' + f.fill + '" stroke="var(--md-line,#64748b)" stroke-width="' + (fs * 0.11).toFixed(2) + '"/>';
+  });
+  // 面名缩到小字放重心，只留 前/上/右 等短词，不与棱底签抢位置
+  vis.slice(-3).forEach(({ f, pts }) => {
+    const mx = pts.reduce((s, p) => s + p.x, 0) / 4, my = pts.reduce((s, p) => s + p.y, 0) / 4;
+    faceLabels += '<text x="' + mx.toFixed(2) + '" y="' + my.toFixed(2) +
+      '" text-anchor="middle" dominant-baseline="middle" font-size="' + (fs * 0.8).toFixed(2) +
+      '" fill="var(--muted)">' + f.label.split("（")[0] + '</text>';
+  });
+  // 棱标注：最前顶点的三条邻棱，标在棱中点沿外法线外移，白底胶囊避免压线/互相叠字
+  let mi = 0;
+  for (let i = 1; i < 8; i++) if (R[i].d > R[mi].d) mi = i;
+  const axisName = ["宽", "高", "进深"];
+  const ccx = (minX + maxX) / 2, ccy = (minY + maxY) / 2;
+  let edgeLabels = "";
+  for (let axis = 0; axis < 3; axis++) {
+    let j = -1;
+    for (let k = 0; k < 8; k++) {
+      if (k === mi) continue;
+      const ch = [0, 1, 2].map((a) => Math.abs(V[mi][a] - V[k][a]) > 1e-9);
+      // 恰好只变一个轴才是这个方向的棱（尺寸不同后不能再写死 diff===2）
+      if (ch.filter(Boolean).length === 1 && ch[axis]) { j = k; break; }
+    }
+    if (j < 0) continue;
+    const a = R[mi], b = R[j], mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+    const ex = b.x - a.x, ey = b.y - a.y, el = Math.hypot(ex, ey) || 1;
+    let nx = -ey / el, ny = ex / el;
+    if (nx * (mx - ccx) + ny * (my - ccy) < 0) { nx = -nx; ny = -ny; } // 朝外法线
+    const push = fs * 1.5;
+    const lx = mx + nx * push, ly = my + ny * push;
+    const t = axisName[axis], tw = (t.length * fs * 1.15 + fs * 0.5).toFixed(2), th = (fs * 1.7).toFixed(2);
+    edgeLabels += '<rect x="' + (lx - tw / 2).toFixed(2) + '" y="' + (ly - th / 2).toFixed(2) +
+      '" width="' + tw + '" height="' + th + '" rx="' + (fs * 0.85).toFixed(2) +
+      '" fill="var(--card,#fff)" stroke="var(--primary,#4f46e5)" stroke-width="' + (fs * 0.09).toFixed(2) + '"/>' +
+      '<text x="' + lx.toFixed(2) + '" y="' + ly.toFixed(2) +
+      '" text-anchor="middle" dominant-baseline="middle" font-size="' + fs.toFixed(2) +
+      '" font-weight="700" fill="var(--primary,#4f46e5)">' + t + '</text>';
+  }
+  return '<svg class="est-md-cube" viewBox="' + vbX.toFixed(2) + ' ' + vbY.toFixed(2) + ' ' + vbW.toFixed(2) + ' ' + vbH.toFixed(2) +
+    '" preserveAspectRatio="xMidYMid meet" role="img" aria-label="可拖动旋转的立体门头示意（按输入宽、高、进深比例）：宽、高、进深">' +
+    facesSvg + faceLabels + edgeLabels + '</svg>';
+}
+/* faces 模式逐面尺寸对照图：单个箱体画不出「左进深1、右进深2、上进深1.2」这种不一致进深。
+   这里按每行实际填的语义与数值画简洁条形：宽=横向、高=纵向、进深=往外伸，长度按各面组内最大值归一；
+   进深值不同时给条上色并在右侧标数值，让差异一眼可见。纯展示，不改 faces、不碰金额链。 */
+function estFaceMapSvg() {
+  const faces = (typeof estMultiDoorFaces === "function") ? estMultiDoorFaces() : [];
+  const rows = faces.map((f, i) => {
+    const a = parseFloat(f.w) || 0, b = parseFloat(f.h) || 0;
+    if (!(a > 0) && !(b > 0)) return null;
+    const sa = estMdSideSem(f.label, "w"), sb = estMdSideSem(f.label, "h");
+    return { i, label: String(f.label || ("面" + (i + 1))).slice(0, 6), a, b, sa, sb };
+  }).filter(Boolean);
+  if (!rows.length) return "";
+  const depths = rows.flatMap((r) => [
+    r.sa === "进深" ? r.a : 0,
+    r.sb === "进深" ? r.b : 0
+  ].filter((v) => v > 0));
+  const depthsDistinct = Array.from(new Set(depths.map((v) => v.toFixed(3)))).sort();
+  const palette = ["#4f46e5", "#0891b2", "#db2777", "#ea580c", "#16a34a", "#7c3aed"];
+  const depthColor = (v) => {
+    if (!(v > 0) || depthsDistinct.length < 2) return "var(--primary,#4f46e5)";
+    const idx = depthsDistinct.indexOf(v.toFixed(3));
+    return palette[((idx < 0 ? 0 : idx) % palette.length)];
+  };
+  const maxA = Math.max.apply(null, rows.flatMap((r) => [r.a, r.b])) || 1;
+  const ROW_H = 38, PAD_L = 84, PAD_R = 150, W = 660, BAR_MAX = W - PAD_L - PAD_R;
+  const H = rows.length * ROW_H + 8;
+  let bars = "";
+  rows.forEach((r, k) => {
+    const y = 8 + k * ROW_H, cy = y + 13;
+    bars += '<text x="' + (PAD_L - 8) + '" y="' + (cy + 4) + '" text-anchor="end" font-size="12" fill="var(--muted)">' +
+      r.label.replace(/&/g, "&amp;").replace(/</g, "&lt;") + '</text>';
+    [["a", r.sa, r.a, 0], ["b", r.sb, r.b, 13]].forEach(([key, sem, val, off]) => {
+      if (!(val > 0)) return;
+      const len = Math.max(4, BAR_MAX * (val / maxA));
+      const isDep = sem === "进深";
+      const color = isDep ? depthColor(val) : (sem === "高" ? "#64748b" : "#94a3b8");
+      const yy = y + off;
+      bars += '<rect x="' + PAD_L + '" y="' + yy + '" width="' + len.toFixed(1) + '" height="10" rx="3" fill="' + color + '" opacity="' + (isDep ? 0.92 : 0.5) + '"/>';
+      const desc = sem + " " + (Number(val.toFixed(2))) + "米";
+      bars += '<text x="' + (PAD_L + len + 6).toFixed(1) + '" y="' + (yy + 9) + '" font-size="11" fill="' + color + '">' + desc + '</text>';
+    });
+  });
+  const depLegend = depthsDistinct.length > 1
+    ? '<div class="est-face-map-warn">⚠ 各面进深不一致：' + depthsDistinct.map((v) => {
+        const color = depthColor(Number(v));
+        return '<b style="color:' + color + '">' + Number(v) + '米</b>';
+      }).join("、") + '；上方旋转立体图按统一进深绘制，仅供参考，实际算料以表中逐面数值为准。</div>'
+    : "";
+  return '<div class="est-face-map"><div class="est-face-map-title">逐面尺寸对照（按你填的数字画）</div>' +
+    '<svg class="est-face-map-svg" viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="xMinYMin meet" role="img" aria-label="逐面尺寸对照图">' + bars + '</svg>' +
+    depLegend + '</div>';
+}
+/* faces 模式不规则箱体：从逐面表反推「前宽/高 + 上下左右各自进深」。
+   只有当至少两个方向进深不同才启用不规则画法；缺失方向用统一进深补齐。纯展示，不改 faces。 */
+function estCubeIrregularDims() {
+  const faces = (typeof estMultiDoorFaces === "function") ? estMultiDoorFaces() : [];
+  const r = { w: 0, h: 0, dTop: 0, dBottom: 0, dLeft: 0, dRight: 0 };
+  faces.forEach((f) => {
+    const a = parseFloat(f.w) || 0, b = parseFloat(f.h) || 0;
+    const label = String(f.label || "");
+    const sa = estMdSideSem(label, "w"), sb = estMdSideSem(label, "h");
+    const dep = sa === "进深" ? a : (sb === "进深" ? b : 0);
+    if (/前|正|主|字|发光/.test(label)) {
+      if (!r.w && sa === "宽") r.w = a;
+      if (!r.h && sb === "高") r.h = b;
+    } else if (/上|顶|天/.test(label)) {
+      if (dep > 0 && !r.dTop) r.dTop = dep;
+      if (!r.w && sa === "宽") r.w = a;
+    } else if (/下|底/.test(label)) {
+      if (dep > 0 && !r.dBottom) r.dBottom = dep;
+    } else if (/左/.test(label)) {
+      if (dep > 0 && !r.dLeft) r.dLeft = dep;
+      if (!r.h && sb === "高") r.h = b;
+    } else if (/右/.test(label)) {
+      if (dep > 0 && !r.dRight) r.dRight = dep;
+      if (!r.h && sb === "高") r.h = b;
+    }
+  });
+  const def = estCubeDims();
+  if (!(r.w > 0)) r.w = def.w;
+  if (!(r.h > 0)) r.h = def.h;
+  const fill = def.d > 0 ? def.d : 0.6;
+  [["dTop", r.dTop], ["dBottom", r.dBottom], ["dLeft", r.dLeft], ["dRight", r.dRight]].forEach((kv) => { if (!(r[kv[0]] > 0)) r[kv[0]] = fill; });
+  const uniq = Array.from(new Set([r.dTop, r.dBottom, r.dLeft, r.dRight].map((v) => Number(v.toFixed(3))))).sort((a, b) => a - b);
+  r.irregular = uniq.length > 1;
+  r.depths = uniq;
+  return r;
+}
+/* 不规则箱体 SVG：墙在里、正面朝观察者（+z）。先画一个规规矩矩的长方体主体
+   （进深 baseD = 出现最多的进深，即「没增加」的那几面），顶面/底面是完整矩形；
+   某面进深 > baseD 时，只把那一面沿进深往外多画一段「凸出板」，主体盒子不变形——
+   例：左进深大 → 左侧面从盒子往外长出来一截，顶面仍是规整长方形。纯展示，不碰算料/金额链。 */
+function estCubeIrregularSvg(yaw, pitch, dims) {
+  const dm = dims || {};
+  const w = Math.abs(Number(dm.w)) || 6, h = Math.abs(Number(dm.h)) || 2;
+  const minD = Math.max(w, h) * 0.004;
+  const dT = Math.max(minD, Number(dm.dTop) || 0), dB = Math.max(minD, Number(dm.dBottom) || 0);
+  const dL = Math.max(minD, Number(dm.dLeft) || 0), dR = Math.max(minD, Number(dm.dRight) || 0);
+  const all = [dT, dB, dL, dR].map((v) => Number(v.toFixed(3)));
+  // 主体进深 = 出现次数最多的值（平局取最小）：代表「没增加」的常规面
+  const freq = {};
+  all.forEach((v) => { freq[v] = (freq[v] || 0) + 1; });
+  let baseD = Math.min.apply(null, all), best = 0;
+  Object.keys(freq).forEach((k) => {
+    const v = Number(k);
+    if (freq[k] > best || (freq[k] === best && v < baseD)) { best = freq[k]; baseD = v; }
+  });
+  const hw = w / 2, hh = h / 2;
+  const cy = Math.cos(yaw || 0), sy = Math.sin(yaw || 0), cp = Math.cos(pitch || 0), sp = Math.sin(pitch || 0);
+  const proj = (v) => {
+    const x1 = v[0] * cy + v[2] * sy, z1 = -v[0] * sy + v[2] * cy;
+    const y2 = v[1] * cp - z1 * sp, z2 = v[1] * sp + z1 * cp;
+    return { x: x1, y: -y2, d: z2 }; // SVG y 向下，取反
+  };
+  const palette = ["#4f46e5", "#0891b2", "#db2777", "#ea580c", "#16a34a", "#7c3aed"];
+  const uniq = (dm.depths && dm.depths.length) ? dm.depths.map((v) => Number(v.toFixed(3))) : Array.from(new Set(all));
+  const colorOf = (v) => { const i = uniq.indexOf(Number(v.toFixed(3))); return palette[((i < 0 ? 0 : i) % palette.length)]; };
+  // 主体盒 5 面（背贴墙不画），全部用 baseD —— 保证顶面/侧面是规整矩形
+  const faces = [
+    { key: "front", label: "前", n: [0,0,1], fill: "var(--md-face-front,#cbd5e1)", v: [[-hw,-hh,0],[hw,-hh,0],[hw,hh,0],[-hw,hh,0]] },
+    { key: "top", n: [0,1,0], fill: "var(--md-face-top,#eef2f7)", v: [[-hw,hh,0],[hw,hh,0],[hw,hh,-baseD],[-hw,hh,-baseD]] },
+    { key: "bottom", n: [0,-1,0], fill: "var(--md-face-left,#e2e8f0)", v: [[-hw,-hh,0],[hw,-hh,0],[hw,-hh,-baseD],[-hw,-hh,-baseD]] },
+    { key: "left", n: [-1,0,0], fill: "var(--md-face-front,#cbd5e1)", v: [[-hw,-hh,0],[-hw,hh,0],[-hw,hh,-baseD],[-hw,-hh,-baseD]] },
+    { key: "right", n: [1,0,0], fill: "var(--md-face-left,#e2e8f0)", v: [[hw,-hh,0],[hw,hh,0],[hw,hh,-baseD],[hw,-hh,-baseD]] },
+  ];
+  // 凸出段：某面进深大于主体，只多画 z ∈ [-baseD, -d] 那一段，异色并标进深值
+  const extraDefs = [
+    { key: "top", label: "上", d: dT, n: [0,1,0], v: [[-hw,hh,-baseD],[hw,hh,-baseD],[hw,hh,-dT],[-hw,hh,-dT]], tip: [0,hh,-dT] },
+    { key: "bottom", label: "底", d: dB, n: [0,-1,0], v: [[-hw,-hh,-baseD],[hw,-hh,-baseD],[hw,-hh,-dB],[-hw,-hh,-dB]], tip: [0,-hh,-dB] },
+    { key: "left", label: "左", d: dL, n: [-1,0,0], v: [[-hw,-hh,-baseD],[-hw,hh,-baseD],[-hw,hh,-dL],[-hw,-hh,-dL]], tip: [-hw,0,-dL] },
+    { key: "right", label: "右", d: dR, n: [1,0,0], v: [[hw,-hh,-baseD],[hw,hh,-baseD],[hw,hh,-dR],[hw,-hh,-dR]], tip: [hw,0,-dR] },
+  ];
+  const allFaces = faces.slice();
+  extraDefs.forEach((e) => { if (e.d > baseD + 1e-6) { const c = colorOf(e.d); allFaces.push({ key: e.key, label: e.label, n: e.n, v: e.v, tip: e.tip, dep: e.d, fill: c, extra: true }); } });
+  const vis = [];
+  allFaces.forEach((f) => {
+    const nn = f.n;
+    const z1 = -nn[0] * sy + nn[2] * cy, z2 = nn[1] * sp + z1 * cp;
+    if (z2 <= 0.02) return;
+    const pts = f.v.map(proj);
+    vis.push({ f, pts, d: pts.reduce((s, p) => s + p.d, 0) / 4 });
+  });
+  if (!vis.length) { const f = faces[0]; vis.push({ f, pts: f.v.map(proj), d: 0 }); } // 全背面兜底
+  vis.sort((a, b) => a.d - b.d); // 远→近
+  const pv = allFaces.reduce((acc, f) => acc.concat(f.v.map(proj)), []);
+  const xs = pv.map((p) => p.x), ys = pv.map((p) => p.y);
+  const minX = Math.min.apply(null, xs), maxX = Math.max.apply(null, xs);
+  const minY = Math.min.apply(null, ys), maxY = Math.max.apply(null, ys);
+  const spanX = Math.max(maxX - minX, 0.01), spanY = Math.max(maxY - minY, 0.01);
+  const pad = Math.max(spanX, spanY) * 0.16;
+  const vbX = minX - pad, vbY = minY - pad, vbW = spanX + 2 * pad, vbH = spanY + 2 * pad;
+  const fs = vbH * 0.05;
+  let svg = "", labels = "", tags = "";
+  vis.forEach(({ f, pts }) => {
+    svg += '<polygon points="' + pts.map((p) => p.x.toFixed(2) + "," + p.y.toFixed(2)).join(" ") +
+      '" fill="' + f.fill + '" fill-opacity="' + (f.extra ? 0.9 : 1) +
+      '" stroke="var(--md-line,#64748b)" stroke-width="' + (fs * 0.11).toFixed(2) + '"/>';
+    if (!f.extra && f.label) {
+      const mx = pts.reduce((s, p) => s + p.x, 0) / 4, my = pts.reduce((s, p) => s + p.y, 0) / 4;
+      labels += '<text x="' + mx.toFixed(2) + '" y="' + my.toFixed(2) +
+        '" text-anchor="middle" dominant-baseline="middle" font-size="' + (fs * 0.8).toFixed(2) +
+        '" fill="var(--muted)">' + f.label + '</text>';
+    }
+    if (f.extra && f.tip) {
+      const t = proj(f.tip), col = colorOf(f.dep);
+      const txt = f.label + " " + Number(f.dep.toFixed(2)) + "米";
+      const tw = txt.length * fs * 0.62 + fs * 0.6, th = fs * 1.55;
+      tags += '<rect x="' + (t.x - tw / 2).toFixed(2) + '" y="' + (t.y - th / 2).toFixed(2) +
+        '" width="' + tw.toFixed(2) + '" height="' + th.toFixed(2) + '" rx="' + (fs * 0.75).toFixed(2) +
+        '" fill="var(--card,#fff)" stroke="' + col + '" stroke-width="' + (fs * 0.09).toFixed(2) + '"/>';
+      tags += '<text x="' + t.x.toFixed(2) + '" y="' + t.y.toFixed(2) +
+        '" text-anchor="middle" dominant-baseline="middle" font-size="' + (fs * 0.82).toFixed(2) +
+        '" font-weight="700" fill="' + col + '">' + txt + '</text>';
+    }
+  });
+  return '<svg class="est-md-cube" viewBox="' + vbX.toFixed(2) + ' ' + vbY.toFixed(2) + ' ' + vbW.toFixed(2) + ' ' + vbH.toFixed(2) +
+    '" preserveAspectRatio="xMidYMid meet" role="img" aria-label="不规则门头立体示意：主体进深 ' + baseD.toFixed(2) +
+    ' 米，左 ' + dL.toFixed(2) + '、右 ' + dR.toFixed(2) + '、上 ' + dT.toFixed(2) + '、底 ' + dB.toFixed(2) + ' 米">' +
+    svg + labels + tags + '</svg>';
+}
+/* 统一入口：仅 faces 模式且各方向进深不一致时画不规则箱体；box 模式与其它情况走原长方体 */
+function estCubeRender(yaw, pitch) {
+  if (_estUI && (_estUI.doorFacesMode || "box") === "faces") {
+    const ir = estCubeIrregularDims();
+    if (ir.irregular) return estCubeIrregularSvg(yaw, pitch, ir);
+  }
+  return estCubeSvg(yaw, pitch, estCubeDims());
+}
+/* 立体图当前三边：box 模式读输入框（正在输入、尚未写回 _estUI 的值也算），
+   faces 模式按面名语义从已填尺寸反推，area 模式无几何信息用典型门头默认值。
+   纯展示，不写 faces、不碰金额链。 */
+function estCubeDims() {
+  const DEF = { w: 6, h: 2, d: 0.6 };
+  if (!_estUI) return DEF;
+  const g = (id) => { const e = document.getElementById(id); return e ? parseFloat(e.value) : 0; };
+  const numOr = (v, dv) => (isFinite(v) && v > 0) ? v : dv;
+  if ((_estUI.doorFacesMode || "box") === "box") {
+    const w = numOr(g("estBoxW"), numOr(_estUI.doorBoxW, 0));
+    const h = numOr(g("estBoxH"), numOr(_estUI.doorBoxH, 0));
+    const dEl = document.getElementById("estBoxD");
+    const dv = dEl ? parseFloat(dEl.value) : NaN;
+    const d = isFinite(dv) && dv >= 0 ? dv : numOr(_estUI.doorBoxD, DEF.d);
+    if (w && h) return { w, h, d };
+  }
+  // faces / area：从各面按语义（宽/高/进深）收集首个已填正值；同语义只取一次，
+  // 与「同语义只填一次」的录入口径一致。逐面输入时立体图也能随之更新。
+  const got = { w: 0, h: 0, d: 0 };
+  estMultiDoorFaces().forEach((f) => {
+    const a = parseFloat(f.w), b = parseFloat(f.h);
+    const aw = estMdSideSem(f.label, "w"), bh = estMdSideSem(f.label, "h");
+    if (a > 0) {
+      if (aw === "宽" && !got.w) got.w = a;
+      if (aw === "进深" && !got.d) got.d = a;
+    }
+    if (b > 0) {
+      if (bh === "高" && !got.h) got.h = b;
+      if (bh === "进深" && !got.d) got.d = b;
+    }
+  });
+  return {
+    w: got.w || numOr(_estUI.doorBoxW, DEF.w),
+    h: got.h || numOr(_estUI.doorBoxH, DEF.h),
+    d: got.d || (isFinite(_estUI.doorBoxD) && _estUI.doorBoxD >= 0 ? _estUI.doorBoxD : DEF.d)
+  };
+}
+/* 按当前尺寸+已保存视角重绘两个 tab 里的立体图 */
+/* 统一重绘所有 tab 的立体图：角度取 _estUI，比例取当前输入（faces 进深不一致自动切不规则箱体）。
+   只换 SVG，不动输入框，保住光标；dims 参数保留兼容但不再需要（统一入口内部自取）。 */
+function estCubeRedraw(dims) {
+  if (typeof document === "undefined" || !document.querySelectorAll || !_estUI) return;
+  const yaw = _estUI.doorCubeYaw != null ? _estUI.doorCubeYaw : 0.6;
+  const pitch = _estUI.doorCubePitch != null ? _estUI.doorCubePitch : 0.5;
+  const svg = estCubeRender(yaw, pitch);
+  document.querySelectorAll(".est-md-cube-host").forEach((h) => { h.innerHTML = svg; });
+}
+/* 拖动旋转：pointer 事件统一鼠标/触摸；角度存 _estUI，重绘后保持视角 */
+function estCubeDragStart(e) {
+  if (!_estUI) return;
+  const t = e.touches ? e.touches[0] : e;
+  _estUI._cubeDrag = { x: t.clientX, y: t.clientY, yaw: _estUI.doorCubeYaw || 0, pitch: _estUI.doorCubePitch || 0 };
+  if (e.currentTarget && e.currentTarget.setPointerCapture) { try { e.currentTarget.setPointerCapture(e.pointerId); } catch (_) {} }
+  if (e.preventDefault) e.preventDefault();
+}
+function estCubeDragMove(e) {
+  if (!_estUI || !_estUI._cubeDrag) return;
+  const t = e.touches ? e.touches[0] : e;
+  _estUI.doorCubeYaw = _estUI._cubeDrag.yaw + (t.clientX - _estUI._cubeDrag.x) * 0.012;
+  _estUI.doorCubePitch = Math.max(-1.1, Math.min(1.1, _estUI._cubeDrag.pitch + (t.clientY - _estUI._cubeDrag.y) * 0.012));
+  estCubeRedraw();
+  if (e.preventDefault) e.preventDefault();
+}
+function estCubeDragEnd() { if (_estUI) _estUI._cubeDrag = null; }
+function estCubeReset() {
+  if (!_estUI) return;
+  _estUI.doorCubeYaw = 0.6; _estUI.doorCubePitch = 0.5;
+  estCubeRedraw();
+}
 function estOpenMultiDoor() {
   if (!_estUI) { toast("请先打开测算器"); return; }
   if (!window.Estimate || !Estimate.tryDoorRecipe) { toast("测算内核未加载"); return; }
@@ -39681,14 +40034,20 @@ function estOpenMultiDoor() {
   }
   const faces = estMultiDoorFaces();
   const mode = _estUI.doorFacesMode === "area" ? "area" : (_estUI.doorFacesMode === "faces" ? "faces" : "box");
+  // 可旋转立体示意：points 事件拖动改视角，两个 tab 共用同一片 host（拖动时同步重绘两处）
+  const cubeYaw = _estUI.doorCubeYaw != null ? _estUI.doorCubeYaw : 0.6;
+  const cubePitch = _estUI.doorCubePitch != null ? _estUI.doorCubePitch : 0.5;
+  const cubeSvg = '<div class="est-md-cube-box"><span class="est-md-cube-host" onpointerdown="estCubeDragStart(event)" onpointermove="estCubeDragMove(event)" ' +
+    'onpointerup="estCubeDragEnd(event)" onpointercancel="estCubeDragEnd(event)" title="按住拖动旋转，多视角查看">' + estCubeRender(cubeYaw, cubePitch) + '</span>' +
+    '<div class="est-md-cube-bar"><span>拖动旋转 · 多视角</span><button type="button" class="btn ghost mini" onclick="estCubeReset()">复位</button></div></div>';
   const rows = faces.map((f, i) => {
     const hint = estMdFaceHint(f.label || "");
     return `
     <div class="est-md-row" data-md-row="${i}">
       <input class="input" data-md-label value="${esc(f.label || "")}" placeholder="面名" title="如 前/上/底/左/右/座；尺寸提示随面名变" style="width:64px;" oninput="estMdRow(${i},'label',this.value); estMdFaceHintApply(${i})"/>
-      <input class="input" type="number" min="0" step="0.1" value="${f.w || ""}" placeholder="${esc(hint.a)}" title="${esc(hint.tipA)}" oninput="estMdRow(${i},'w',this.value)"/>
+      <span class="est-md-dim"><input class="input" type="number" min="0" step="0.1" data-md-side="w" value="${f.w || ""}" placeholder="${esc(hint.a)}" title="${esc(hint.tipA)}" oninput="estMdRow(${i},'w',this.value)"/><em class="est-md-dimlab" data-md-dimlab="w">${esc(hint.a)}</em></span>
       <span class="est-md-x">×</span>
-      <input class="input" type="number" min="0" step="0.1" value="${f.h || ""}" placeholder="${esc(hint.b)}" title="${esc(hint.tipB)}" oninput="estMdRow(${i},'h',this.value)"/>
+      <span class="est-md-dim"><input class="input" type="number" min="0" step="0.1" data-md-side="h" value="${f.h || ""}" placeholder="${esc(hint.b)}" title="${esc(hint.tipB)}" oninput="estMdRow(${i},'h',this.value)"/><em class="est-md-dimlab" data-md-dimlab="h">${esc(hint.b)}</em></span>
       <span class="est-md-m">米</span>
       <input class="input" type="number" min="1" step="1" value="${f.qty || 1}" title="该面数量" style="width:52px;" oninput="estMdRow(${i},'qty',this.value)"/>
       <button class="btn ghost small" onclick="estMdDelRow(${i})" title="删除这一面">×</button>
@@ -39704,17 +40063,11 @@ function estOpenMultiDoor() {
     </div>`).join("");
   const savedRecipe = _estUI.doorFacesRecipe || "";
   const optsWithSel = Object.keys(recipes).map((k) => `<option value="${esc(k)}"${k === savedRecipe ? " selected" : ""}>${esc(recipes[k].label || k)}</option>`).join("");
-  const recogTip = _estUI.doorImageTip
-    ? `<div class="est-md-recog-tip${/^(识别未成功|传图识别需先登录|图片格式不支持|图片太大|图片输入不可用)/.test(_estUI.doorImageTip) ? " is-error" : ""}" id="estMdImageTip">${esc(_estUI.doorImageTip)}</div>`
-    : "";
   const body = `
     <div class="est-md">
       <div class="est-md-top">
         <label><span>材质工艺</span><select class="input" id="estMdRecipe">${optsWithSel}</select></label>
-        <button class="btn small ghost" onclick="estMdPickImage()" title="上传门头照片，AI 识别面结构和材质初稿；尺寸仍需现场量">📷 传图识别</button>
-        <input type="file" id="estMdImageFile" accept="image/jpeg,image/png,image/webp" style="display:none" onchange="estMdImageChanged(this)"/>
       </div>
-      ${recogTip}
       <div class="est-md-chars">
         <label><span>发光字个数</span><input class="input" type="number" min="0" step="1" id="estMdCharQty" value="${_estUI.doorCharQty || ""}" placeholder="如 6" title="照片数出的字数，或现场点数" oninput="estMdCharInput('qty',this.value)"/></label>
         <label><span>单字字高（厘米）</span><input class="input" type="number" min="0" step="0.5" id="estMdCharH" value="${_estUI.doorCharH || ""}" placeholder="如 60" title="现场量：一个字的竖向高度，厘米" oninput="estMdCharInput('h',this.value)"/></label>
@@ -39728,18 +40081,7 @@ function estOpenMultiDoor() {
       </div>
       <div id="estMdBox" ${mode === "box" ? "" : "hidden"}>
         <div class="est-md-boxwrap">
-          <svg class="est-md-cube" viewBox="0 0 210 165" role="img" aria-label="立体门头三维示意：宽、高、进深">
-            <path d="M35 50 L115 25 L175 50 L95 77 Z" fill="var(--md-face-top,#eef2f7)" stroke="var(--md-line,#64748b)" stroke-width="1"/>
-            <path d="M35 50 L95 77 L95 137 L35 110 Z" fill="var(--md-face-left,#e2e8f0)" stroke="var(--md-line,#64748b)" stroke-width="1"/>
-            <path d="M95 77 L175 50 L175 110 L95 137 Z" fill="var(--md-face-front,#cbd5e1)" stroke="var(--md-line,#64748b)" stroke-width="1"/>
-            <text x="105" y="18" text-anchor="middle" font-size="10" fill="var(--muted)">上/顶（宽×进深）</text>
-            <text x="22" y="95" text-anchor="middle" font-size="10" fill="var(--muted)">左（进深×高）</text>
-            <text x="136" y="97" text-anchor="middle" font-size="10" fill="var(--muted)">前（宽×高）</text>
-            <line x1="35" y1="150" x2="95" y2="150" stroke="var(--md-line,#64748b)" stroke-width="1"/>
-            <line x1="35" y1="146" x2="35" y2="154" stroke="var(--md-line,#64748b)" stroke-width="1"/>
-            <line x1="95" y1="146" x2="95" y2="154" stroke="var(--md-line,#64748b)" stroke-width="1"/>
-            <text x="65" y="162" text-anchor="middle" font-size="9" fill="var(--muted)">进深</text>
-          </svg>
+          ${cubeSvg}
           <div class="est-md-boxfields">
             <label><span>宽（米）</span><input class="input" type="number" min="0" step="0.1" id="estBoxW" placeholder="如 6" value="${esc(_estUI.doorBoxW || "")}" oninput="estMdBoxPreview()"/></label>
             <label><span>高（米）</span><input class="input" type="number" min="0" step="0.1" id="estBoxH" placeholder="如 2" value="${esc(_estUI.doorBoxH || "")}" oninput="estMdBoxPreview()"/></label>
@@ -39747,21 +40089,24 @@ function estOpenMultiDoor() {
           </div>
         </div>
         <div class="est-md-boxpicks" id="estBoxPicks">
-          ${[["前", "正面·发光字面"], ["上", "顶面"], ["底", "底面"], ["左", "左侧"], ["右", "右侧"], ["后", "背面"]].map(([k, n]) => {
-            const defOn = k !== "后";
-            const on = _estUI.doorBoxPicks ? _estUI.doorBoxPicks.includes(k) : defOn;
+          ${[["前", "正面"], ["上", "顶面"], ["底", "底面"], ["左", "左侧"], ["右", "右侧"]].map(([k, n]) => {
+            const on = _estUI.doorBoxPicks ? _estUI.doorBoxPicks.includes(k) : true;
             return `<label class="est-md-boxpick"><input type="checkbox" value="${k}" ${on ? "checked" : ""} onchange="estMdBoxPreview()"/> ${esc(n)}</label>`;
           }).join("")}
         </div>
-        <div class="est-md-boxpreview" id="estBoxPreview">填好三边后点「按三边生成各面」，共用边只填一次</div>
-        <button class="btn small primary" onclick="estMdBoxApply()">按三边生成各面 →</button>
-        <p class="est-md-note">只需量<strong>宽/高/进深</strong>三个数：前/后自动=宽×高，上/底=宽×进深，左/右=进深×高。贴墙平面门头进深填 0（只生成前/后）。生成后可在「逐面尺寸」里单独改某一面。</p>
+        <div class="est-md-boxpreview" id="estBoxPreview">填好宽/高/进深，点「生成清单」即可；共用边只填一次</div>
+        <p class="est-md-note">前=宽×高，上/底=宽×进深，左/右=进深×高。贴墙平面进深填 0。</p>
       </div>
       <div id="estMdFaces" ${mode === "faces" ? "" : "hidden"}>
+        <div class="est-md-faceref">
+          ${cubeSvg}
+          <span class="est-md-faceref-tip">各面进深一致时画<strong>统一箱体</strong>；不一致时自动画成<strong>不规则形状</strong>（哪面进深大就往外凸一块），侧板外缘<strong>分色标进深值</strong>，可拖动旋转核对。下面「逐面尺寸对照」按实际数字再列一遍。</span>
+        </div>
+        <div id="estFaceMapHost">${estFaceMapSvg()}</div>
         <div class="est-md-head"><span>面名</span><span>边①</span><span></span><span>边②</span><span></span><span>数量</span><span></span></div>
         <div id="estMdRows">${rows}</div>
         <button class="btn ghost small" onclick="estMdAddRow('faces')">＋ 加一面</button>
-        <p class="est-md-note">边①/边②是这一面真实的两条边长（米）：<b>正/背面</b>=宽×高，<b>上/下/顶/底</b>=宽×进深，<b>左/右/侧</b>=进深×高。填面名后框内提示会自动变。</p>
+        <p class="est-md-note">边①/边②：<b>前/后</b>=宽×高，<b>上/底</b>=宽×进深，<b>左/右</b>=进深×高。<strong>同语义的边只填一次</strong>——填了「前」的宽会自动带进上/底的空框，填了进深自动带进左/右，只填空框、不覆盖已填值。</p>
       </div>
       <div id="estMdArea" ${mode === "area" ? "" : "hidden"}>
         <div class="est-md-head"><span>名称</span><span>展开面积</span><span></span><span>数量</span><span></span></div>
@@ -39805,11 +40150,56 @@ function estMdFaceHintApply(i) {
   const nums = row.querySelectorAll('input[type="number"]');
   if (nums[0]) { nums[0].placeholder = hint.a; nums[0].title = hint.tipA; }
   if (nums[1]) { nums[1].placeholder = hint.b; nums[1].title = hint.tipB; }
+  // 常驻语义标注：placeholder 填了值就消失，这里同步更新框下方的 em，填完仍看得到是宽/高/进深
+  const labW = row.querySelector('em[data-md-dimlab="w"]');
+  const labH = row.querySelector('em[data-md-dimlab="h"]');
+  if (labW) labW.textContent = hint.a;
+  if (labH) labH.textContent = hint.b;
+}
+/* 逐面尺寸联动：填一个面的某条边，自动把同语义（宽/进深/高）的边铺到其它【空】框。
+   只填空不覆盖用户已填的值；纯展示层，面名→语义仍走 estMdFaceHint，不碰内核算料链。
+   sideSem(label, side)：返回该行某条边的语义词（宽/进深/高）。 */
+function estMdSideSem(label, side) {
+  const h = estMdFaceHint(label);
+  return side === "w" ? h.a : h.b;
+}
+function estMdLinkDim(i, field, val) {
+  if (field !== "w" && field !== "h") return;
+  const v = parseFloat(val);
+  if (!(v > 0)) return;
+  const faces = estMultiDoorFaces();
+  const src = faces[i];
+  if (!src) return;
+  const sem = estMdSideSem(src.label, field);
+  if (!sem) return;
+  // 计算要铺的目标行/边（纯逻辑，可在测试里切片跑）
+  const targets = [];
+  faces.forEach((f, j) => {
+    if (j === i) return;
+    ["w", "h"].forEach((side) => {
+      if (estMdSideSem(f.label, side) === sem && !(parseFloat(f[side]) > 0)) targets.push({ j, side });
+    });
+  });
+  if (!targets.length) return;
+  // 写回数据 + 直接改 DOM value（不整窗重绘，避免打断正在输入的光标）
+  targets.forEach(({ j, side }) => {
+    faces[j][side] = v;
+    const inp = document.querySelector('.est-md-row[data-md-row="' + j + '"] input[data-md-side="' + side + '"]');
+    if (inp) inp.value = v;
+  });
 }
 function estMdRow(i, field, val) {
   const f = estMultiDoorFaces()[i];
   if (!f) return;
   f[field] = (field === "label") ? val : (parseFloat(val) || (field === "qty" ? 1 : 0));
+  if (field === "w" || field === "h") { estMdLinkDim(i, field, val); estCubeRedraw(); }
+  estFaceMapRedraw(); // 逐面尺寸对照图随每行数字/面名变化（纯展示）
+}
+/* 只重绘逐面尺寸对照图，不碰输入框与光标 */
+function estFaceMapRedraw() {
+  if (typeof document === "undefined" || !document.getElementById) return;
+  const host = document.getElementById("estFaceMapHost");
+  if (host && typeof estFaceMapSvg === "function") host.innerHTML = estFaceMapSvg();
 }
 /* 发光字字数/字高：只存 _estUI，生成清单时拼「发光字N个X厘米」交内核按字数×字高²精算。
    字高留空则内核退回门头面积40%暂估（老口径不变），不碰金额链。 */
@@ -39834,8 +40224,9 @@ function estMdBoxPreview() {
   const g = (id) => { const e = document.getElementById(id); return e ? e.value : ""; };
   const picks = Array.from(document.querySelectorAll("#estBoxPicks input:checked")).map((x) => x.value);
   const faces = estBoxFaces(g("estBoxW"), g("estBoxH"), g("estBoxD"), picks);
-  if (!faces.length) { box.textContent = "填好宽/高和进深（贴墙填0）后，选择要算的面"; return; }
+  if (!faces.length) { box.textContent = "填好宽/高和进深（贴墙填0）后，选择要算的面"; estCubeRedraw(); return; }
   box.innerHTML = faces.map((f) => `${esc(f.label)} ${f.w}×${f.h}m`).join("　·　") + `　（共${faces.length}面）`;
+  estCubeRedraw(); // 图示按当前三边实时变比例（只换 SVG，不动正在输入的光标）
 }
 /* 立体箱体：三边展开写入 doorFaces，再切到逐面尺寸让用户可微调；不改金额链 */
 function estMdBoxApply() {
@@ -39856,13 +40247,52 @@ function estMdBoxApply() {
 }
 function estMdSwitch(mode) {
   if (!_estUI) return;
+  // 切到逐面尺寸时若当前面全空、但立体箱体三边已填，自动展开带过去，避免重新逐面重复填。
+  if (mode === "faces" && !(parseFloat(_estUI.doorBoxW) > 0 && parseFloat(_estUI.doorBoxH) > 0)) {
+    const cur = estMultiDoorFaces();
+    const allEmpty = !cur.length || cur.every((f) => !(parseFloat(f.w) > 0 && parseFloat(f.h) > 0));
+    if (allEmpty) {
+      const picks = Array.isArray(_estUI.doorBoxPicks) && _estUI.doorBoxPicks.length
+        ? _estUI.doorBoxPicks : ["前", "上", "底", "左", "右"];
+      const gen = estBoxFaces(_estUI.doorBoxW, _estUI.doorBoxH, _estUI.doorBoxD, picks);
+      if (gen.length) _estUI.doorFaces = gen;
+    }
+  }
   _estUI.doorFacesMode = mode;
   estOpenMultiDoor();
+}
+/* 把分面尺寸拼成可读描述回填「施工内容」输入框：faces 模式下内核算料只认 faces 数组、
+   文本尺寸只作展示/核对，不进算料链（实测拼前拼后 hits 完全一致）。
+   面名含「发光字/字/厚/离地/距地」会被内核字高/厚度正则误读（如「发光字6米×2米」→字高6米），
+   统一清洗掉，清洗后为空则用「面」。 */
+function estMdFaceDesc(faces, mode) {
+  const safeLabel = (s) => {
+    const x = String(s || "").replace(/发光字|离地|距地|厚|[lL][eE][dD]字|字/g, "").trim();
+    return (x || "面").slice(0, 6);
+  };
+  return (faces || []).map((f) => {
+    const label = safeLabel(f.label);
+    return mode === "area"
+      ? `${label}${Number(f.area) || 0}㎡`
+      : `${label}${f.w}米×${f.h}米`;
+  }).join("、");
 }
 function estMdGenerate() {
   if (!_estUI) return;
   const sel = document.getElementById("estMdRecipe");
   const rk = sel ? sel.value : "generic";
+  // box 模式：用户可能填了三边但没点「按三边生成各面」，直接点生成清单也能出结果。
+  // 现场把它当"简单好用"的快捷路径：读三边+勾选现算，避免报"至少填一面的宽和高"。
+  if (_estUI.doorFacesMode === "box") {
+    const g = (id) => { const e = document.getElementById(id); return e ? e.value : ""; };
+    const picks = Array.from(document.querySelectorAll("#estBoxPicks input:checked")).map((x) => x.value);
+    const bfaces = estBoxFaces(g("estBoxW"), g("estBoxH"), g("estBoxD"), picks);
+    if (bfaces.length) {
+      _estUI.doorBoxW = Number(g("estBoxW")); _estUI.doorBoxH = Number(g("estBoxH")); _estUI.doorBoxD = Number(g("estBoxD"));
+      _estUI.doorBoxPicks = picks;
+      _estUI.doorFaces = bfaces;
+    }
+  }
   const mode = _estUI.doorFacesMode === "area" ? "area" : "faces";
   const raw = estMultiDoorFaces();
   const faces = raw.map((f) => {
@@ -39877,7 +40307,9 @@ function estMdGenerate() {
   _estUI.doorFacesRecipe = rk;
   // 合成文本供门头判定/字数解析；faces 走内核 expandDoorMulti（内核会忽略这句里的单一尺寸）
   const matWord = { alc: "铝塑板", ss: "不锈钢", acr: "亚克力", pvc: "PVC", lightbox: "灯箱布", spray: "喷绘布", lvf: "铝方通", stone: "石材", coat: "真石漆", sheet: "镀锌板" }[rk] || "门头";
-  let txt = `立体门头 ${matWord}`;
+  // 把弹窗里填的面尺寸整合成可读描述回填输入框，让用户看到一句完整的话（算料仍只认 faces 数组）
+  const sizeDesc = estMdFaceDesc(faces, mode);
+  let txt = `立体门头 ${matWord} ${sizeDesc}`;
   // 发光字字数/字高拼成内核能解析的口径（tryDoorRecipe 的 charQty/charH）：
   // 有字数+字高→"发光字N个X厘米"按字数×字高²精算；只有字数→"发光字N个"仍走40%暂估（老口径）。
   // 字数在上一轮 estSmartParse 末尾会被清 faces 但不清 doorCharQty，这里读完一并清掉。
@@ -39890,132 +40322,6 @@ function estMdGenerate() {
   modal.close();
   window._estParseForced = txt;
   estSmartParse(null, true);
-}
-/* 传图识别门头：把照片压成 data URI 交 estimate-ai 视觉模式，返回面结构初稿预填多面表。
-   只读建议，不写库、不碰金额链；照片无尺度，尺寸一律留空让用户现场量。 */
-/* 传图识别状态就地显示（不整窗重绘、不打断录入）：同步写 _estUI 供重绘保留，
-   并存 localStorage 最近一条，便于用户截图反馈「卡在哪一步」。 */
-function estMdRecogState(msg, tone) {
-  const text = String(msg || "");
-  _estUI.doorImageTip = text;
-  try { localStorage.setItem("est_recog_last", JSON.stringify({ t: Date.now(), msg: text.slice(0, 200) })); } catch (_) {}
-  const tip = document.getElementById("estMdImageTip");
-  if (tip) {
-    tip.textContent = text;
-    tip.classList.toggle("is-error", tone === "error");
-    tip.classList.toggle("is-busy", tone === "busy");
-  } else if (document.getElementById("estMdBox")) {
-    // 提示条尚未渲染时补一条，避免「点了没反应」
-    const host = document.querySelector(".est-md");
-    if (host && !host.querySelector(".est-md-recog-tip")) {
-      const d = document.createElement("div");
-      d.className = "est-md-recog-tip";
-      d.id = "estMdImageTip";
-      d.textContent = text;
-      host.insertBefore(d, host.querySelector(".est-md-tip"));
-    }
-  }
-}
-function estMdPickImage() {
-  if (MODE !== "cloud" || !sb) {
-    estMdRecogState("传图识别需先登录云端账号：请退出本地模式并登录后再试。", "error");
-    toast("传图识别需云端登录");
-    return;
-  }
-  const el = document.getElementById("estMdImageFile");
-  if (el) {
-    estMdRecogState("已打开选图窗口，请选择一张门头照片（JPG / PNG / WebP，≤12MB）…", "busy");
-    el.click();
-  } else {
-    estMdRecogState("图片输入不可用：请关闭弹窗后重新打开「分面算料」。", "error");
-    toast("图片输入不可用");
-  }
-}
-async function estImageToDataUri(file, maxEdge = 1280, quality = 0.66) {
-  const url = URL.createObjectURL(file);
-  try {
-    const im = await new Promise((res, rej) => {
-      const el = new Image();
-      el.onload = () => res(el);
-      el.onerror = () => rej(new Error("图片解码失败"));
-      el.src = url;
-    });
-    const w0 = im.naturalWidth || im.width, h0 = im.naturalHeight || im.height;
-    if (!w0 || !h0) throw new Error("无法读取图片尺寸");
-    const scale = Math.min(1, maxEdge / Math.max(w0, h0));
-    const w = Math.max(1, Math.round(w0 * scale)), h = Math.max(1, Math.round(h0 * scale));
-    const canvas = document.createElement("canvas");
-    canvas.width = w; canvas.height = h;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) throw new Error("无法创建画布");
-    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, w, h); // PNG 透明底填白，避免转 JPEG 变黑
-    ctx.drawImage(im, 0, 0, w, h);
-    const uri = canvas.toDataURL("image/jpeg", quality);
-    if (uri.length > 2 * 1024 * 1024) throw new Error("图片压缩后仍过大，请换一张");
-    return uri;
-  } finally {
-    try { URL.revokeObjectURL(url); } catch (_) {}
-  }
-}
-async function estMdImageChanged(input) {
-  const file = input && input.files && input.files[0];
-  if (!file) return;
-  if (MODE !== "cloud" || !sb) { estMdRecogState("传图识别需先登录云端账号（本地模式不可用）。", "error"); toast("传图识别需云端登录"); input.value = ""; return; }
-  if (!/^image\/(jpe?g|png|webp)$/i.test(file.type || "")) { estMdRecogState("图片格式不支持：" + (file.type || "未知") + "，请选 JPG / PNG / WebP。", "error"); toast("请选 JPG / PNG / WebP 图片"); input.value = ""; return; }
-  if (file.size > 12 * 1024 * 1024) { estMdRecogState("图片太大（>12MB），请先压缩到 12MB 以内。", "error"); toast("图片太大，请先压缩"); input.value = ""; return; }
-  estMdRecogState("正在识别门头照片…（视觉模型处理约需十几秒，请勿关闭弹窗）", "busy");
-  try {
-    const image = await estImageToDataUri(file);
-    estMdRecogState("照片已压缩，正在提交 AI 识别…", "busy");
-    const { data, error } = await estAiInvoke({ mode: "imagerecog", image }, 45000);
-    if (error) throw error;
-    if (!data || !data.ok) throw new Error((data && data.error) || "识别失败");
-    const faces = (Array.isArray(data.faces) ? data.faces : [])
-      .filter((f) => f && String(f.label || "").trim()).slice(0, 8)
-      .map((f) => ({ label: String(f.label).trim().slice(0, 8), w: "", h: "", qty: Math.max(1, Math.round(Number(f.qty) || 1)) }));
-    if (!faces.length) throw new Error("没识别到可见面，请手动逐面录入");
-    _estUI.doorFaces = faces;
-    _estUI.doorFacesMode = "faces";
-    // 识别到的字数回填到「发光字个数」框，用户现场补量字高即可精算；字高照片看不到，一律留空。
-    if (Number(data.glowChars) > 0) _estUI.doorCharQty = Number(data.glowChars);
-    // B 方案（2026-12-10）：材质推测只作提示，绝不自动选中配方。
-    // 照片判材质天花板低、同图换批次都可能变，自动选配方=认不准直接改算料起点；
-    // 下拉保持现状，由用户现场核对后手动选。matShort 只用于展示，不写 doorFacesRecipe。
-    const matShort = { alc: "铝塑板", ss: "不锈钢", acr: "亚克力", pvc: "PVC", lightbox: "灯箱布",
-      spray: "喷绘布", lvf: "铝方通", stone: "石材", coat: "真石漆", sheet: "镀锌板" };
-    const parts = [`AI 初稿：${data.kind || "门头"}，${faces.length} 个面`];
-    // 材质/造型都只是照片推测，标「看着像」供现场核对；绝不写进 doorCfg.shape、不碰算料链。
-    const matName = matShort[data.material];
-    if (matName) parts.push(`材质看着像${matName}（仅参考，请手动核对上方「材质工艺」）`);
-    if (Number(data.glowChars) > 0) parts.push(`约 ${data.glowChars} 个发光字（已填入个数框，请现场量单字字高）`);
-    const shape = String(data.shapeLook || "").trim().slice(0, 30);
-    if (shape && shape !== "造型看不清") parts.push(/^看着像/.test(shape) ? `造型${shape}` : `造型看着像${shape}`);
-    else if (shape) parts.push(shape); // 模型明说看不清时照原样显示
-    // craftLook 是做法线索的一段参考文字，只展示供现场核对；绝不写进 doorCfg，不碰算料链/金额链。
-    const craft = String(data.craftLook || "").trim().slice(0, 60);
-    if (craft && craft !== "做法看不清") parts.push(/^看着像/.test(craft) ? `做法${craft}` : `做法看着像${craft}`);
-    // 服务端提示词已强制 notes 含「尺寸现场量 + 骨架/厚度/离地需现场确认」，
-    // 这里曾硬编码同一句兜底导致重复（截图里说了两遍）。有 notes 就不再加兜底，
-    // 仅模型没给 notes 时才用本地兜底，避免文案重复。
-    const note = String(data.notes || "").slice(0, 60);
-    parts.push(note || "尺寸请现场量后填入；骨架/厚度/离地照片看不到，需现场确认");
-    estMdRecogState(parts.join("；"), "ok");
-    estOpenMultiDoor(); // 重绘：保留 selected 材质与提示条
-    toast("已生成面结构初稿，请现场量尺寸后生成清单");
-  } catch (e) {
-    const msg = String((e && e.message) || e || "识别失败");
-    const code = String((e && e.code) || "");
-    const detail = (e && e.body && (e.body.error || e.body.code)) ? String(e.body.error || e.body.code) : "";
-    const why = code === "VISION_KEY_MISSING" ? "服务端未配智谱 LLM_API_KEY"
-      : /timeout|超时/i.test(msg) || code === "LLM_FAILED" ? "视觉模型超时或未响应（需确认函数已部署并把视觉超时调到 40 秒）"
-        : /404|not found/i.test(msg) ? "识别函数未部署（estimate-ai）"
-          : detail ? detail : msg;
-    estMdRecogState("识别未成功：" + String(why).slice(0, 200) + "。可手动逐面录入。", "error");
-    console.warn("[imagerecog]", e);
-    toast("图片识别失败，可手动录入");
-  } finally {
-    input.value = ""; // 允许重复选同一张图
-  }
 }
 /* 单项标准工时校准（总经理可改，存 estimate_config.WH；工种单价同页可改） */
 function estOpenWhCalib() {
