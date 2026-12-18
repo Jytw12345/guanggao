@@ -37,7 +37,7 @@ const DAILY_BLOCK_CAP = 18;
 const DAILY_WARN_CAP = 12;
 // 点完工时「开工→完工」时长小于此分钟数，系统估算工时不准确，给出警告提示手动填写真实工时（非拦截；包活制下仅影响内部考勤统计）。
 const SHORT_WORK_WARN_MINUTES = 30;
-// 反向失真守卫（与「虚假施工」对称）：实际在场窗口很短（< SHORT_WORK_WARN_MINUTES 分钟）却填报大量工时（> 此值小时），弹确认拦截。
+// 反向失真守卫（与「工时异常确认」弹窗对称）：实际在场窗口很短（< SHORT_WORK_WARN_MINUTES 分钟）却填报大量工时（> 此值小时），弹确认拦截。
 const LOGGED_VS_ONSITE_WARN_HOURS = 2;
 
 // 每人每天满负荷工时（小时）：上班时段 8:00-18:00 = 10 小时，即「满负荷/不休息」基准。
@@ -250,6 +250,13 @@ const isManager = () => myRole() === ROLE.MANAGER;
 const isStoreManager = () => myRole() === ROLE.STORE;
 const isWorker = () => myRole() === ROLE.WORKER;
 
+/* 工程部识别（2026-12-18 用户确认）：软件里「工程部」= 门店「109广告工程部」（门店ID 精确匹配，不受改名影响），
+   其余门店都是客户方。预约结算里「加急同意 / 延期折扣 / 免单 / 到场工时」是工程部让利或收钱的动作，
+   只允许工程部操作——门店若能与单方给自己加急/打折，对账口径就失真了。
+   总经理恒有（系统最高权限；本地单机模式也是 manager）；门店ID 匹配不看角色，工程部内任何人都能设。 */
+const ENGINEERING_STORE_ID = "mrhtvlu34t4rq";
+const isEngineeringDept = () => isManager() || myStore() === ENGINEERING_STORE_ID;
+
 /* 权限点(capability)：总经理恒拥有全部；其余角色由总经理在「角色权限」页勾选。
  * 这些键需与 role_permissions.perms 的 jsonb 键、以及 SQL my_can(cap) 保持一致。 */
 const CAP = {
@@ -454,7 +461,8 @@ const DEFAULT_ROLE_PERMS = {
   worker: {
     project_create: true, project_edit_own: false, project_edit_all: false,
     project_delete_own: false, project_delete_all: false, project_view_all: false,
-    project_delay: true, project_cancel: true,
+    // 施工人默认无延期权（2026-12-16 用户口径：工程部不能随意延期，须与门店协商后由店长操作）
+    project_delay: false, project_cancel: true,
     construction_start: true, construction_pause: true, construction_resume: true,
     construction_complete: true,
     worklog_delete: true,
@@ -544,6 +552,9 @@ const perm = {
   logOutsourcedHours: () => false,
   deleteWorkLog: (p) => !isReviewed(p) && can(CAP.WORKLOG_DELETE),
   delayProject: (p) => !isReviewed(p) && can(CAP.PROJECT_DELAY),
+  // 预约结算设置（加急同意/延期折扣/免单/到场工时）：仅 109 工程部或总经理。
+  // 与 delayProject 分开——门店店长仍可改预约时间（正常改期），但不能自己同意加急/设折扣。
+  setBookingSettle: (p) => !isReviewed(p) && isEngineeringDept(),
   // 取消仅允许「开工前/施工中/暂停/延期」阶段；已完工/已验收/已审核/已取消均不可取消
   // （与 STATUS_TRANSITIONS 状态机、详情页取消按钮可见性保持一致，避免防御性缺口）
   cancelProject: (p) => p && ![STATUS.DONE, STATUS.ACCEPTED, STATUS.REVIEWED, STATUS.CANCELLED].includes(p.status) && can(CAP.PROJECT_CANCEL),
@@ -899,6 +910,37 @@ function isProjectTimeModified(p) {
   return cur !== orig;
 }
 
+/* 卡片时间行的直观标志（2026-12-18）：让「提前 / 延后」一眼可见。
+   - ⚡ 加急档标志（费用口径）：bookingAdj.level 为提前1天/当天 时显示琥珀色 ⚡，
+     点击看预约结算明细；已完工/已验收/已审核/已取消不再显示（费用已落定）。
+   - ⏩ 延后标志（改期方向口径）：现预约时间晚于最初预约时间 → 蓝色 ⏩ 延后+时长；
+     提前方向若已达加急档由 ⚡ 覆盖（避免双 ⚡ 重复），未达加急档仍显示 ⚡ 提前+时长。
+   均只展示不改金额链。 */
+function bookingRushChipHtml(p) {
+  if (!p) return "";
+  if ([STATUS.DONE, STATUS.ACCEPTED, STATUS.REVIEWED, STATUS.CANCELLED].includes(p.status)) return "";
+  const level = p.bookingAdj && p.bookingAdj.level;
+  if (level !== "rush1" && level !== "sameday") return "";
+  const meta = BOOKING_LEVELS[level];
+  const pct = Math.round(meta.rate * 100);
+  const label = level === "sameday" ? "⚡ 当天特急" : "⚡ 提前1天";
+  return `<span class="resched-dir resched-dir--early" style="cursor:pointer" title="${esc(meta.label)}：施工费上浮 +${pct}%（需工程部同意后计入），点击查看明细" onclick="event.stopPropagation(); showBookingFeeDetail('${esc(p.id)}', event)">${label}</span>`;
+}
+function rescheduleDirectionChipHtml(p) {
+  if (!isProjectTimeModified(p)) return "";
+  const cur = new Date(p.appointmentTime || p.startTime || 0).getTime();
+  const orig = new Date(p.originalAppointmentTime).getTime();
+  const diff = cur - orig;
+  if (!diff) return "";
+  const curT = p.appointmentTime || p.startTime;
+  const tip = `原预约 ${fmtDateTime(p.originalAppointmentTime)} → 现 ${fmtDateTime(curT)}，点击查看改期明细`;
+  if (diff < 0) {
+    if (p.bookingAdj && (p.bookingAdj.level === "rush1" || p.bookingAdj.level === "sameday")) return ""; // ⚡ 加急档标志已覆盖「提前」
+    return `<span class="resched-dir resched-dir--early" style="cursor:pointer" title="${esc(tip)}" onclick="event.stopPropagation(); showRescheduleInfo('${esc(p.id)}')">⚡ 提前${fmtDurationFromMs(-diff)}</span>`;
+  }
+  return `<span class="resched-dir resched-dir--late" style="cursor:pointer" title="${esc(tip)}" onclick="event.stopPropagation(); showRescheduleInfo('${esc(p.id)}')">⏩ 延后${fmtDurationFromMs(diff)}</span>`;
+}
+
 /* 点击「已改期」标记：弹出原预约时间 / 现预约时间对比 + 逐次修改记录（谁改的、何时、改成了什么）。
    scheduleHistory 每条记 { original_time(改前), changed_at, changed_by, reason }；
    第 i 条的"改后时间" = 第 i+1 条的 original_time（末条 = 当前预约时间）。 */
@@ -919,6 +961,27 @@ function showRescheduleInfo(projectId) {
         <span>改为 <b>${esc(fmtDateTime(to))}</b> · 由 <b>${esc(by)}</b> 于 ${esc(at)}${reason}</span>
       </div>`;
   }).join("");
+  // 费用影响（2026-12-18）：改期前后按预约日期重判加急档，显示上浮/下降比例与金额。
+  // 只展示，不改金额链；加急是否已同意读 bookingAdj，未同意标"待工程部同意"。
+  const _origRaw = hist.length && hist[0].original_time ? hist[0].original_time : p.originalAppointmentTime;
+  const _curRaw = p.appointmentTime || p.startTime;
+  let feeHtml = "";
+  if (_origRaw && _curRaw) {
+    const rd = bookingRescheduleDiff(dateKey(new Date(_origRaw)), dateKey(new Date(_curRaw)));
+    const up = rd.deltaRate > 0, down = rd.deltaRate < 0;
+    if (!up && !down) {
+      feeHtml = `<div class="reschedule-info__fee is-flat">💰 费用影响：档位未变（${esc(rd.toLabel)}），施工费无变化</div>`;
+    } else {
+      const fee = Math.round(Math.abs(getLaborFee(p) * rd.deltaRate) * 100) / 100;
+      const pctTxt = Math.round(Math.abs(rd.deltaRate) * 100);
+      const approved = p.bookingAdj && p.bookingAdj.approved;
+      feeHtml = `<div class="reschedule-info__fee ${up ? "is-up" : "is-down"}">
+        💰 费用影响：${esc(rd.fromLabel)} → <b>${esc(rd.toLabel)}</b>，
+        施工费${up ? "上浮" : "下降"} <b>${up ? "+" : "−"}${pctTxt}%</b>${fee > 0 ? `（¥${fee.toFixed(0)}）` : ""}
+        ${up ? `<span class="reschedule-info__fee-note">${approved ? "已获工程部同意" : "需工程部同意后计入"}</span>` : ""}
+      </div>`;
+    }
+  }
   const content = `
     <div class="reschedule-info">
       <div class="reschedule-info__item reschedule-info__item--old">
@@ -932,6 +995,7 @@ function showRescheduleInfo(projectId) {
       </div>
       ${changeRows ? `<div class="reschedule-info__changes">${changeRows}</div>` : `
       <div class="reschedule-info__meta"><span class="reschedule-info__meta-dot"></span>修改于 ${esc(orig)} 之后（未记录操作人）</div>`}
+      ${feeHtml}
     </div>`;
   modal.open("改期信息", content, { titleHtml: svgCal(18) + " 改期信息" });
 }
@@ -1876,6 +1940,22 @@ function onDateChange() {
   
   refreshProjectQuickTimeMin();
   updateSpanHint();
+  updateBookingFeeHint();
+}
+
+/* 按所选预约日期实时提示加急费用上浮（2026-12-18）：当天+20%/明天+10%/后天标准。
+   只提示不写金额字段；实际加急是否计入由店长在预约结算里同意后决定。 */
+function updateBookingFeeHint() {
+  const dateEl = document.getElementById("pDate");
+  const hint = document.getElementById("pBookingFeeHint");
+  if (!dateEl || !hint) return;
+  const level = bookingLevelForDate(dateEl.value);
+  const meta = BOOKING_LEVELS[level];
+  if (!meta || level === "standard") { hint.style.display = "none"; hint.innerHTML = ""; return; }
+  const pct = Math.round(meta.rate * 100);
+  hint.style.display = "block";
+  hint.className = "booking-fee-hint is-rush";
+  hint.innerHTML = `⚡ ${meta.label}：施工费上浮 <b>+${pct}%</b>（需工程部同意后计入）`;
 }
 
 /* 表单里根据开始/结束时间实时提示现场时长（多段跨天版见下方 updateSpanHint 重写） */
@@ -2089,22 +2169,9 @@ function diffColor(diff) {
   return "var(--muted)";
 }
 
-/* 项目卡片进度：按实际进度（工时/挂钟时长）计算，不再硬编码 50%。
-   有登记实际工时 → actual/estimated；
-   有 startedAt（已开工但无工时）→ calcProjectActualPersonHours/estimated（实时估算）；
-   已完工状态 → 100%；
-   预约中等未开工 → 0%。
-   与 getProjectProgress 同一口径，卡片和详情/统计进度一致。 */
-function cardStatusProgress(p) {
-  if ([STATUS.DONE, STATUS.ACCEPTED, STATUS.REVIEWED].includes(p.status)) return 100;
-  if ([STATUS.CANCELLED].includes(p.status)) return 0;
-  if (!p.startedAt) return 0;
-
-  const est = Number(p.estimatedHours) || getProjectDayEstimatedHours(p, todayStr()) || 0;
-  const act = calcProjectActualPersonHours(p);
-  if (est <= 0) return 0;
-  return Math.min(100, Math.round((act / est) * 100));
-}
+/* 项目卡片进度条已下线（2026-12-18）：进度由施工人员「开始/暂停/完工」操作驱动，
+   cardStatusProgress 时间估算口径与真实进度脱节，随卡片进度条一并移除。
+   统计/进度跟踪页进度仍走 getProjectProgress（工时投入口径），不受影响。 */
 
 /* Excel 导出专用：差异列前景色 + 背景色（diffColor 返回 CSS 变量，不能直接写 argb） */
 function diffExcelStyle(diff) {
@@ -2367,28 +2434,8 @@ function getElapsedSinceStartText(p) {
   return "1分钟";
 }
 
-/* 当前连续施工会话时长（用于「连续施工/跨夜未完工/虚假施工」警示 chip） */
-function getCurrentSessionDurationText(p) {
-  if (!p || !p.startedAt || p.status !== STATUS.WORKING) return null;
-  const start = new Date(p.resumedAt || p.startedAt);
-  if (isNaN(start.getTime())) return null;
-  const ms = new Date() - start;
-  if (ms <= 0) return null;
-  const mins = Math.floor(ms / 60000);
-  const days = Math.floor(mins / (60 * 24));
-  const h = Math.floor((mins % (60 * 24)) / 60);
-  const m = mins % 60;
-  if (days > 0) {
-    if (h > 0 && m > 0) return `${days}天${h}小时${m}分钟`;
-    if (h > 0) return `${days}天${h}小时`;
-    if (m > 0) return `${days}天${m}分钟`;
-    return `${days}天`;
-  }
-  if (h > 0 && m > 0) return `${h}小时${m}分钟`;
-  if (h > 0) return `${h}小时`;
-  if (m > 0) return `${m}分钟`;
-  return "1分钟";
-}
+/* 「连续施工/跨夜未完工」警示 chip 已于 2026-12-18 下线，
+   其时长格式化函数 getCurrentSessionDurationText 一并移除。 */
 
 /* 生成项目卡片底部「关键时间」摘要 HTML。
    逐段/历史明细已移入「施工记录」弹窗，卡片底部只保留一眼可见的关键时间点，避免与弹窗重复：
@@ -2615,7 +2662,7 @@ function buildStatusTimeCards(p) {
 function diffLabel(project, clickable = false) {
   const { diff, hasActual } = hoursDiff(project);
   if (!hasActual) {
-    // 仅「疑似虚假施工」（开工超 24h 仍无实际工时）才出可点按钮，提示补登；
+    // 仅「开工超 24h 仍无任何实际工时」才出可点按钮，引导补登；
     // 正常施工/暂停未登记只显静态灰字，不再每个施工中项目都挂个按钮
     if (clickable && perm.logWorkHours(project) && [STATUS.WORKING, STATUS.PAUSED].includes(project.status) && isFakeWorking(project)) {
       return `<a href="javascript:void(0)" class="diff-empty-btn" onclick="gotoConstructionWorklog('${esc(project.id)}')" title="点击快捷登记实际工时">未登记 · 点击登记</a>`;
@@ -2657,6 +2704,352 @@ function getLaborFee(p) {
   // 工费 = 工程金额 − 成本扣项（包工包料=材料费；包工=吊车/运费等现场成本+外协工钱，统一减）。
   const amt = Number(p.projectAmount) || 0;
   return Math.max(0, amt - (Number(p.materialFee) || 0));
+}
+
+/* ============================================================
+ * 预约结算规则（2026-12-16，独立记账，不进金额链/分成池）
+ *   门店↔工程部之间的施工费加价/优惠/免单/到场工时费，全部记在独立字段
+ *   bookingAdj 上，只算「应付施工费」供对账展示；绝不写 projectAmount /
+ *   laborFee / 成本扣项 / 分成池——工人工资口径一行不动（v429 铁律）。
+ *   规则（用户 2026-12-16 确认，四 choice 全取推荐）：
+ *     加急档：提前2天=标准0%；提前1天=+10%；当天=+20%（工程部可拒单，须同意）
+ *     延期档：工程部原因延期 1天=−10%，2天=−20%（须门店协商同意，施工人无权）
+ *     爽约免单：到预约点工程部既没协商也没开工 → 施工费归零
+ *     到场客户原因：按实际出场工时×工价计应付施工费（如出场2h付2h）
+ * ============================================================ */
+const BOOKING_LEVELS = {
+  standard: { label: "提前2天（标准）", rate: 0 },
+  rush1:    { label: "提前1天（加急）", rate: 0.10 },
+  sameday:  { label: "当天预约（特急）", rate: 0.20 },
+};
+const BOOKING_DELAY_RATES = { 1: 0.10, 2: 0.20 }; // 工程部延期 n 天 → 优惠比例
+const BOOKING_APPROVAL_STATUS = { none: "未设置", pending: "待审批", approved: "已同意", rejected: "已拒绝" };
+const bookingDelayRate = (days) => days >= 2 ? 0.20 : (days === 1 ? 0.10 : 0);
+function bookingApprovalStatus(adj, level) {
+  const raw = adj && adj.approvalStatus;
+  if (Object.prototype.hasOwnProperty.call(BOOKING_APPROVAL_STATUS, raw)) return raw;
+  if (adj && adj.approved === true) return "approved";
+  return level && level !== "standard" ? "pending" : "none";
+}
+function bookingApprovalIsEffective(adj, level) { return bookingApprovalStatus(adj, level) === "approved"; }
+function bookingAdjNormalize(input) {
+  const a = input || {};
+  const level = BOOKING_LEVELS[a.level] ? a.level : "standard";
+  const approvalStatus = bookingApprovalStatus(a, level);
+  return {
+    level, approvalStatus,
+    approved: approvalStatus === "approved", // 兼容旧版客户端/历史数据
+    delayDays: Math.min(2, Math.max(0, Number(a.delayDays) || 0)),
+    waived: !!a.waived,
+    onsiteHours: Math.min(24, Math.max(0, Number(a.onsiteHours) || 0)),
+    hourlyRate: Math.min(10000, Math.max(0, Number(a.hourlyRate) || 0)),
+    note: String(a.note || "").trim().slice(0, 500),
+    logs: Array.isArray(a.logs) ? a.logs.slice(-100) : [],
+  };
+}
+function bookingAdjValid(a) {
+  return !!a && BOOKING_LEVELS[a.level] && Object.prototype.hasOwnProperty.call(BOOKING_APPROVAL_STATUS, a.approvalStatus)
+    && Number.isFinite(Number(a.delayDays)) && Number(a.delayDays) >= 0 && Number(a.delayDays) <= 2
+    && Number.isFinite(Number(a.onsiteHours)) && Number(a.onsiteHours) >= 0 && Number(a.onsiteHours) <= 24
+    && Number.isFinite(Number(a.hourlyRate)) && Number(a.hourlyRate) >= 0 && Number(a.hourlyRate) <= 10000;
+}
+
+/* 按预约日期相对今天自动判定加急档（2026-12-18）：
+   当天=sameday(+20%)、明天=rush1(+10%)、后天及以后=standard(0%)、过去=standard（编辑老单不误判）。
+   dateStr/todayStr 均为 YYYY-MM-DD；用 UTC 归一算自然日差，避开东八区凌晨偏移。纯函数。 */
+function bookingDayDiff(dateStr, todayStr) {
+  const parse = (s) => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(s || ""));
+    return m ? Math.round(Date.UTC(+m[1], +m[2] - 1, +m[3]) / 86400000) : null;
+  };
+  const a = parse(dateStr), b = parse(todayStr != null ? todayStr : dateKey(new Date()));
+  return (a == null || b == null) ? null : a - b;
+}
+function bookingLevelForDate(dateStr, todayStr) {
+  const diff = bookingDayDiff(dateStr, todayStr);
+  if (diff == null || diff < 0 || diff >= 2) return "standard";
+  return diff === 0 ? "sameday" : "rush1";
+}
+
+/* 改期前后加急档位对比（2026-12-18）：供「改期信息」弹窗显示费用影响。
+   纯函数，只读日期与档位定义，不碰金额字段、不写库。 */
+function bookingRescheduleDiff(origDate, curDate, todayStr) {
+  const from = bookingLevelForDate(origDate, todayStr);
+  const to = bookingLevelForDate(curDate, todayStr);
+  const fr = BOOKING_LEVELS[from].rate, tr = BOOKING_LEVELS[to].rate;
+  return {
+    from, to,
+    fromLabel: BOOKING_LEVELS[from].label,
+    toLabel: BOOKING_LEVELS[to].label,
+    fromRate: fr, toRate: tr,
+    deltaRate: Math.round((tr - fr) * 1000) / 1000,
+  };
+}
+
+/* 卡片预约金额（2026-12-18）：只展示、不写金额链。
+   返回 { amount(变动后应付), pending(加急待同意), hasChange, base, r, lvl }。
+   待同意时把潜在加急补回 amount，让用户看到"同意后会付多少"，并标 pending。纯函数。 */
+function bookingCardPayable(p) {
+  const adj = bookingAdjNormalize((p && p.bookingAdj) || {});
+  const base = getLaborFee(p);
+  const r = bookingFeeCalc({
+    amount: base, level: adj.level, approved: bookingApprovalIsEffective(adj, adj.level),
+    delayDays: adj.delayDays, waived: !!adj.waived,
+    onsiteHours: adj.onsiteHours, hourlyRate: adj.hourlyRate,
+  });
+  const lvl = BOOKING_LEVELS[adj.level];
+  const isRush = !!(lvl && adj.level !== "standard");
+  const isDelay = (Number(adj.delayDays) || 0) > 0;
+  const approvalStatus = bookingApprovalStatus(adj, adj.level);
+  const pending = !!(isRush && approvalStatus === "pending" && !adj.waived);
+  const potentialRush = pending ? Math.round(base * lvl.rate * 100) / 100 : 0;
+  const hasChange = !!(adj.waived || isRush || isDelay || r.onsiteFee > 0);
+  const amount = Math.max(0, Math.round((r.total + potentialRush) * 100) / 100);
+  return { amount, pending, hasChange, base, r, lvl };
+}
+
+/* 卡片预约结算行（独立一行，不塞进绿色工程金额条）：
+   旧版把一个裸数字（如 ¥1200）混在工程金额/计件金额里，三个金额并列、无标签，
+   既看不出是谁付给谁、也看不出「待批尚未计入」，且待批金额可能大于工程金额引起误解。
+   新版写成「预约结算 · 状态 + 应付口径 + 金额 + 明细入口」，明确：
+     ① 这是门店→工程部的施工费，独立记账，不进工程金额、不影响工人工资；
+     ② 待批显示「同意后应付」并带「待」角标，说明现在未计入；
+     ③ 状态用审批状态（待批/已拒绝/爽约免单/已生效），口径与详情、弹窗一致。 */
+function bookingCardChip(p) {
+  const d = bookingCardPayable(p);
+  if (!d.hasChange) return "";
+  const yuan = (n) => `¥${(Math.round(n * 100) / 100).toLocaleString("zh-CN")}`;
+  const pend = d.pending ? " is-pending" : "";
+  const adj = bookingAdjNormalize((p && p.bookingAdj) || {});
+  const status = bookingApprovalStatus(adj, adj.level);
+  let state, amtLabel;
+  if (d.pending) { state = "待工程部审批"; amtLabel = "同意后应付"; }
+  else if (adj.waived) { state = "爽约免单"; amtLabel = "应付施工费"; }
+  else if (status === "rejected") { state = "加急已被拒绝"; amtLabel = "应付施工费"; }
+  else if (d.r.delayFee || d.r.onsiteFee) { state = "已生效"; amtLabel = "应付施工费"; }
+  else { state = "已生效"; amtLabel = "应付施工费"; }
+  const tip = d.pending
+    ? "加急待工程部审批，尚未计入工程金额与工人工资；这里显示的是同意后门店应付工程部的施工费，点开看明细"
+    : "预约结算后门店应付工程部的施工费（独立记账，不影响工人工资），点开看明细";
+  return `<div class="card-booking-amt${pend}" onclick="showBookingFeeDetail('${esc(p.id || "")}',event)" title="${tip}">
+    <span class="card-booking-amt__label">📅 预约结算 · ${state}</span>
+    <span class="card-booking-amt__val">${amtLabel} <b>${yuan(d.amount)}</b>${d.pending ? "<i>待</i>" : ""}<em>明细 ›</em></span>
+  </div>`;
+}
+
+/* 点卡片灰色金额：弹费用明细（基准/加急/折扣/应付），独立记账、不碰金额链。
+   ev.stopPropagation 防止冒泡触发外层金额条的「修改项目金额」弹窗。 */
+function showBookingFeeDetail(id, ev) {
+  if (ev && typeof ev.stopPropagation === "function") ev.stopPropagation();
+  const p = getProject(id);
+  if (!p) return;
+  const d = bookingCardPayable(p);
+  const r = d.r;
+  const yuan = (v) => "¥" + (Number(v) || 0).toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const lvlLabel = d.lvl ? d.lvl.label : "";
+  const items = [{ label: "施工费基准", value: yuan(d.base) }];
+  if (d.pending) {
+    items.push({ label: lvlLabel + "（待工程部同意，尚未计入）", value: "+" + yuan(Math.round(d.base * d.lvl.rate * 100) / 100) });
+  } else {
+    r.lines.filter((l) => l.label !== "基准施工费").forEach((l) => {
+      items.push({ label: l.label, value: (l.amount < 0 ? "−" : "+") + yuan(Math.abs(l.amount)) });
+    });
+  }
+  items.push({ label: d.pending ? "工程部同意后应付" : "应付施工费（门店 → 工程部）", value: yuan(d.amount), variant: "highlight" });
+  items.push({ label: "说明", value: "独立记账 · 不进工程金额 · 不影响工人工资", icon: "ℹ️" });
+  showKVModal("预约费用明细", items);
+}
+
+/* 应付施工费结算：输入 { amount, level, approved, delayDays, waived, onsiteHours, hourlyRate }
+   amount=基准施工费(laborFee)，level∈BOOKING_LEVELS，approved=工程部是否同意加急，
+   waived=爽约免单，onsiteHours/hourlyRate=到场客户原因的实际出场工时与工价。
+   返回 { base, rushRate, rushFee, delayRate, delayFee, onsiteFee, total, waived, lines[] }。
+   纯计算，无 DOM、无副作用，可独立测试。 */
+function bookingFeeCalc(o) {
+  const x = o || {};
+  const base = Math.max(0, Number(x.amount) || 0);
+  const waived = !!x.waived;
+  const level = BOOKING_LEVELS[x.level] ? x.level : "standard";
+  // 加急只有在工程部同意后才计加价；未同意/被拒 = 0
+  const rushRate = (level !== "standard" && x.approved) ? BOOKING_LEVELS[level].rate : 0;
+  const rushFee = Math.round(base * rushRate * 100) / 100;
+  // 延期优惠需 >0 天，且封顶 2 天档（20%）——工程部原因才由调用方写入 delayDays
+  const delayDays = Math.max(0, Number(x.delayDays) || 0);
+  const delayRate = bookingDelayRate(delayDays);
+  const delayFee = -Math.round(base * delayRate * 100) / 100;
+  // 到场客户原因：出场工时 × 工价
+  const oh = Math.max(0, Number(x.onsiteHours) || 0), hr = Math.max(0, Number(x.hourlyRate) || 0);
+  const onsiteFee = Math.round(oh * hr * 100) / 100;
+  const lines = [];
+  if (waived) {
+    lines.push({ label: "爽约免单（施工费全免）", amount: -base });
+    return { base, rushRate: 0, rushFee: 0, delayRate: 0, delayFee: 0, onsiteFee, total: onsiteFee, waived: true, lines };
+  }
+  lines.push({ label: "基准施工费", amount: base });
+  if (rushFee) lines.push({ label: BOOKING_LEVELS[level].label + " 加急 +" + Math.round(rushRate * 100) + "%", amount: rushFee });
+  if (delayFee) lines.push({ label: "工程部延期 " + delayDays + " 天 −" + Math.round(delayRate * 100) + "%", amount: delayFee });
+  if (onsiteFee) lines.push({ label: "到场客户原因 " + oh + "h × ¥" + hr + "/h", amount: onsiteFee });
+  const total = Math.max(0, Math.round((base + rushFee + delayFee + onsiteFee) * 100) / 100);
+  return { base, rushRate, rushFee, delayRate, delayFee, onsiteFee, total, waived: false, lines };
+}
+
+/* 预约结算展示块（项目详情）：只展示独立记账的应付施工费，不碰金额链。
+   有 bookingAdj 才显示明细；无则显示一个「设置预约结算」入口按钮（店长可见）。 */
+function bookingSettleBlockHtml(p) {
+  const adj = bookingAdjNormalize((p && p.bookingAdj) || {});
+  const has = !!(adj.level && adj.level !== "standard") || adj.waived || (Number(adj.delayDays) > 0) || (Number(adj.onsiteHours) > 0);
+  const approvalStatus = bookingApprovalStatus(adj, adj.level);
+  const r = bookingFeeCalc({
+    amount: getLaborFee(p), level: adj.level, approved: bookingApprovalIsEffective(adj, adj.level),
+    delayDays: adj.delayDays, waived: !!adj.waived,
+    onsiteHours: adj.onsiteHours, hourlyRate: adj.hourlyRate,
+  });
+  const money = (v) => "¥" + (Number(v) || 0).toFixed(2);
+  const canEdit = !!(typeof perm !== "undefined" && perm.setBookingSettle && perm.setBookingSettle(p)); // 仅 109 工程部/总经理可设预约结算
+  const lvlLabel = (BOOKING_LEVELS[adj.level] || BOOKING_LEVELS.standard).label;
+  let body;
+  if (!has) {
+    body = `<div class="hint" style="margin:0;font-size:12px;color:var(--muted);">标准预约（提前2天），无加急/延期/免单调整。</div>`;
+  } else {
+    const badge = adj.waived
+      ? `<span style="padding:1px 7px;border-radius:4px;font-size:11px;background:#fee2e2;color:#b91c1c;">爽约免单</span>`
+      : r.rushFee ? `<span style="padding:1px 7px;border-radius:4px;font-size:11px;background:#dbeafe;color:#1d4ed8;">加急 ${lvlLabel}</span>`
+      : r.delayFee ? `<span style="padding:1px 7px;border-radius:4px;font-size:11px;background:#fef3c7;color:#92400e;">工程部延期 ${adj.delayDays}天</span>`
+      : r.onsiteFee ? `<span style="padding:1px 7px;border-radius:4px;font-size:11px;background:#ede9fe;color:#6d28d9;">到场 ${adj.onsiteHours}h</span>` : "";
+    body = `
+      <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px;">${badge}
+        <span style="font-size:11px;color:var(--muted);">独立记账 · 不影响工人工资分成</span></div>
+      <div style="font-size:12px;line-height:1.7;">
+        ${r.lines.map((l) => `<div style="display:flex;justify-content:space-between;gap:8px;">
+          <span style="color:var(--muted);">${esc(l.label)}</span>
+          <span style="font-weight:600;color:${l.amount < 0 ? "#16a34a" : "#b91c1c"};">${l.amount < 0 ? "−" : "+"}${money(Math.abs(l.amount))}</span></div>`).join("")}
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:7px;padding-top:7px;border-top:1px dashed var(--border);">
+        <span style="font-size:12px;font-weight:600;">应付施工费（门店 → 工程部）</span>
+        <span style="font-size:16px;font-weight:800;color:var(--primary,#4f46e5);">${money(r.total)}</span>
+      </div>
+      ${(approvalStatus === "pending" && (adj.level === "rush1" || adj.level === "sameday")) ? `<div class="hint" style="margin:6px 0 0;color:var(--warn);">⏳ 加急待工程部审批，尚未计入加价</div>` : approvalStatus === "rejected" ? `<div class="hint" style="margin:6px 0 0;color:var(--muted);">工程部已拒绝加急，本次不计加价</div>` : ""}`;
+  }
+  const logs = (adj.logs || []).slice(-3).reverse();
+  return `<div class="detail-block booking-settle-block">
+    <div class="assign-head" style="display:flex;align-items:center;justify-content:space-between;">
+      <h3>📅 预约结算</h3>
+      ${canEdit ? `<button type="button" class="btn small outline" onclick="openBookingAdjForm('${esc(p.id)}')">${{}.hasOwnProperty.call(adj,'level')||has?'修改':'设置'}</button>` : ""}
+    </div>
+    ${body}
+    ${logs.length ? `<div style="margin-top:7px;font-size:10.5px;color:var(--muted);line-height:1.6;">${logs.map((l) => `<div>· ${esc(l.t || "")} ${esc(l.by || "")}：${esc(l.desc || "")}</div>`).join("")}</div>` : ""}
+  </div>`;
+}
+
+/* 打开预约结算设置弹窗（仅 109 工程部/总经理）：加急档/同意/延期/免单/到场工时，一步到位。
+   所有字段写入 bookingAdj，保存时仅 patch booking_adj —— 不写金额字段。 */
+function openBookingAdjForm(id) {
+  const p = getProject(id);
+  if (!p) { toast("项目不存在"); return; }
+  if (!perm.setBookingSettle(p)) { toast("只有109广告工程部可设置预约结算"); return; }
+  if (isReviewed(p)) { toast("已审核项目不可再调整预约结算"); return; }
+  const adj = p.bookingAdj || {};
+  const curLevel = adj.level || "standard";
+  const lvlOpts = Object.keys(BOOKING_LEVELS).map((k) =>
+    `<option value="${k}" ${k === curLevel ? "selected" : ""}>${BOOKING_LEVELS[k].label}${BOOKING_LEVELS[k].rate ? " +" + Math.round(BOOKING_LEVELS[k].rate * 100) + "%" : ""}</option>`).join("");
+  const approvalStatus = bookingApprovalStatus(adj, curLevel);
+  const dDays = Number(adj.delayDays) || 0;
+  const form = `
+    <div class="form-row">
+      <label>预约档位</label>
+      <select id="baLevel" class="input">${lvlOpts}</select>
+      <div class="hint" style="font-size:11px;color:var(--muted);">提前2天为标准（不加价）；提前1天 +10%、当天 +20% 需工程部同意后生效</div>
+    </div>
+    <div class="form-row">
+      <label>加急审批状态</label>
+      <select id="baApproval" class="input">
+        <option value="none" ${approvalStatus === "none" ? "selected" : ""}>未设置</option>
+        <option value="pending" ${approvalStatus === "pending" ? "selected" : ""}>待审批</option>
+        <option value="approved" ${approvalStatus === "approved" ? "selected" : ""}>已同意（计入加价）</option>
+        <option value="rejected" ${approvalStatus === "rejected" ? "selected" : ""}>已拒绝（不计加价）</option>
+      </select>
+    </div>
+    <div class="form-row">
+      <label>工程部原因延期</label>
+      <select id="baDelay" class="input">
+        <option value="0" ${dDays === 0 ? "selected" : ""}>未延期</option>
+        <option value="1" ${dDays === 1 ? "selected" : ""}>延期1天（−10%施工费）</option>
+        <option value="2" ${dDays >= 2 ? "selected" : ""}>延期2天（−20%施工费）</option>
+      </select>
+      <div class="hint" style="font-size:11px;color:var(--muted);">须与门店协商、门店与客户沟通后再设；施工人无权自行延期</div>
+    </div>
+    <div class="form-row">
+      <label><span style="color:#b91c1c;">⚠</span> 爽约免单</label>
+      <label style="display:inline-flex;align-items:center;gap:6px;font-weight:400;">
+        <input type="checkbox" id="baWaived" ${adj.waived ? "checked" : ""} /> 到预约点未协商也未开工（施工费全免）
+      </label>
+    </div>
+    <div class="form-row">
+      <label>到场·客户原因</label>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <input type="number" id="baHours" class="input" min="0" step="0.5" value="${Number(adj.onsiteHours) || 0}" placeholder="出场小时" style="flex:1;" />
+        <span style="color:var(--muted);">h ×</span>
+        <input type="number" id="baRate" class="input" min="0" step="1" value="${Number(adj.hourlyRate) || 0}" placeholder="工价/时" style="flex:1;" />
+        <span style="color:var(--muted);">元</span>
+      </div>
+      <div class="hint" style="font-size:11px;color:var(--muted);">已到现场因客户原因不能施工：按实际出场工时×工价付施工费（如出场2h付2h）</div>
+    </div>
+    <div class="form-row">
+      <label>协商/留痕说明</label>
+      <textarea id="baNote" rows="2" class="input" placeholder="如：门店已与客户沟通同意延期1天">${esc(adj.note || "")}</textarea>
+    </div>
+    <div id="baPreview" style="margin-top:6px;padding:8px 10px;border-radius:7px;background:var(--hover,#f8fafc);font-size:12px;line-height:1.7;"></div>`;
+  modal.open("预约结算 · 设置", form, {
+    onOpen: () => {
+      const upd = () => {
+        const r = bookingFeeCalc({
+          amount: getLaborFee(p), level: document.getElementById("baLevel").value,
+          approved: document.getElementById("baApproval").value === "approved",
+          delayDays: Number(document.getElementById("baDelay").value) || 0,
+          waived: document.getElementById("baWaived").checked,
+          onsiteHours: Number(document.getElementById("baHours").value) || 0,
+          hourlyRate: Number(document.getElementById("baRate").value) || 0,
+        });
+        const host = document.getElementById("baPreview");
+        if (host) host.innerHTML = r.lines.map((l) => `<div style="display:flex;justify-content:space-between;"><span>${esc(l.label)}</span><span>${l.amount < 0 ? "−" : "+"}¥${Math.abs(l.amount).toFixed(2)}</span></div>`).join("")
+          + `<div style="display:flex;justify-content:space-between;border-top:1px dashed var(--border);margin-top:4px;padding-top:4px;font-weight:700;"><span>应付施工费</span><span>¥${r.total.toFixed(2)}</span></div>`;
+      };
+      ["baLevel", "baApproval", "baDelay", "baWaived", "baHours", "baRate"].forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener("input", upd);
+        if (el) el.addEventListener("change", upd);
+      });
+      upd();
+    },
+    onConfirm: async () => {
+      const level = document.getElementById("baLevel").value;
+      const approvalStatus = document.getElementById("baApproval").value;
+      const approved = approvalStatus === "approved";
+      const delayDays = Math.min(2, Math.max(0, Number(document.getElementById("baDelay").value) || 0));
+      const waived = document.getElementById("baWaived").checked;
+      const onsiteHours = Math.min(24, Math.max(0, Number(document.getElementById("baHours").value) || 0));
+      const hourlyRate = Math.min(10000, Math.max(0, Number(document.getElementById("baRate").value) || 0));
+      const note = (document.getElementById("baNote").value || "").trim().slice(0, 500);
+      if ((level === "rush1" || level === "sameday") && approvalStatus === "none") {
+        if (!confirm("当前加急尚未设置审批状态，将按未计加价处理。确定继续？")) return false;
+      }
+      if (!bookingAdjValid({ level, approvalStatus, delayDays, waived, onsiteHours, hourlyRate })) {
+        toast("预约结算数据不合法，请检查输入范围"); return false;
+      }
+      const before = bookingAdjNormalize(adj);
+      const logs = [...before.logs];
+      const actor = (currentProfile && (currentProfile.name || currentProfile.email)) || "系统";
+      const detail = `档位${before.level}→${level}；审批${BOOKING_APPROVAL_STATUS[bookingApprovalStatus(before, before.level)]}→${BOOKING_APPROVAL_STATUS[approvalStatus]}；延期${before.delayDays}→${delayDays}天；免单${before.waived ? "是" : "否"}→${waived ? "是" : "否"}；到场${before.onsiteHours}h×¥${before.hourlyRate}→${onsiteHours}h×¥${hourlyRate}`;
+      logs.push({ t: new Date().toISOString(), by: actor, action: "booking_settle_update", before: { level: before.level, approvalStatus: bookingApprovalStatus(before, before.level), delayDays: before.delayDays, waived: before.waived, onsiteHours: before.onsiteHours, hourlyRate: before.hourlyRate }, after: { level, approvalStatus, delayDays, waived, onsiteHours, hourlyRate }, desc: detail + (note ? "；说明：" + note : "") });
+      const next = { level, approvalStatus, approved, delayDays, waived, onsiteHours, hourlyRate, note, logs };
+      const ok = await repo.patchProject(id, { bookingAdj: next });
+      if (ok === false || ok === undefined) { await repo.loadAll(true); renderAll(); return false; }
+      if (p) p.bookingAdj = next;
+      if (typeof renderAll === "function") renderAll();
+      logOperation("PROJECT_EDIT", id, "预约结算更新：" + detail);
+      toast("预约结算已保存（独立记账，不影响工人工资）");
+    },
+  });
 }
 
 /* 分成池 = 工费 ÷ 2。工费可能是奇数分（如 ¥0.99 ÷ 2 = ¥0.495）——池是金额，
@@ -2726,6 +3119,122 @@ function splitCentsByWeights(totalCents, weights) {
   // 安全阀：浮点误差导致仍有残余时按序号轮补（正常不会触发）
   for (let i = 0; rest > 0; i++, rest--) out[i % n] += 1;
   return out;
+}
+
+/* ============================================================
+ * 按项计件结算（2026-12-16，用户四项确认全取推荐）
+ *   与老「包活分成」并存，靠项目 payMode 切换；默认 'labor' 走老链，零侵入。
+ *   payMode='piece' 时：
+ *     1) 工人总盘 = 工费全额 = 工程金额 − Σ成本扣项（不再 ÷2，无门店留成）；
+ *     2) 施工项来自测算快照 cost_estimate.rows（逐项 fee），材料项(isMat)排除；
+ *     3) 工人在 itemClaims 里逐项认领完成数量 qty；同一项多人按各自 qty 占比分该项工钱；
+ *     4) 没有被任何人认领的项 → 该项工钱不进任何人口袋（留在项目，不强行摊派）；
+ *     5) 合计按「分」精确，尾差补到最后一名工人，Σ 工人应得 ≤ 总盘、不超分。
+ *   数据：payMode(string)、itemClaims([{itemId,workerId,qty}]) 存在项目上。
+ *   纯计算、无 DOM、不写任何金额字段，可独立测试。
+ * ============================================================ */
+const PAY_MODE_LABOR = "labor";   // 包活分成（老，默认）
+const PAY_MODE_PIECE = "piece";   // 按项计件（新）
+function isPieceMode(p) { return !!(p && p.payMode === PAY_MODE_PIECE); }
+
+/* 从项目测算快照取可计件的施工项：{itemId,n,fee}[]，排除材料项、fee<=0 的项。
+   rows 的 itemId 用 r.id（定额项 id）；老快照无 id 时用索引兜底（与 rows 顺序稳定对应）。 */
+function pieceBillableRows(p) {
+  const ce = (typeof costEstimateObject === "function") ? costEstimateObject(p && p.costEstimate) : (p && p.costEstimate);
+  const rows = (ce && Array.isArray(ce.rows)) ? ce.rows : [];
+  const out = [];
+  rows.forEach((r, i) => {
+    if (!r || r.isMat) return;
+    const fee = Number(r.fee) || 0;
+    if (!(fee > 0)) return;
+    const itemId = (r.id != null && String(r.id) !== "") ? String(r.id) : ("row" + i);
+    out.push({ itemId, n: r.n || ("第" + (i + 1) + "项"), fee, q: Number(r.q) || 0, u: r.u || "" });
+  });
+  return out;
+}
+
+/* 按项计件核心：输入项目 p，返回
+   { pool, items:[{workerId,workerName,qtyTotal,amount,ratio,items:[{itemId,n,qty,amount}]}],
+     total, unclaimed:[{itemId,n,fee}], rowTotal, claimedRowFee }
+   - pool = 工费全额（getLaborFee，不再 ÷2）
+   - 逐项：该项被认领的总数量 Σqty>0 才分钱；各工人按 qty/Σqty 分该项 fee；
+     未认领项进 unclaimed，不参与分配。
+   - Σ 各人 amount 按分精确，尾差补最后一人，绝不超过 pool。 */
+function resolvePieceAlloc(p) {
+  if (!p) return null;
+  const rows = pieceBillableRows(p);
+  const claims = Array.isArray(p.itemClaims) ? p.itemClaims : [];
+  const rowTotal = rows.reduce((s, r) => s + r.fee, 0);
+  const byId = {};
+  rows.forEach((r) => { byId[r.itemId] = r; });
+  // 逐项聚合认领（同一工人同一项重复填 → 取最后一次，数量累加去重前先按 worker 合并）
+  const perItem = {}; // itemId -> { totalQty, byWorker:{wid:qty} }
+  claims.forEach((c) => {
+    if (!c) return;
+    const id = String(c.itemId != null ? c.itemId : "");
+    if (!byId[id]) return;                       // 认领了已删除/材料/无效项 → 忽略
+    const wid = String(c.workerId != null ? c.workerId : "");
+    if (!wid) return;
+    const qty = Math.max(0, Number(c.qty) || 0);
+    if (!(qty > 0)) return;
+    if (!perItem[id]) perItem[id] = { totalQty: 0, byWorker: {} };
+    perItem[id].byWorker[wid] = (perItem[id].byWorker[wid] || 0) + qty;
+    perItem[id].totalQty += qty;
+  });
+  // 每个工人累计「分」（先按分累加每项份额，尾差在项内用 splitCentsByWeights 精确）
+  const acc = {}; // wid -> { cents, qtyTotal, items:[] }
+  const unclaimed = [];
+  let claimedRowFee = 0;
+  rows.forEach((r) => {
+    const agg = perItem[r.itemId];
+    if (!agg || !(agg.totalQty > 0)) { unclaimed.push({ itemId: r.itemId, n: r.n, fee: r.fee }); return; }
+    claimedRowFee += r.fee;
+    const wids = Object.keys(agg.byWorker);
+    const weights = wids.map((w) => agg.byWorker[w]);
+    const centsArr = splitCentsByWeights(Math.round(r.fee * 100), weights);
+    wids.forEach((wid, i) => {
+      if (!acc[wid]) acc[wid] = { cents: 0, qtyTotal: 0, items: [] };
+      const cents = centsArr[i] || 0;
+      acc[wid].cents += cents;
+      acc[wid].qtyTotal += agg.byWorker[wid];
+      acc[wid].items.push({ itemId: r.itemId, n: r.n, qty: agg.byWorker[wid], amount: cents / 100 });
+    });
+  });
+  const wids = Object.keys(acc);
+  // 总盘封顶：Σ 已认领项 fee 才是可分配上限（未认领项的钱不分出去）
+  const pool = getLaborFee(p);
+  const distributableCents = Math.min(Math.round(claimedRowFee * 100), Math.round(pool * 100));
+  // 若各人累计分超过可分配额（理论上不会，兜底），按比例压回并精确分配
+  const sumCents = wids.reduce((s, w) => s + acc[w].cents, 0);
+  let finalCents;
+  if (sumCents !== distributableCents && sumCents > 0) {
+    const scaled = splitCentsByWeights(distributableCents, wids.map((w) => acc[w].cents));
+    finalCents = {}; wids.forEach((w, i) => { finalCents[w] = scaled[i]; });
+  } else {
+    finalCents = {}; wids.forEach((w) => { finalCents[w] = acc[w].cents; });
+  }
+  const totalCents = wids.reduce((s, w) => s + (finalCents[w] || 0), 0);
+  const items = wids.map((wid) => {
+    const w = (typeof getWorker === "function") ? getWorker(wid) : null;
+    const amount = (finalCents[wid] || 0) / 100;
+    return {
+      workerId: wid,
+      workerName: (w && w.name) || wid,
+      qtyTotal: Math.round(acc[wid].qtyTotal * 100) / 100,
+      amount,
+      ratio: totalCents > 0 ? Math.round(((finalCents[wid] || 0) / totalCents) * 1000) / 10 : 0,
+      items: acc[wid].items,
+    };
+  });
+  return {
+    pool: Math.round(pool * 100) / 100,
+    items,
+    total: totalCents / 100,
+    unclaimed,
+    rowTotal: Math.round(rowTotal * 100) / 100,
+    claimedRowFee: Math.round(claimedRowFee * 100) / 100,
+    mode: PAY_MODE_PIECE,
+  };
 }
 
 /* 工人是否在本项目有施工证据：本次自动工时 > 0，或 workLogs 里有该工人的有效工时。
@@ -2826,6 +3335,20 @@ function commissionLockedEntries(p) {
 // - 已移除工人的锁定份额优先从池中扣出（commissionLockedEntries），剩余池再分给当前在场人员；
 //   单天项目由此保证「移除不丢分成」；多天项目走 resolveCommissionDailyAlloc 按天分池。
 function resolveCommissionAlloc(p) {
+  // 按项计件模式（2026-12-16）：工费全额按认领项分，取消分成池。
+  // 返回结构与老包活一致（items:[{workerId,workerName,ratio,amount}]），下游日历/工资/结算面板零改动。
+  if (isPieceMode(p)) {
+    const pr = resolvePieceAlloc(p);
+    if (pr) {
+      const hoursOf = {};
+      (p.workLogs || []).forEach((l) => {
+        if (!l || !l.workerId || l.isOutsourced || String(l.workerId).startsWith("outsourced:")) return;
+        const h = Number(l.hours) || 0;
+        if (h > 0) hoursOf[l.workerId] = (hoursOf[l.workerId] || 0) + h;
+      });
+      return { mode: PAY_MODE_PIECE, pool: pr.total, items: pr.items, hoursOf, total: pr.total, outsourcedTotal: 0, piece: pr };
+    }
+  }
   const internal = (p.assignedWorkerIds || [])
     .map((wid) => getWorker(wid))
     .filter(Boolean);
@@ -2954,6 +3477,7 @@ function commissionDayAllocsOf(p) {
    { mode, pool, days:[{date,cents,pct}], perDay:{date:{wid:amt}}, items:[{...同单天项, perDay:{date:amt}}], total } */
 function resolveCommissionDailyAlloc(p) {
   if (!p) return null;
+  if (isPieceMode(p)) return null; // 按项计件不走老「按天分池」：每人总额已由 resolvePieceAlloc 定，commissionDaily 按出勤摊到各天
   const pool = getCommissionPool(p);
   const mode = p.commissionMode || "avg";
   if (pool <= 0) return null;
@@ -3216,6 +3740,8 @@ function aggregateCommission(projects, inPeriod) {
         totalLaborFee += getLaborFee(p) * _ratio;
         totalMaterialFee += (Number(p.materialFee) || 0) * _ratio;
         totalPool += getCommissionPool(p) * _ratio;
+        // 按项计件无分成池：把上面计入的老池换回实分（认领项工钱），保证与个人提成合计自洽
+        if (isPieceMode(p)) totalPool += (((resolvePieceAlloc(p) || {}).total || 0) - getCommissionPool(p)) * _ratio;
       }
       // 个人提成：必须与按天明细（byWorkerDate）同源，都取 commissionDaily 的真实归期金额。
       // 旧口径用 alloc.amount × ratio 缩放，跨月项目里 A 10/30 施工、B 11/2 施工时，
@@ -3853,6 +4379,16 @@ const mapProject = (r) => ({
   reworkOf: r.rework_of || r.reworkOf || null,
   reworkContent: r.rework_content || r.reworkContent || "",
   reworkPayable: r.rework_payable === false ? false : true, // 返工工时是否计入工资，默认计入
+  // 预约结算（2026-12-16）：加急/延期/免单/到场工时独立记账，不进金额链/分成池
+  bookingAdj: (r.booking_adj && typeof r.booking_adj === "string" ? safeJsonParse(r.booking_adj, null) : r.booking_adj) || null,
+  // 改期双向确认（2026-12-18）：门店↔工程部改期需对方确认后才生效
+  rescheduleRequest: (r.reschedule_request && typeof r.reschedule_request === "string" ? safeJsonParse(r.reschedule_request, null) : r.reschedule_request) || null,
+  // 结算单（2026-12-18）：门店↔工程部逐项结算凭证，双方确认后锁定；整单保存不带该列，避免被表单覆盖
+  settlementSheet: (r.settlement_sheet && typeof r.settlement_sheet === "string" ? safeJsonParse(r.settlement_sheet, null) : r.settlement_sheet) || null,
+  // 计件模式（2026-12-16）：payMode='piece' 按项计件（工费全额按认领项分），否则老包活分成。
+  // itemClaims=[{itemId,workerId,qty}] 施工人逐项认领的完成数量，店长复核。
+  payMode: r.pay_mode || PAY_MODE_LABOR,
+  itemClaims: (r.item_claims && typeof r.item_claims === "string" ? safeJsonParse(r.item_claims, []) : r.item_claims) || [],
   // 包活制字段
   contractType: r.contract_type || "包工",
   projectAmount: Number(r.project_amount) || 0,
@@ -3925,6 +4461,13 @@ const projectToRow = (p) => ({
   delay_reason: p.delayReason || null,
   delay_count: p.delayCount || 0,
   schedule_history: p.scheduleHistory && p.scheduleHistory.length > 0 ? JSON.stringify(p.scheduleHistory) : null,
+  // 预约结算（独立记账，不进金额链/分成池）
+  booking_adj: p.bookingAdj ? (typeof p.bookingAdj === "string" ? p.bookingAdj : JSON.stringify(p.bookingAdj)) : null,
+  // 改期双向确认（2026-12-18）：门店↔工程部改期需对方确认后才生效
+  reschedule_request: p.rescheduleRequest ? (typeof p.rescheduleRequest === "string" ? p.rescheduleRequest : JSON.stringify(p.rescheduleRequest)) : null,
+  // 计件模式（2026-12-16）：按项计件开关 + 逐项认领数量
+  pay_mode: p.payMode || PAY_MODE_LABOR,
+  item_claims: (p.itemClaims && Array.isArray(p.itemClaims) && p.itemClaims.length) ? JSON.stringify(p.itemClaims) : null,
   // 包活制字段
   contract_type: p.contractType || "包工",
   project_amount: p.projectAmount || 0,
@@ -4859,7 +5402,7 @@ const repo = {
       const project = getProject(id);
       if (project && typeof project.version === 'number') {
         row.version = project.version + 1;
-        const { error, count } = await sb.from("projects").update(row).eq("id", id).eq("version", project.version);
+        const { error, count } = await sb.from("projects").update(row, { count: "exact" }).eq("id", id).eq("version", project.version);
         if (error) return fail(error);
         if (count === 0) {
           toast("⚠️ 数据冲突：该项目已被其他用户修改，请刷新后重试");
@@ -4871,6 +5414,7 @@ const repo = {
         const { error } = await sb.from("projects").update(row).eq("id", id);
         if (error) return fail(error);
       }
+      return true;
     } else {
       const p = getProject(id);
       if (!p) {
@@ -4888,6 +5432,7 @@ const repo = {
       }
       p.version = (p.version || 0) + 1;
       saveLocal();
+      return true;
     }
   },
 
@@ -6132,19 +6677,12 @@ function renderWorkerOverdueSection(workerId = null) {
     if (workerId && !assigned.includes(workerId)) return;
     if (!workerId && assigned.length === 0) return;
     const notStarted = isOverdueNotStarted(p);
-    const forgotten = getForgottenCompleteInfo(p);
     const overtime = getProjectOvertimeInfo(p);
     const pausedTooLong = getProjectPausedTooLongInfo(p);
     const delayed = p.status === STATUS.DELAYED;
-    if (!notStarted && !forgotten && !overtime && !pausedTooLong && !delayed) return;
+    if (!notStarted && !overtime && !pausedTooLong && !delayed) return;
     let badge, sub, badgeCls, level;
-    if (forgotten) {
-      const isFake = isFakeWorking(p);
-      badge = isFake ? "🚨 虚假施工" : (forgotten.level === "overnight" ? "🌙 跨夜未完工" : "⚠️ " + forgotten.text);
-      sub = `开工于 ${p.startedAt ? fmtDateTime(p.startedAt) : "时间待定"}`;
-      badgeCls = isFake ? "fake-working" : (forgotten.level === "overnight" ? "overdue" : "forgotten");
-      level = isFake ? 0 : (forgotten.level === "overnight" ? 1 : 2);
-    } else if (overtime) {
+    if (overtime) {
       badge = overtime.isAfterWork ? "🌙 加班施工" : "⏰ 施工超时";
       sub = `预约 ${fmtDateTime(overtime.end)} 结束，现仍在施工`;
       badgeCls = overtime.isAfterWork ? "overdue" : "pending";
@@ -6262,7 +6800,7 @@ function renderWorkerOverdueSection(workerId = null) {
 
   if (items.length === 0) return "";
 
-  // 排序：跨夜未完工(0) > 超时/冲突(1) > 未开工(2)
+  // 排序：加班/请假逾期等高优先(1) > 超时未开工/延期(2)
   items.sort((a, b) => a.level - b.level);
 
   const rows = items.map(it => {
@@ -6331,13 +6869,10 @@ function renderWorkerAssignmentsText(dateStr, workerId = null) {
       const workType = (p.workContent && p.workContent.length) ? p.workContent.join("、") : "";
       const forgot = isForgotWork(p);
       const overdueTag = isOverdueNotStarted(p) ? `<span class="badge overdue" style="cursor:pointer" title="${forgot ? "点击查看忘记施工详情" : "查看超时未开工详情"}" onclick="showOverdueNotStartedInfo('${esc(p.id)}')">${forgot ? "🚨 忘记施工" : "🚨 超时未开工"}</span> ` : "";
-      const forgottenInfo = getForgottenCompleteInfo(p);
-      const fakeWorking = isFakeWorking(p);
-      const forgottenTag = forgottenInfo ? `<span class="badge ${fakeWorking ? "fake-working" : "forgotten"}">${fakeWorking ? "🚨 虚假施工" : (forgottenInfo.level === "overnight" ? "🌙 跨夜未完工" : "⚠️ " + forgottenInfo.text)}</span> ` : "";
       const repairTag = isRepairTask ? `<span class="badge pending">🔧 维修</span> ` : "";
-      const taskClass = (isOverdueNotStarted(p) ? " overdue-task" : "") + (forgottenInfo ? " forgotten-task" : "") + (isRepairTask ? " repair-task" : "");
+      const taskClass = (isOverdueNotStarted(p) ? " overdue-task" : "") + (isRepairTask ? " repair-task" : "");
       html += `<div class="worker-assign-task${taskClass}">`;
-      html += `<div>${overdueTag}${forgottenTag}${repairTag}🕐 ${timeStr} · 📍 ${esc(place)} · 做 <b>${esc(p.name)}</b>${p.customer ? ` · 👤 ${esc(p.customer)}` : ""}${p.phone ? ` · 📞 <a href="javascript:void(0)" data-tel="${esc(p.phone)}" class="tel-link" onclick="event.stopPropagation(); callPhone(event)">${esc(p.phone)}</a>` : ""}</div>`;
+      html += `<div>${overdueTag}${repairTag}🕐 ${timeStr} · 📍 ${esc(place)} · 做 <b>${esc(p.name)}</b>${p.customer ? ` · 👤 ${esc(p.customer)}` : ""}${p.phone ? ` · 📞 <a href="javascript:void(0)" data-tel="${esc(p.phone)}" class="tel-link" onclick="event.stopPropagation(); callPhone(event)">${esc(p.phone)}</a>` : ""}</div>`;
       if (workType) html += `<div class="worker-assign-meta">工作类型：${esc(workType)}</div>`;
       if (p.note) html += `<div class="worker-assign-meta worker-assign-note">⚠️ 注意事项：${esc(p.note)}</div>`;
       html += `</div>`;
@@ -8947,18 +9482,18 @@ function getProjectPausedTooLongInfo(p) {
   return { ms, hours, text };
 }
 
-/* 连续施工超过 24 小时：工时数据几乎肯定失真（人不可能连续干一整天还不点完工），
-   视为「虚假施工」——chip 文字从「跨夜未完工」升级为「🚨 虚假施工」强警示。
+/* 连续施工超过 24 小时且始终未登记工时、未暂停过：判定为长时间开工未登记（2026-12-18 起
+   不再展示「虚假施工」警示徽标，本函数仅用于工时差异处显示「未登记 · 点击登记」快捷登记按钮，
+   引导施工人员补登工时；不作为任何负面提示展示）。
    注：阈值固定 24h（与人一天生理工时上限对齐），不受 WORKING_TIMEOUT_HOURS 影响。 */
 const FAKE_WORKING_HOURS = 24;
 function isFakeWorking(p) {
   if (p.status !== STATUS.WORKING || !p.startedAt) return false;
   const start = new Date(p.startedAt);
   if (isNaN(start.getTime())) return false;
-  // 未满 24h 不升级（由「连续施工/跨夜未完工」等 milder 提示覆盖）
+  // 未满 24h 不算（此函数仅驱动「未登记 · 点击登记」快捷补登按钮）
   if ((Date.now() - start.getTime()) <= FAKE_WORKING_HOURS * 3600 * 1000) return false;
-  // 已登记过实际工时，或中途暂停过 → 视为真实在施工，不误报「虚假施工」
-  // （修：原逻辑只看挂钟>24h，导致合法长周期/一直在施工的项目必被挂虚假施工）
+  // 已登记过实际工时，或中途暂停过 → 视为真实在施工，不出快捷登记按钮
   if (sumWorkLogsHours(p) > 0) return false;
   if ((p.pauseHistory || []).length > 0) return false;
   return true;
@@ -11110,16 +11645,14 @@ function virtualRepairCardHtml(p) {
   const isRepairOverdue = !!(aptDate && aptDate < _now);
   const repairOverdueDays = isRepairOverdue ? Math.max(1, Math.ceil((_now - aptDate) / 86400000)) : 0;
   const _a = Number(p.projectAmount) || 0;
-  const _t = p.contractType || "包工";
   const _m = Number(p.materialFee) || 0;
   const _pool = _a > 0 ? (getCommissionPool(p) || 0) : 0;
   const workerNames = (p.assignedWorkerIds || []).map((wid) => (getWorker(wid) || {}).name).filter(Boolean).join("、");
   const contractHtml = _a > 0 ? `
         <div class="card-contract">
-          <span class="card-contract__tag">💰 ${esc(_t)}</span>
           <span class="card-contract__amt"><i>工程金额</i><b>¥${_a.toFixed(0)}</b></span>
           ${_m > 0 ? `<span class="card-contract__mat"><i>扣项</i><b>−¥${_m.toFixed(0)}</b></span>` : ""}
-          ${_pool > 0 ? `<span class="card-contract__pool"><i>分成池</i><b>¥${_pool.toFixed(0)}</b></span>` : ""}
+          ${cardSettlementChip(p)}
         </div>` : "";
   return `
       <div class="card card-repair${isRepairOverdue ? " card-overdue" : ""}" data-status=REPAIR_STATUS.PENDING data-id="${esc(p.id)}" data-repair-of="${esc(p._repairOf)}">
@@ -11182,20 +11715,18 @@ function renderProjects() {
   const status = document.getElementById("projectStatusFilter").value;
   const storeFilter = document.getElementById("projectStoreFilter").value;
   const list = document.getElementById("projectList");
-  // 需要重点关注的项目优先置顶：超期未完工 / 开工超阈值仍施工中（疑似忘点完工）
+  // 需要重点关注的项目优先置顶：超期未完工 / 超预约结束仍施工等。
+  // （2026-12-18：连续施工/跨夜未完工类提醒已下线，不再参与置顶加权）
   const isPendingOverdue = (p) => {
     // 「待处理」仅指「已到/已过预约时间，但尚未开始施工」的预约中项目。
     // 已开始施工（WORKING/PAUSED/DELAYED）的项目在执行流程中，不再显示「待处理」，避免与「施工中」状态冲突。
     if (p.status !== STATUS.BOOKED || !p.appointmentTime) return false;
     return new Date() > new Date(p.appointmentTime);
   };
-  // 连续施工超过阈值 / 跨夜仍“施工中”（疑似忘记点完工），见 getForgottenCompleteInfo。
   // 基于 startedAt 计算，而 resumeProject / 下拉恢复施工都会把 startedAt 重置为当前时间，
   // 因此“暂停施工”不计入连续时长——多天项目每晚暂停、次晨恢复不会误报。
   // 阈值 WORKING_TIMEOUT_HOURS 为全局部署变量（默认 12，由总经理在「提醒设置」中统一调整，云端存于 app_settings 表）。
   const attentionLevel = (p) => {
-    const f = getForgottenCompleteInfo(p);
-    if (f) return f.level === "overnight" ? 3 : 2;
     const ot = getProjectOvertimeInfo(p);
     if (ot) return ot.isAfterWork ? 2 : 1;
     if (getProjectPausedTooLongInfo(p)) return 1;
@@ -11366,9 +11897,6 @@ function renderProjects() {
     const isOverdue = p.status === STATUS.BOOKED && !p.startedAt && end && new Date() > end;
     const isPending = isPendingOverdue(p); // 未完工且预约时间已过的超期待处理
     const isForgotWorkFlag = isForgotWork(p); // 逾期未开工且已跨夜：疑似忘记施工
-    const forgottenInfo = getForgottenCompleteInfo(p); // 开工超阈值 / 跨夜仍施工中（疑似忘点完工）
-    const workingTooLong = !!forgottenInfo;
-    const overnight = forgottenInfo && forgottenInfo.level === "overnight";
     const overtimeInfo = getProjectOvertimeInfo(p);   // 已超预约结束时间 / 下班后仍在施工
     const isOvertimeWorking = !!overtimeInfo;
     const isAfterWork = overtimeInfo && overtimeInfo.isAfterWork;
@@ -11379,7 +11907,6 @@ function renderProjects() {
     const delayCount = p.delayCount || (p.delayHistory || []).length;
     const pauseCount = p.pauseCount || 0;
     const isCrossDay = Array.isArray(p.workSegments) && p.workSegments.length > 1 && !isCompleted(p); // 跨天多段施工（仅未完工项目提示，已完工不再挂此 badge）
-    const workElapsedText = workingTooLong ? (getCurrentSessionDurationText(p) || "") : "";
     const overtimeText = isOvertimeWorking ? calcActualWorkDuration({ accumulatedWorkHours: (overtimeInfo.overtimeMs || 0) / 3600000 }) : "";
     
     const pStart = new Date(p.appointmentTime || p.startTime);
@@ -11393,26 +11920,26 @@ function renderProjects() {
     });
     
     return `
-      <div class="card ${(isOverdue || isPending || workingTooLong || isOvertimeWorking || isDelayed || isForgotWorkFlag) ? "card-overdue" + ((overnight || isForgotWorkFlag) ? " card-overdue--overnight" : "") : ""}${isPausedTooLong ? " card-overdue--paused" : ""}" data-status="${esc(p.status)}" data-id="${esc(p.id)}">
+      <div class="card ${(isOverdue || isPending || isOvertimeWorking || isDelayed || isForgotWorkFlag) ? "card-overdue" + (isForgotWorkFlag ? " card-overdue--overnight" : "") : ""}${isPausedTooLong ? " card-overdue--paused" : ""}" data-status="${esc(p.status)}" data-id="${esc(p.id)}">
         <div class="card-status-bar"></div>
         <div class="card-title card-title--with-status">
           <div class="card-title__right">
             <div class="card-title__chips">
               ${isRescheduled ? `<span class="badge modified" style="cursor:pointer" title="查看改期信息" onclick="showRescheduleInfo('${esc(p.id)}')">${svgCal(12)} 已改期</span>` : ""}
+              ${pendingReschedule(p) ? `<span class="badge pending" style="cursor:pointer" title="查看改期申请" onclick="showRescheduleRequestModal('${esc(p.id)}')">📅 待确认改期</span>` : ""}
               ${!p.delayReason ? projectDelayChipHtml(p) : ""}
               ${!p.pauseReason ? projectHistoryChipsHtml(p) : ""}
               ${isForgotWorkFlag ? `<span class="badge overdue" style="cursor:pointer" title="点击查看忘记施工详情" onclick="showOverdueNotStartedInfo('${esc(p.id)}')">🚨 忘记施工</span>` : ""}
               ${isOverdue && !isForgotWorkFlag ? `<span class="badge overdue" style="cursor:pointer" title="查看超期信息" onclick="showOverdueInfo('${esc(p.id)}')">🔴 超期</span>` : ""}
               ${isCrossDay ? `<span class="badge crossday" style="cursor:pointer" title="查看跨天施工日程" onclick="showCrossDayInfo('${esc(p.id)}')">${svgCal(12)} 跨天${p.workSegments.length}天</span>` : ""}
-              ${!workingTooLong && !isOvertimeWorking && isPending && !isOverdue ? `<span class="badge pending">⚠️ 待处理</span>` : ""}
+              ${!isOvertimeWorking && isPending && !isOverdue ? `<span class="badge pending">⚠️ 待处理</span>` : ""}
               ${leaveConflicts.length > 0 ? `<span class="badge danger" style="cursor:pointer" title="查看人员请假/轮休" onclick="showLeaveConflictInfo('${esc(p.id)}')">⚠️ 人员${leaveConflicts.every(r => r.leaveType === "rotational") ? "轮休" : "请假"}</span>` : ""}
             </div>
-            ${isDelayed ? `<span class="badge ${p.status} card-title__status" style="cursor:pointer" title="查看延期信息" onclick="showDelayInfo('${esc(p.id)}')">${p.status}${delayCount ? ` ${delayCount}次` : ""}</span>` : p.status === STATUS.PAUSED ? `<span class="badge ${p.status} card-title__status" style="cursor:pointer" title="查看暂停信息" onclick="showPauseInfo('${esc(p.id)}')">${p.status}${pauseCount ? ` ${pauseCount}次` : ""}</span>` : p.status === STATUS.DONE ? `<span class="badge await card-title__status" title="已完工，等待验收">待验收</span>` : `<span class="badge ${p.status} card-title__status">${p.status}</span>`}
+            ${isDelayed ? `<span class="badge ${p.status} card-title__status" style="cursor:pointer" title="查看延期信息" onclick="showDelayInfo('${esc(p.id)}')">${p.status}${delayCount ? ` ${delayCount}次` : ""}</span>` : p.status === STATUS.PAUSED ? `<span class="badge ${p.status} card-title__status" style="cursor:pointer" title="查看暂停信息" onclick="showPauseInfo('${esc(p.id)}')">${p.status}${pauseCount ? ` ${pauseCount}次` : ""}</span>` : p.status === STATUS.DONE ? `<span class="badge await card-title__status" title="已完工，等待验收">待验收</span>` : `<span class="badge ${p.status} card-title__status${p.status === STATUS.WORKING ? " badge-spin" : ""}">${p.status}</span>`}
           </div>
-          ${(workingTooLong || (!workingTooLong && isOvertimeWorking)) ? `
+          ${isOvertimeWorking ? `
           <div class="card-title__long-chips">
-            ${workingTooLong ? `<span class="badge ${isFakeWorking(p) ? "fake-working" : (overnight ? "overdue" : "pending")}">${isFakeWorking(p) ? "🚨 虚假施工" : (overnight ? "🌙 跨夜未完工" : "⚠️ 连续施工")} ${workElapsedText}</span>` : ""}
-            ${!workingTooLong && isOvertimeWorking ? `<span class="badge ${isAfterWork ? "overdue" : "pending"}" style="cursor:pointer" title="查看加班/超时详情" onclick="showOvertimeInfo('${esc(p.id)}')">${isAfterWork ? `🌙 加班施工 ${overtimeText}` : `⏰ 施工超时 ${overtimeText}`}</span>` : ""}
+            <span class="badge ${isAfterWork ? "overdue" : "pending"}" style="cursor:pointer" title="查看加班/超时详情" onclick="showOvertimeInfo('${esc(p.id)}')">${isAfterWork ? `🌙 加班施工 ${overtimeText}` : `⏰ 施工超时 ${overtimeText}`}</span>
           </div>` : ""}
           <h3>${esc(p.name)}</h3>
         </div>
@@ -11439,24 +11966,24 @@ function renderProjects() {
              有包活编辑权限时整块可点，直接弹「修改项目金额」快捷弹窗。
              ① 金额未填显示「未填金额」而非 ¥0（¥0 会被误读成"这单 0 块钱"）；
              ② 标签写全「工程金额」而非「工程」，消除歧义；
-             ③ 有扣项时显示被扣除的部分（包工包料=材料，包工=吊车/运费等），
+             ③ 有扣项时显示被扣除的部分（材料/吊车/运费等，统一叫「扣项」——
+                费用已按工程量计算，不再区分包工/包工包料，卡片上不显示包活方式），
                 让卡片上就能核对「工程 → 工费 → 分成池」的链路。 -->
         ${(() => {
           const _a = Number(p.projectAmount) || 0;
-          const _t = p.contractType || "包工";
           const _m = Number(p.materialFee) || 0;
           const _mn = p.materialFeeNote || "";
           const _pool = getCommissionPool(p);
           if (!(_a > 0) && !canEditContract) return "";
           return `
         <div class="card-contract${canEditContract ? " is-editable" : ""}"${canEditContract ? ` onclick="openQuickContractEdit('${p.id}')" title="点击修改项目金额"` : ""}>
-          <span class="card-contract__tag">💰 ${esc(_t)}</span>
           ${_a > 0
             ? `<span class="card-contract__amt"><i>工程金额</i><b>¥${_a.toFixed(0)}</b></span>`
             : `<span class="card-contract__unfilled">未填金额</span>`}
-          ${_a > 0 && _m > 0 ? `<span class="card-contract__mat"><i>${_t === "包工包料" ? "材料" : "扣项"}</i><b>−¥${_m.toFixed(0)}</b>${_mn ? `<em class="card-contract__mat-note">${esc(_mn)}</em>` : ""}</span>` : ""}
-          ${_pool > 0 ? `<span class="card-contract__pool"><i>分成池</i><b>¥${_pool.toFixed(0)}</b></span>` : ""}
-        </div>`;
+          ${_a > 0 && _m > 0 ? `<span class="card-contract__mat"><i>扣项</i><b>−¥${_m.toFixed(0)}</b>${_mn ? `<em class="card-contract__mat-note">${esc(_mn)}</em>` : ""}</span>` : ""}
+          ${cardSettlementChip(p)}
+        </div>
+        ${bookingCardChip(p)}`;
         })()}
 
         <!-- 预约时段（高亮 + 时长标签） -->
@@ -11492,6 +12019,8 @@ function renderProjects() {
               <span class="card-highlight__time">${timeStr}</span>
             </div>
             <div class="card-highlight__extras">
+              ${bookingRushChipHtml(p)}
+              ${rescheduleDirectionChipHtml(p)}
               ${durationLabel}
               ${canQuickEdit && !isAppointmentLocked(p) ? `<button class="btn small" onclick="quickEditProjectTime('${p.id}')" title="修改施工安排" style="padding:2px 6px;font-size:11px;flex-shrink:0;">✏️ 修改</button>` : ""}
             </div>
@@ -11525,21 +12054,9 @@ function renderProjects() {
           </div>
         ` : ""}
 
-        ${(() => { const pg = cardStatusProgress(p); if (pg <= 0) return ""; return `
-        <div class="card-progress">
-          <div class="card-progress__bar-wrap">
-            <div class="card-progress__bar${p.status === STATUS.WORKING ? ' is-active' : ''}" style="width:${Math.min(100, cardStatusProgress(p))}%;background:${(() => {
-              const pg = cardStatusProgress(p);
-              if (isFakeWorking(p)) return 'linear-gradient(90deg, #dc2626, #fb923c)';
-              if (pg >= 100 || [STATUS.DONE, STATUS.ACCEPTED, STATUS.REVIEWED].includes(p.status)) return '#10b981';
-              if (p.status === STATUS.WORKING || p.status === STATUS.PAUSED) return '#f59e0b';
-              if (p.status === STATUS.DELAYED || p.status === STATUS.CANCELLED) return '#dc2626';
-              return '#3b82f6';
-            })()};"></div>
-          </div>
-          <span class="card-progress__pct">${Math.round(pg)}%</span>
-        </div>`; })()}
-
+        <!-- 施工进度条已移除（2026-12-18）：进度由施工人员点「开始/暂停/完工」驱动，
+             时间估算的百分比条与真实进度脱节（超时单显示红色 100% 反而误导）。
+             卡片底部保留开工/完工时间节点行，逐段历史见「施工记录」弹窗。 -->
         <!-- 时间节点：仅在有值时显示。卡片底部只保留关键时间点单行摘要（开工/本次施工/完工），逐段与历史明细见「施工记录」弹窗 -->
         ${(p.startedAt || p.finishedAt) ? `
         <div class="card-timeline">
@@ -11986,6 +12503,196 @@ function wcResolveKernelItem(name) {
   const perH = (cfg.WH && cfg.WH[it.id] != null) ? Number(cfg.WH[it.id]) : (Number(it.h) || 0);
   return { it, perH: Math.max(0, perH) };
 }
+/* ---------- 施工明细批量粘贴导入（2026-12-18） ----------
+   痛点：明细一多逐行手填太慢，而明细（测算行 fee）直接决定按项计件的施工费。
+   做法：从 Excel/表格复制多行（名称 / 数量 / 单位 / 工时）粘贴进来 →
+   ① 解析行（Tab 分列优先，自由文本走内核拆解）；② 逐行匹配定额项 / 自定义定额；
+   ③ 用 Estimate.calculate 同一内核算出每行施工费 fee（与「🧮 施工费测算」完全同源）；
+   ④ 确认后写回施工明细 items + 测算快照 rows，汇总条/「填入工程金额」/按项计件分配直接可用。
+   未匹配行按「普工参考价 = 粘贴工时 × 普工单价」估价并可取消勾选。 */
+function wcPasteParseHours(line) {
+  const m = String(line || "").match(/(\d+(?:\.\d+)?)\s*(?:小时|工时|工\b|h\b|H\b)/);
+  return m ? Math.round(parseFloat(m[1]) * 10) / 10 : 0;
+}
+function wcPasteParseRow(line) {
+  const raw = String(line || "").trim();
+  if (!raw) return null;
+  let n = "", q = 0, u = "", h = 0;
+  if (raw.includes("\t")) {
+    // Excel 直接复制：名称<Tab>数量<Tab>单位<Tab>工时（列可缺省）
+    const c = raw.split("\t").map((s) => s.trim());
+    n = c[0] || "";
+    q = parseFloat(String(c[1] || "").replace(/[^\d.]/g, "")) || 0;
+    u = c[2] || "";
+    h = Math.round((parseFloat(String(c[3] || "").replace(/[^\d.]/g, "")) || 0) * 10) / 10;
+  } else {
+    h = wcPasteParseHours(raw);
+    // 摘掉工时段再交给内核匹配，避免「0.5小时」被当成数量
+    const cleaned = raw.replace(/\d+(?:\.\d+)?\s*(?:小时|工时|工\b|h\b|H\b)\s*/g, " ");
+    const hits = (typeof estParseWithCustom === "function") ? (estParseWithCustom(cleaned) || []) : [];
+    const hit = hits.find((x) => x && x.id && x.type === "lib") || hits[0] || null;
+    if (hit) {
+      n = (wcRawName(cleaned) || hit.n || "").toString();
+      q = Number(hit.q) > 0 ? Number(hit.q) : 0;
+      u = String(hit.u || "");
+      const custom = ((typeof estCfg === "function" && estCfg().customItems) || []).find((x) => x && x.id === hit.id) || null;
+      if (custom && !(q > 0)) q = 1;
+    } else {
+      n = wcRawName(raw) || raw;
+    }
+    if (!(q > 0)) {
+      // 行尾「3块/5㎡」兜底提数量
+      const m = n.match(/(\d+(?:\.\d+)?)\s*(块|张|个|面|根|套|米|㎡|条|组|台|支|只|片|处|幅|项|字)\s*$/);
+      if (m) { q = parseFloat(m[1]); u = u || m[2]; n = n.slice(0, m.index).trim(); }
+    }
+  }
+  if (!n) return null;
+  return { n: n.slice(0, 80), q: Math.round(Math.max(0, q) * 100) / 100 || 1, u: String(u || "").slice(0, 12), h };
+}
+function wcPasteMatchItem(row) {
+  // 返回 { kind: 'lib'|'custom'|'none', hit/custom }
+  if (!row) return { kind: "none" };
+  const hits = (typeof estParseWithCustom === "function") ? (estParseWithCustom(row.n) || []) : [];
+  const hit = hits.find((x) => x && x.id && x.type === "lib");
+  if (!hit) return { kind: "none" };
+  const custom = ((typeof estCfg === "function" && estCfg().customItems) || []).find((x) => x && x.id === hit.id) || null;
+  return custom ? { kind: "custom", custom } : { kind: "lib", hit };
+}
+function wcPasteRowFee(row, cfg) {
+  // 与「🧮 施工费测算」同源：定额项走 Estimate.calculate（含校准工时/工种单价）；
+  // 粘贴了工时的行优先按「粘贴工时 × 该项工种单价」计，尊重人工校准。
+  // 协议价与价格版本（2026-12-18）：与测算器同源——有全部门店默认协议价的项按协议价出价
+  const ctx = { params: (cfg.params || {}), WH: (cfg.WH || {}), height: "low", wall: "flat", priceVersion: Number(cfg.pv) || 0, agreement: estAgreementCtx("") };
+  if (row.match.kind === "lib" && window.Estimate && Estimate.calculate) {
+    const r = (Estimate.calculate([{ id: row.match.hit.id, q: row.q }], ctx).rows || [])[0] || {};
+    const stdHours = Math.round((Number(r.hours) || 0) * 10) / 10;
+    const stdFee = Math.round((Number(r.fee) || 0) * 100) / 100;
+    if (row.h > 0 && stdHours > 0) {
+      const rate = stdFee / stdHours;
+      return { hours: row.h, fee: Math.round(row.h * rate * 100) / 100, rate: Math.round(rate * 100) / 100, src: "定额·按粘贴工时" };
+    }
+    return { hours: stdHours, fee: stdFee, rate: stdHours > 0 ? Math.round(stdFee / stdHours * 100) / 100 : 0, src: "定额标准工时" };
+  }
+  if (row.match.kind === "custom" && window.Estimate && Estimate.calculate) {
+    const it = row.match.custom;
+    const hpu = row.h > 0 ? row.h / Math.max(row.q, 1e-9) : (Number(it.h) || 0);
+    const r = (Estimate.calculate([{ cid: it.id, mode: "hours", n: it.n, u: it.u, q: row.q, h: hpu, tr: it.tr }], ctx).rows || [])[0] || {};
+    return { hours: Math.round((Number(r.hours) || 0) * 10) / 10, fee: Math.round((Number(r.fee) || 0) * 100) / 100, src: "自定义定额" };
+  }
+  const rate = Math.round((Number(cfg.params && cfg.params.rateNormal) || 0) * 100) / 100;
+  return { hours: row.h, fee: Math.round((row.h || 0) * rate * 100) / 100, rate, src: "未匹配·普工参考" };
+}
+function wcPasteImportPreview() {
+  const ta = document.getElementById("wcPasteText");
+  const box = document.getElementById("wcPastePreviewBox");
+  if (!ta || !box) return;
+  const cfg = (typeof estCfg === "function") ? estCfg() : { params: {}, WH: {} };
+  const lines = String(ta.value || "").split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+  if (!lines.length) { toast("请先粘贴内容（可从 Excel 复制多行）"); return; }
+  const rows = [];
+  lines.forEach((line) => {
+    const parsed = wcPasteParseRow(line);
+    if (!parsed) return;
+    const row = { ...parsed, match: wcPasteMatchItem(parsed), on: true };
+    row.feeInfo = wcPasteRowFee(row, cfg);
+    rows.push(row);
+  });
+  if (!rows.length) { toast("没解析出任何行，请检查格式"); return; }
+  window._wcPasteState = { rows };
+  const total = rows.reduce((s, r) => s + (Number(r.feeInfo.fee) || 0), 0);
+  box.innerHTML = `
+    <div class="wc-paste-tip">核对每行的匹配与金额（不匹配的按普工参考价，可取消勾选），确认后点下方「导入所选」。</div>
+    <div class="wc-paste-table">
+      <div class="wc-paste-head"><span></span><span>名称</span><span>数量</span><span>工时</span><span>匹配</span><span>预估施工费</span></div>
+      ${rows.map((r, i) => `
+      <label class="wc-paste-row${r.match.kind === "none" ? " is-unknown" : ""}">
+        <input type="checkbox" data-pi="${i}" ${r.on ? "checked" : ""} onchange="window._wcPasteState.rows[${i}].on = this.checked" />
+        <span class="wc-paste-n" title="${esc(r.n)}">${esc(r.n)}</span>
+        <span>${r.q}${r.u ? esc(r.u) : ""}</span>
+        <span>${r.feeInfo.hours > 0 ? r.feeInfo.hours + "h" : "—"}</span>
+        <span class="wc-paste-src${r.match.kind === "none" ? " is-unknown" : ""}">${esc(r.feeInfo.src)}${r.feeInfo.rate > 0 ? ` · ¥${r.feeInfo.rate}/时` : ""}</span>
+        <b>${wcMoneyText(r.feeInfo.fee)}</b>
+      </label>`).join("")}
+    </div>
+    <div class="wc-paste-total">预估施工费合计：<b>${wcMoneyText(total)}</b><span class="wc-paste-tiptail">（未含设备/运输/材料；保存后可在测算里补充）</span></div>`;
+}
+function wcPasteImportApply() {
+  const st = window._wcPasteState;
+  if (!st || !st.rows || !st.rows.length) { toast("请先点「解析预览」"); return false; }
+  const rows = st.rows.filter((r) => r.on);
+  if (!rows.length) { toast("没有勾选任何行"); return false; }
+  // ① 明细行并入（同名同单位合并数量/工时，与「按上方内容生成」同口径）
+  const newItems = rows.map((r) => ({
+    ...wcNewItem(),
+    n: String(r.n || "").slice(0, 80),
+    u: String(r.u || "项").slice(0, 12),
+    q: Math.round(Number(r.q) * 100) / 100,
+    h: Math.round((Number(r.feeInfo.hours) || 0) * 10) / 10,
+    note: "粘贴导入",
+  }));
+  window._wcFormItems = wcMergeSameItems([...(window._wcFormItems || []), ...newItems]);
+  // ② 计价行并入测算快照 rows（同名覆盖数量/工时/fee，新行追加）——按项计件读的就是这些 fee
+  const el = document.getElementById("pCostEstimate");
+  const prev = (el && el.value) ? (safeJsonParse(el.value, null) || {}) : {};
+  const prevRows = Array.isArray(prev.rows) ? prev.rows : [];
+  const newRows = rows.map((r, i) => ({
+    id: (r.match.kind !== "none") ? String(r.match.hit ? r.match.hit.id : r.match.custom.id) : ("paste_" + Date.now().toString(36) + "_" + i),
+    n: String(r.n || "").slice(0, 80),
+    u: String(r.u || "项").slice(0, 12),
+    q: Math.round(Number(r.q) * 100) / 100,
+    hours: Math.round((Number(r.feeInfo.hours) || 0) * 10) / 10,
+    fee: Math.round((Number(r.feeInfo.fee) || 0) * 100) / 100,
+    isMat: false,
+    note: "粘贴导入·" + r.feeInfo.src,
+  }));
+  const merged = prevRows.map((r) => ({ ...r }));
+  newRows.forEach((r) => {
+    const idx = merged.findIndex((x) => x && String(x.n) === r.n && !x.isMat);
+    if (idx >= 0) merged[idx] = { ...merged[idx], q: r.q, hours: r.hours, fee: r.fee, u: r.u || merged[idx].u, note: r.note };
+    else merged.push(r);
+  });
+  // ③ 用合并后的行重建快照金额（设备/运输未含，界面有提示；需要时再点「🧮 施工费测算」补全）
+  const cfg = (typeof estCfg === "function") ? estCfg() : { params: {} };
+  const totalHours = Math.round(merged.reduce((s, r) => s + (r && !r.isMat ? (Number(r.hours) || 0) : 0), 0) * 10) / 10;
+  const labor = Math.round(merged.reduce((s, r) => s + (r && !r.isMat ? (Number(r.fee) || 0) : 0), 0) * 100) / 100;
+  const matFee = Math.round(merged.reduce((s, r) => s + (r && r.isMat ? (Number(r.fee) || 0) : 0), 0) * 100) / 100;
+  const auxRatio = Math.max(0, Number(cfg.params && cfg.params.auxRatio) || 0);
+  const auxFee = Math.round(matFee * auxRatio / 100 * 100) / 100;
+  const matTotal = Math.round((matFee + auxFee) * 100) / 100;
+  const ce = {
+    ...prev,
+    rows: merged,
+    items: normalizeWorkItems(window._wcFormItems || []),
+    totalHours, labor, matFee, auxRatio, auxFee, matTotal,
+    construction: labor,
+    grand: Math.round((labor + matTotal) * 100) / 100,
+    src: "paste_import",
+    pastedAt: new Date().toISOString(),
+  };
+  if (el) el.value = JSON.stringify(ce);
+  wcRender("wcForm"); // 内含 wcUpdateTotal → 汇总条按新快照显示「施工费」
+  modal.close();
+  toast(`已导入 ${rows.length} 行明细，预估施工费 ${wcMoneyText(labor)}；可点「↗ 填入工程金额」写入金额`);
+  return true;
+}
+function wcPasteImportOpen() {
+  window._wcPasteState = null;
+  modal.open("📋 粘贴导入施工明细", `
+    <div class="wc-paste-intro">从 Excel/WPS 复制多行粘贴到下面（推荐列：<b>名称 · 数量 · 单位 · 工时</b>，Tab 分列自动识别；直接一行一条文字也行）。</div>
+    <textarea id="wcPasteText" class="input" rows="9" placeholder="示例（Excel 复制直接粘贴）：&#10;门头铝塑板安装	18	㎡	0.5&#10;发光字制作安装	5	个	1&#10;或自由文本：&#10;安装灯布3块 0.5小时"></textarea>
+    <div class="wc-paste-actions">
+      <button type="button" class="btn small outline" onclick="wcPasteImportPreview()">🔍 解析预览</button>
+      <span class="wc-paste-hint">每行自动匹配定额项并按测算同源口径算出施工费；未匹配的按普工参考价。</span>
+    </div>
+    <div id="wcPastePreviewBox"></div>
+  `, {
+    titleHtml: "📋 粘贴导入施工明细",
+    confirmText: "导入所选",
+    cancelText: "取消",
+    onConfirm: wcPasteImportApply,
+  });
+}
+
 /* ---------- 施工内容 → 施工明细：与「施工费测算」共用同一套拆解内核 ----------
    2026-11-22 用户反馈：点「按上方内容生成」出来的是「3」「室内引导牌画面尺寸A3」「3张」
    一类的碎片，跟测算里拆出来的完全不一样。根因：这里原来只按 [、,，\s] 切词、一个词一行，
@@ -12221,7 +12928,9 @@ function projectForm(p = {}, opts = {}) {
   const storeOpts = `<option value="">未指定门店</option>` +
     cache.stores.map((s) =>
       `<option value="${s.id}" ${s.id === selectedStore ? "selected" : ""}>${esc(s.name)}</option>`).join("");
-  const startDate = p.appointmentTime ? new Date(p.appointmentTime) : (() => { const d = new Date(); d.setDate(d.getDate() + 1); return d; })();
+  // 新建预约默认提前2天（2026-12-18）：今天18号→默认20号，符合「提前2天=标准档」口径；
+  // 编辑已有项目沿用原预约时间，不动。
+  const startDate = p.appointmentTime ? new Date(p.appointmentTime) : (() => { const d = new Date(); d.setDate(d.getDate() + 2); return d; })();
   return `
     <!-- pform-cols：超宽档(.modal--xl)左右分栏——左=项目信息+预约时间，右=施工内容+明细+注意事项；
          照片区在 xl 下 display:contents 拆开，现场图落左列底、施工图落右列底。
@@ -12257,13 +12966,10 @@ function projectForm(p = {}, opts = {}) {
       <label><span style="color:#0891b2">📍</span> 安装地址</label>
       <input class="input" id="pAddress" value="${esc(p.address || "")}" placeholder="施工现场地址" />
     </div>
-    <!-- 包活制（2026-10-18）：预约施工时填写包活方式与工程金额 -->
+    <!-- 包活制（2026-10-18）：预约施工时填写工程金额。
+         2026-12-18：费用已按工程量计算，不再区分包工/包工包料——包活方式单选组移除，
+         数据字段保留兼容（保存时统一默认「包工」），扣项输入框恒显示。 -->
     <div class="form-row pform-col" style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:10px 12px;margin-bottom:4px;">
-      <div style="display:flex;align-items:center;gap:18px;flex-wrap:wrap;margin-bottom:8px;">
-        <label style="font-weight:500;margin:0;display:flex;align-items:center;gap:6px;"><span style="color:#16a34a;">💰</span> 包活方式</label>
-        <label class="radio-inline"><input type="radio" name="contractType" value="包工" ${p.contractType !== "包工包料" ? "checked" : ""} onchange="onContractTypeChange()" ${contractDisabled ? "disabled" : ""}> 包工</label>
-        <label class="radio-inline"><input type="radio" name="contractType" value="包工包料" ${p.contractType === "包工包料" ? "checked" : ""} onchange="onContractTypeChange()" ${contractDisabled ? "disabled" : ""}> 包工包料</label>
-      </div>
       <div class="form-grid contract-grid">
         <!-- 2026-10-22：标签与输入框合并为一行（原来标签独占一行，窄屏浪费高度）。
              桌面端包活方式与金额同排更紧凑；窄屏（≤480px）contract-grid 变单列，
@@ -12320,6 +13026,7 @@ function projectForm(p = {}, opts = {}) {
           <span id="pEndNextDayHint" class="appt-time-row__nextday" style="display:none;">次日</span>
         </div>
       </div>
+      <div id="pBookingFeeHint" class="booking-fee-hint" style="display:none;"></div>
     </div>
     <div id="segExtraList">
       ${p.workSegments && Array.isArray(p.workSegments) && p.workSegments.length > 1
@@ -12368,6 +13075,7 @@ function projectForm(p = {}, opts = {}) {
           <button type="button" class="btn small outline" onclick="estFromProjectForm('scenes')" ${basicDisabled ? "disabled" : ""} title="打开测算方案库：整套方案 / 专项测算，选完带回数量与工时">🧩 方案库</button>
           <button type="button" class="btn small outline" onclick="estFromProjectForm('quick')" ${basicDisabled ? "disabled" : ""} title="打开常用施工项：点选 / 联想多选 / 批量，自动带定额工时">＋ 常用项</button>
           <button type="button" class="btn small outline" onclick="wcForm.fill()" ${basicDisabled ? "disabled" : ""} title="与「施工费测算」同一套拆解：认行首序号、数量、尺寸，自动带定额单位与工时；认不出的按原文保留">按上方内容生成</button>
+          <button type="button" class="btn small outline" onclick="wcPasteImportOpen()" ${basicDisabled ? "disabled" : ""} title="从 Excel 复制多行（名称/数量/单位/工时）粘贴进来，自动匹配定额算出每项施工费">📋 粘贴导入</button>
           <button type="button" class="btn small outline" onclick="wcForm.add()" ${basicDisabled ? "disabled" : ""}>＋ 添加明细</button>
         </div>
       </div>
@@ -12395,7 +13103,7 @@ function onContractTypeChange() {
   const isMaterial = !!(type && type.value === "包工包料");
   const label = document.getElementById("pMaterialFeeLabel");
   // 成本扣项为多行编辑器（含材料/现场成本/外协工钱），标题随包活方式切换用语
-  if (label) label.innerHTML = `<span style="color:#16a34a;">📦</span> ${isMaterial ? "材料费与成本扣项（多行）" : "现场成本与外协工钱（多行）"}`;
+  if (label) label.innerHTML = `<span style="color:#16a34a;">📦</span> 成本扣项（多行）`;
   updateContractCalc();
   // 汇总条口径随包活方式变（包工=施工费，包工包料=含料合计），切完要重算金额与按钮文案
   if (document.getElementById("pWorkItemsTotal")) wcUpdateTotal("wcForm");
@@ -12667,7 +13375,6 @@ function openQuickContractEdit(id) {
   const p = getProject(id);
   if (!p) return;
   if (!perm.editContract(p)) { toast("权限不足，无法修改项目金额"); return; }
-  const isMaterial = (p.contractType || "包工") === "包工包料";
   // 底部提示分级：已验收项目（提成已计入统计）用橙红强警示；未验收用中性说明
   const isCounted = typeof isCommissionCounted === "function" && isCommissionCounted(p);
   const callout = isCounted
@@ -12675,13 +13382,7 @@ function openQuickContractEdit(id) {
     : `<div class="qc-callout">改金额后分成按新分成池<b>重算（比例不变）</b>，下方「分成变化预览」可看清每人前后差额。</div>`;
   const body = `<div class="quick-contract">
     <input type="hidden" id="qcProjectId" value="${esc(id)}" />
-    <div class="quick-contract__mode-row">
-      <label>包活方式</label>
-      <div class="commission-mode" style="border:none;padding:0;margin:0;flex:1;">
-        <label class="radio-inline"><input type="radio" name="qcType" value="包工" ${isMaterial ? "" : "checked"} onchange="onQuickContractChange()"> 包工</label>
-        <label class="radio-inline"><input type="radio" name="qcType" value="包工包料" ${isMaterial ? "checked" : ""} onchange="onQuickContractChange()"> 包工包料</label>
-      </div>
-    </div>
+    <!-- 2026-12-18：费用按工程量计算，不再区分包工/包工包料——包活方式单选行移除，扣项恒显示 -->
     <!-- 工程金额来自预约单，默认只读（避免施工人员误改），点「改金额」才解锁；成本扣项恒可编辑，
          由工程部/店长/施工人员完善。成本扣项支持多行（材料/现场成本/外协工钱），外协行由派单联动生成。 -->
     <div class="quick-contract__amounts">
@@ -12714,14 +13415,14 @@ function openQuickContractEdit(id) {
       const _sp = getProject(id);
       const amt = amtEl ? (Number(amtEl.value) || 0) : (_sp ? (Number(_sp.projectAmount) || 0) : 0);
       if (!(amt > 0)) { toast("请填写工程金额（需大于 0）"); return false; }
-      const newType = (document.querySelector('input[name="qcType"]:checked') || {}).value || "包工";
-      // 成本扣项多行（含材料/现场成本/外协工钱）：从编辑器收集。
+      // 费用已按工程量计算，不再区分包活方式：保留项目原值（新增项目默认「包工」）
+      const newType = (_sp && _sp.contractType) || "包工";
       // 仅成本扣项权限（editCostDeduction）可改；否则沿用云端原值（与「费用管理」板块同源权限）。
       const canCostQc = perm.editCostDeduction(getProject(id));
       const cd = canCostQc ? readCostDeductions("qc") : getCostDeductions(getProject(id));
       const mat = costDeductionSum("qc");
       const matNote = costDeductionNoteSummary(cd);
-      const matLabel = newType === "包工包料" ? "材料费" : "成本扣项";
+      const matLabel = "成本扣项";
       const labor = Math.max(0, amt - mat);
 
       /* 留痕：金额直接决定工费与工人分成，属于对工钱有影响的改动，必须可追溯。
@@ -12813,11 +13514,10 @@ function onQuickContractChange() {
   // 预约金额默认只读：未解锁时取预约单原值，解锁后取输入框值
   const amtEl = document.getElementById("qcAmount");
   const amt = amtEl ? (Number(amtEl.value) || 0) : (src ? (Number(src.projectAmount) || 0) : 0);
-  const newType = (document.querySelector('input[name="qcType"]:checked') || {}).value || "包工";
-  const isMaterial = newType === "包工包料";
-  // 编辑器标题随包活方式切换（包工包料=材料费；包工=现场成本+外协工钱）
+  const newType = (src && src.contractType) || "包工"; // 费用按工程量计，不再区分包活方式，沿用项目原值
+  // 扣项标题统一（不再随包活方式切换用语）
   const cdLabel = document.getElementById("qcCdLabel");
-  if (cdLabel) cdLabel.textContent = isMaterial ? "材料费与成本扣项（多行）" : "现场成本与外协工钱（多行）";
+  if (cdLabel) cdLabel.textContent = "成本扣项（材料/现场成本/外协工钱）";
   const mat = costDeductionSum("qc");
   const labor = Math.max(0, amt - mat);
   // 池取整到分，与 getCommissionPool 同口径（表单预览与保存后详情一致）
@@ -13509,6 +14209,409 @@ function editProject(id) {
   setTimeout(() => { refreshProjectQuickTimeMin(); updateSpanHint(); renderFormPhotos(); renderCostDeductionEditor("pf", (_ep && _ep.costDeductions) || []); window.onCDChange_pf = updateContractCalc; updateContractCalc(); refreshSegTargetMark(); ggAutoGrowProjectTextareas(); }, 100);
 }
 
+/* ============================================================
+ * 改期双向确认（2026-12-18）：门店与工程部互相改期需对方确认后才生效。
+ *  - 门店店长改期 → 工程部（109广告工程部店长账号）确认
+ *  - 工程部改期 → 该项目门店店长确认
+ *  - 总经理豁免：改期直接生效
+ * 申请存于 projects.reschedule_request(jsonb)，同意时才真正写入新预约时间；
+ * 待确认期间禁止再次改期（发起人可撤回）。延期流程（delayProject）有独立
+ * 留痕与协商口径（工程部默认无延期权），不在本流程内。
+ * ============================================================ */
+function rescheduleSideOf(p) {
+  if (isManager()) return "manager";
+  if (myStore() === ENGINEERING_STORE_ID) return "engineering";
+  return "store";
+}
+function rescheduleSideLabel(side) { return side === "engineering" ? "工程部" : (side === "store" ? "门店" : "总经理"); }
+function pendingReschedule(p) {
+  const r = p && p.rescheduleRequest;
+  return (r && r.status === "pending") ? r : null;
+}
+/* 对方侧或总经理可处理申请；发起方本人只能撤回 */
+function canResolveReschedule(p) {
+  const r = pendingReschedule(p);
+  if (!r) return false;
+  if (isManager()) return true;
+  return rescheduleSideOf(p) !== r.requestedBySide;
+}
+function canWithdrawReschedule(p) {
+  const r = pendingReschedule(p);
+  if (!r) return false;
+  if (isManager()) return true;
+  return r.requestedBy === (currentProfile && currentProfile.id);
+}
+/* 构造改期申请对象（新值由调用方从表单收集） */
+function buildRescheduleRequest(p, newValues, reason) {
+  const side = rescheduleSideOf(p);
+  return {
+    status: "pending",
+    requestedBy: (currentProfile && currentProfile.id) || null,
+    requestedByName: (currentProfile && currentProfile.name) || (currentUser && currentUser.email) || "系统",
+    requestedBySide: side === "engineering" ? "engineering" : "store",
+    requestedAt: new Date().toISOString(),
+    oldTime: p.appointmentTime || null,
+    oldEnd: p.endTime || null,
+    newTime: newValues.newTime || null,
+    newEnd: newValues.newEnd || null,
+    newEstimatedHours: newValues.newEstimatedHours != null ? newValues.newEstimatedHours : null,
+    newWorkerCount: newValues.newWorkerCount != null ? newValues.newWorkerCount : null,
+    newSegments: newValues.newSegments || null,
+    reason: reason || "改期申请",
+  };
+}
+/* ===== 结算单（2026-12-18）：门店 ↔ 工程部的逐项结算凭证 =====
+   由项目的测算快照生成：逐行列明数量、单位、单价、金额、计价依据，带价格版本；
+   行金额不取整，仅总额取整（默认到分，可选取整到元）。
+   一方生成并发起确认 → 对方确认后锁定；总经理可直接锁定。锁定后不受之后重新测算影响。
+   存于 projects.settlement_sheet(jsonb)。 */
+const SETTLEMENT_SIDES = ["store", "engineering"];
+/* 当前用户在本单里是哪一方：store（项目所属门店）/ engineering（工程部）/ manager；无关人员返回空 */
+function settlementPartySide(p) {
+  if (typeof isManager === "function" && isManager()) return "manager";
+  if (myStore() === ENGINEERING_STORE_ID) return "engineering";
+  if (p && p.storeId && myStore() === p.storeId) return "store";
+  return "";
+}
+function costEstimateOf(p) {
+  return p ? (typeof costEstimateObject === "function" ? costEstimateObject(p.costEstimate) : p.costEstimate) : null;
+}
+const settlementRound2 = (v) => Math.round((Number(v) || 0) * 100) / 100;
+/* 由测算快照生成结算单（纯函数：不改项目、不落库） */
+function buildSettlementSheet(p, roundTo) {
+  const ce = costEstimateOf(p);
+  if (!ce || !Array.isArray(ce.rows) || !ce.rows.length) return null;
+  const basisOf = (r) => {
+    const note = String(r.note || "");
+    if (r.ap) return "协议价";
+    if (r.isMat) return "材料";
+    if (/包干价/.test(note)) return "包干";
+    if (/设备租赁/.test(note)) return "设备租赁";
+    if (/工时 ×|标准 .* ?工时/.test(note)) return "工时定额";
+    return "单项定价";
+  };
+  const lines = ce.rows.filter((r) => r && (Number(r.fee) !== 0 || Number(r.q) !== 0)).map((r) => {
+    const q = Number(r.q) || 0, fee = Number(r.fee) || 0;
+    return { n: r.n, q, u: r.u || "", unit: q > 0 ? fee / q : 0, fee, basis: basisOf(r),
+      note: r.ap ? (r.ap.label || `协议价 ¥${r.ap.p}/${r.ap.u || r.u || ""}`) : String(r.note || "") };
+  });
+  const equip = settlementRound2(ce.equip), transport = settlementRound2(ce.transportFee), aux = settlementRound2(ce.auxFee);
+  const eqDays = Number(ce.equipDays) || 1;
+  if (equip) lines.push({ n: `设备费（${eqDays} 天）`, q: eqDays, u: "天", unit: equip / eqDays, fee: equip, basis: "设备费", note: "" });
+  if (transport) {
+    const km = (Number(ce.distanceKm) || 0) * (ce.roundTrip ? 2 : 1);
+    lines.push({ n: `运输费（${ce.roundTrip ? "往返" : "单程"}）`, q: km, u: "公里", unit: km > 0 ? transport / km : 0, fee: transport, basis: "里程单价", note: "" });
+  }
+  // 最低起步价补足：快照未单存，用 施工费 − 人工 − 设备 − 运输 反推
+  const floor = Math.max(0, settlementRound2(settlementRound2(ce.construction) - settlementRound2(ce.labor) - equip - transport));
+  if (floor) lines.push({ n: "最低起步价补足", q: 1, u: "项", unit: floor, fee: floor, basis: "起步价", note: "" });
+  if (aux) lines.push({ n: `辅材费（材料 × ${ce.auxRatio || 0}%）`, q: 1, u: "项", unit: aux, fee: aux, basis: "费率", note: "" });
+  // 明细行不取整，相加与快照合计可能有几分钱尾差：单列「取整差额」，保证结算总额 = 测算合计
+  const rawSum = lines.reduce((s, x) => s + x.fee, 0);
+  const grandExact = settlementRound2(ce.grand);
+  const diff = settlementRound2(grandExact - rawSum);
+  if (Math.abs(diff) >= 0.005) lines.push({ n: "取整差额（各行不取整，仅合计取整）", q: 1, u: "项", unit: diff, fee: diff, basis: "取整", note: "" });
+  const toYuan = roundTo === "yuan";
+  const grand = toYuan ? Math.round(grandExact) : grandExact;
+  if (toYuan && grand !== grandExact) lines.push({ n: `总额取整到元（${grand > grandExact ? "进" : "舍"} ${Math.abs(grand - grandExact).toFixed(2)} 元）`, q: 1, u: "项", unit: settlementRound2(grand - grandExact), fee: settlementRound2(grand - grandExact), basis: "取整", note: "" });
+  const now = new Date().toISOString();
+  const me = (currentProfile && currentProfile.name) || (currentUser && currentUser.email) || "系统";
+  const side = settlementPartySide(p);
+  const d = new Date();
+  const no = "JS-" + d.getFullYear() + String(d.getMonth() + 1).padStart(2, "0") + String(d.getDate()).padStart(2, "0") + "-" + Date.now().toString(36).slice(-5).toUpperCase();
+  return {
+    v: 1, no, at: now, by: (currentProfile && currentProfile.id) || null, byName: me,
+    projectId: p.id || "", projectName: p.name || "", storeId: p.storeId || "",
+    storeName: (getStore(p.storeId) || {}).name || "",
+    pv: Number(ce.pv) || 0, estimateAt: ce.at || "",
+    lines, grandExact, rounding: toYuan ? "yuan" : "cent", grand,
+    status: "pending", issuerSide: side,
+    confirmedBy: SETTLEMENT_SIDES.includes(side) ? [{ side, name: me, at: now }] : [],
+    rejectedReason: "", history: [{ t: now, by: me, action: "生成并发起确认" }],
+  };
+}
+function settlementStatusText(s) {
+  if (!s) return "";
+  return s.status === "pending" ? "待确认" : s.status === "locked" ? "已锁定" : s.status === "rejected" ? "已退回" : "已作废";
+}
+function settlementSideName(side) { return side === "store" ? "门店" : side === "engineering" ? "工程部" : "总经理"; }
+/* 当前用户能否发起/重新生成结算单：必须是本单的一方（门店/工程部）或总经理 */
+function canIssueSettlement(p) { return !!p && settlementPartySide(p) !== ""; }
+/* 当前用户能否确认：待确认状态下，尚未确认的一方，或总经理（直接锁定） */
+function settlementCanConfirm(p, s) {
+  if (!s || s.status !== "pending") return false;
+  if (typeof isManager === "function" && isManager()) return true;
+  const side = settlementPartySide(p);
+  return SETTLEMENT_SIDES.includes(side) && !(s.confirmedBy || []).some((c) => c.side === side);
+}
+function settlementConfirmText(s) {
+  return (s && s.confirmedBy || []).map((c) => `${settlementSideName(c.side)} ${c.name}（${fmtDateTime(c.at)}）`).join("；");
+}
+async function saveSettlementSheet(pid, sheet) {
+  const ok = await repo.patchProject(pid, { settlementSheet: sheet });
+  if (ok === false) { toast("结算单保存失败，请刷新后重试"); return false; }
+  const p = getProject(pid);
+  if (p) p.settlementSheet = sheet;
+  return true;
+}
+/* 生成并发起确认 */
+async function issueSettlement(pid, roundTo) {
+  const p = getProject(pid);
+  if (!p || !canIssueSettlement(p)) { toast("只有本单的门店、工程部或总经理可以生成结算单"); return; }
+  const sheet = buildSettlementSheet(p, roundTo);
+  if (!sheet) { toast("该项目还没有测算快照，请先点「重新测算」"); return; }
+  if (!(await saveSettlementSheet(pid, sheet))) return;
+  dispatchRescheduleNotice(p.storeId, "engineering", `结算单待确认：${p.name}`, `${sheet.byName} 生成了「${p.name}」的结算单 ${sheet.no}，金额 ${fmtEstMoney(sheet.grand)}，请确认。`, p.id);
+  logOperation("PROJECT_EDIT", p.name, `ID: ${pid}, 生成结算单 ${sheet.no}，金额 ${sheet.grand}，价格版本 v${sheet.pv}`);
+  renderEstimateCard();
+  openSettlementSheet(pid);
+  toast("结算单已生成，等待对方确认");
+}
+/* 确认：双方都确认后锁定 */
+async function confirmSettlement(pid) {
+  const p = getProject(pid);
+  const s = p && p.settlementSheet;
+  if (!p || !settlementCanConfirm(p, s)) { toast("当前无需你确认"); return; }
+  if (!(await confirmDialog("确认后结算单金额与明细以本单为准。确定确认？", "确认结算单"))) return;
+  const me = (currentProfile && currentProfile.name) || (currentUser && currentUser.email) || "系统";
+  const now = new Date().toISOString();
+  const isMgr = typeof isManager === "function" && isManager();
+  const side = isMgr ? "" : settlementPartySide(p);
+  const confirmedBy = [...(s.confirmedBy || [])];
+  if (!isMgr) confirmedBy.push({ side, name: me, at: now });
+  const both = SETTLEMENT_SIDES.every((x) => confirmedBy.some((c) => c.side === x));
+  const locked = isMgr || both;
+  const next = { ...s, confirmedBy, status: locked ? "locked" : "pending", lockedAt: locked ? now : (s.lockedAt || ""),
+    history: [...(s.history || []), { t: now, by: me, action: locked ? (isMgr ? "总经理确认并锁定" : "确认，双方确认完毕，已锁定") : "确认" }] };
+  if (!(await saveSettlementSheet(pid, next))) return;
+  if (locked) dispatchRescheduleNotice(p.storeId, "engineering", `结算单已锁定：${p.name}`, `「${p.name}」的结算单 ${s.no} 双方确认完毕，金额 ${fmtEstMoney(next.grand)}。`, p.id);
+  logOperation("PROJECT_EDIT", p.name, `ID: ${pid}, 结算单 ${s.no}：${me} 确认${locked ? "并锁定" : ""}`);
+  renderEstimateCard();
+  openSettlementSheet(pid);
+  toast(locked ? "结算单已锁定" : "已确认，等待对方确认");
+}
+/* 退回：对方有异议时退回，发起方可修改后重新生成 */
+async function rejectSettlement(pid) {
+  const p = getProject(pid);
+  const s = p && p.settlementSheet;
+  if (!p || !settlementCanConfirm(p, s)) { toast("当前无需你处理"); return; }
+  const reason = (typeof prompt === "function") ? prompt("请填写退回原因（对方可见）") : null;
+  if (reason === null) return;
+  const me = (currentProfile && currentProfile.name) || (currentUser && currentUser.email) || "系统";
+  const now = new Date().toISOString();
+  const next = { ...s, status: "rejected", rejectedReason: String(reason || "").slice(0, 200), history: [...(s.history || []), { t: now, by: me, action: "退回" + (reason ? "：" + String(reason).slice(0, 200) : "") }] };
+  if (!(await saveSettlementSheet(pid, next))) return;
+  dispatchRescheduleNotice(p.storeId, s.issuerSide === "store" ? "engineering" : "store", `结算单被退回：${p.name}`, `${me} 退回了「${p.name}」的结算单 ${s.no}${reason ? "，原因：" + String(reason).slice(0, 200) : ""}。`, p.id);
+  logOperation("PROJECT_EDIT", p.name, `ID: ${pid}, 结算单 ${s.no} 被 ${me} 退回`);
+  renderEstimateCard();
+  openSettlementSheet(pid);
+  toast("结算单已退回");
+}
+/* 作废已锁定的结算单（仅总经理）：作废后可重新生成 */
+async function voidSettlement(pid) {
+  const p = getProject(pid);
+  const s = p && p.settlementSheet;
+  if (!p || !s || s.status !== "locked") return;
+  if (!(typeof isManager === "function" && isManager())) { toast("只有总经理可以作废已锁定的结算单"); return; }
+  if (!(await confirmDialog("作废后该结算单不再有效，可重新生成。确定作废？", "作废结算单"))) return;
+  const me = (currentProfile && currentProfile.name) || (currentUser && currentUser.email) || "系统";
+  const now = new Date().toISOString();
+  const next = { ...s, status: "void", history: [...(s.history || []), { t: now, by: me, action: "作废" }] };
+  if (!(await saveSettlementSheet(pid, next))) return;
+  logOperation("PROJECT_EDIT", p.name, `ID: ${pid}, 结算单 ${s.no} 被 ${me} 作废`);
+  renderEstimateCard();
+  openSettlementSheet(pid);
+  toast("结算单已作废");
+}
+/* 结算单文本（复制/粘贴给对方） */
+function settlementSheetText(s) {
+  const L = [`【施工结算单】${s.no}`, `项目：${s.projectName}`, s.storeName ? `门店：${s.storeName}` : "",
+    `生成：${s.byName} ${fmtDateTime(s.at)}`, `价格版本：${Number(s.pv) > 0 ? "v" + s.pv : "内置默认价"}`,
+    `状态：${settlementStatusText(s)}${s.confirmedBy && s.confirmedBy.length ? "（" + settlementConfirmText(s) + "）" : ""}`, "—".repeat(24)];
+  (s.lines || []).forEach((x) => {
+    L.push(`${x.n}  ${x.q}${x.u} × ${x.unit.toFixed(2)}  =  ${fmtEstMoney(x.fee)}  〔${x.basis}〕${x.note ? "  " + x.note : ""}`);
+  });
+  L.push("—".repeat(24), `合计：${fmtEstMoney(s.grand)}${s.rounding === "yuan" ? "（取整到元）" : "（各行不取整，仅合计取整到分）"}`);
+  return L.filter((x) => x !== "").join("\n");
+}
+function openSettlementSheet(pid) {
+  const p = getProject(pid);
+  if (!p) { toast("未定位到项目"); return; }
+  const s = p.settlementSheet;
+  const ce = costEstimateOf(p);
+  const active = s && s.status !== "void";
+  if (!active) {
+    if (!canIssueSettlement(p)) { toast("只有本单的门店、工程部或总经理可以生成结算单"); return; }
+    if (!ce || !ce.rows || !ce.rows.length) { toast("该项目还没有测算快照，请先点「重新测算」"); return; }
+    modal.open("生成结算单", `
+      <div class="hint" style="line-height:1.8;">
+        将按项目当前的测算快照生成结算单（${esc((ce.at || "").slice(0, 16).replace("T", " "))} · ${Number(ce.pv) > 0 ? "价格版本 v" + ce.pv : "内置默认价"}），合计 <b>${fmtEstMoney(ce.grand)}</b>。<br>
+        逐行列明数量、单价、金额和计价依据；行金额不取整，仅合计取整。生成后发给对方确认，双方确认后锁定。
+      </div>
+      <div class="form-row"><label>合计取整方式</label>
+        <select class="input" id="settleRoundTo">
+          <option value="cent">取整到分（${fmtEstMoney(ce.grand)}）</option>
+          <option value="yuan">取整到元（${fmtEstMoney(Math.round(ce.grand))}）</option>
+        </select>
+      </div>
+      ${s ? `<div class="hint">上一张结算单 ${esc(s.no)} 已${esc(settlementStatusText(s))}${s.history && s.history.length ? "，记录：" + esc(s.history[s.history.length - 1].action) : ""}。</div>` : ""}
+      <div class="form-actions">
+        <button class="btn" onclick="modal.close()">取消</button>
+        <button class="btn primary" onclick="issueSettlementWithChoice('${esc(pid)}')">生成并发起确认</button>
+      </div>`, { hideFooter: true, wide: true, titleHtml: "结算单" });
+    return;
+  }
+  const canConfirm = settlementCanConfirm(p, s);
+  const stale = ce && ce.at && s.estimateAt && new Date(ce.at).getTime() > new Date(s.estimateAt).getTime() + 60000;
+  const lineHtml = (s.lines || []).map((x) => `<tr><td>${esc(x.n)}</td><td class="num">${x.q}${esc(x.u)}</td><td class="num">${x.unit.toFixed(2)}</td><td class="num">${fmtEstMoney(x.fee)}</td><td>${esc(x.basis)}</td></tr>`).join("");
+  const footer = s.status === "pending"
+    ? `${canConfirm ? `<button class="btn" onclick="rejectSettlement('${esc(pid)}')">退回</button><button class="btn primary" onclick="confirmSettlement('${esc(pid)}')">${typeof isManager === "function" && isManager() ? "确认并锁定" : "确认结算单"}</button>` : ""}`
+    : (s.status === "locked" && typeof isManager === "function" && isManager() ? `<button class="btn" onclick="voidSettlement('${esc(pid)}')">作废</button>` : "");
+  modal.open("结算单 " + s.no, `
+    <div class="settle-meta">
+      <div><span>项目</span><b>${esc(s.projectName)}</b></div>
+      <div><span>门店</span><b>${esc(s.storeName || "—")}</b></div>
+      <div><span>价格版本</span><b>${Number(s.pv) > 0 ? "v" + s.pv : "内置默认价"}</b></div>
+      <div><span>状态</span><b class="settle-status is-${esc(s.status)}">${esc(settlementStatusText(s))}</b></div>
+      <div><span>发起</span><b>${esc(s.byName)} ${esc(fmtDateTime(s.at))}</b></div>
+      ${s.confirmedBy && s.confirmedBy.length ? `<div><span>确认</span><b>${esc(settlementConfirmText(s))}</b></div>` : ""}
+      ${s.status === "pending" && !(s.confirmedBy || []).length ? `<div><span>发起方</span><b>${esc(settlementSideName(s.issuerSide))}</b></div>` : ""}
+      ${s.rejectedReason ? `<div><span>退回原因</span><b>${esc(s.rejectedReason)}</b></div>` : ""}
+    </div>
+    ${stale ? `<div class="hint" style="color:#b45309;">测算在结算单生成之后有更新，本结算单仍按生成时的金额为准。</div>` : ""}
+    <div class="settle-table-wrap"><table class="settle-table">
+      <thead><tr><th>项目</th><th class="num">数量</th><th class="num">单价（元）</th><th class="num">金额</th><th>计价依据</th></tr></thead>
+      <tbody>${lineHtml}</tbody>
+    </table></div>
+    <div class="settle-total"><span>合计</span><b>${fmtEstMoney(s.grand)}</b><em>${s.rounding === "yuan" ? "取整到元" : "各行不取整，仅合计取整到分"}</em></div>
+    <div class="hint" style="margin-top:8px;">计价依据：协议价 = 门店与工程部约定单价；工时定额 = 工时 × 工种单价；包干 / 材料 / 设备 / 里程按清单行计价。</div>
+    <div class="form-actions">
+      <button class="btn" onclick="modal.close()">关闭</button>
+      <button class="btn outline" onclick="copyText(settlementSheetText(getProject('${esc(pid)}').settlementSheet), () => toast('结算单已复制'))">复制结算单</button>
+      ${footer}
+    </div>`, { hideFooter: true, wide: true, titleHtml: "结算单" });
+}
+/* 生成弹窗：按所选取整方式生成 */
+function issueSettlementWithChoice(pid) {
+  const sel = document.getElementById("settleRoundTo");
+  const v = (sel && sel.value) || "cent";
+  modal.close();
+  issueSettlement(pid, v);
+}
+
+/* 给对方侧店长发站内通知（fire-and-forget，非云端模式静默跳过） */
+function dispatchRescheduleNotice(storeId, toSide, title, body, projectId) {
+  if (MODE !== "cloud" || !cloudConfigured() || !storeId) return;
+  const targetStoreId = toSide === "engineering" ? ENGINEERING_STORE_ID : storeId;
+  const me = currentUser && currentUser.id;
+  const targets = (cache.accounts || []).filter((a) => a.role === ROLE.STORE && a.storeId === targetStoreId && a.id && a.id !== me);
+  if (!targets.length) return;
+  const senderId = me || null;
+  const senderName = (currentProfile && currentProfile.name) || (currentUser && currentUser.email) || "系统";
+  const rows = targets.map((t) => ({
+    id: uid(), sender_id: senderId, sender_name: senderName,
+    recipient_user_id: t.id, recipient_label: t.name || t.email || "",
+    title, body, type: "project_update", ref_type: "project", ref_id: projectId || null,
+    created_at: new Date().toISOString(),
+  }));
+  sb.from("notifications").insert(rows)
+    .then(({ error }) => { if (error) console.warn("[reschedule] 派发改期通知失败：", error.message); })
+    .catch((e) => console.warn("[reschedule] 派发改期通知异常：", e));
+}
+/* 改期申请弹窗：双方均可见申请详情；对方侧/总经理可同意或拒绝，发起人可撤回 */
+function showRescheduleRequestModal(id) {
+  const p = getProject(id);
+  if (!p) return;
+  const r = pendingReschedule(p) || p.rescheduleRequest;
+  if (!r) return;
+  const segText = (r.newSegments && r.newSegments.length > 1)
+    ? r.newSegments.map((s) => `${s.date} ${s.start}~${s.end}`).join("；")
+    : "";
+  const hoursChanged = r.newEstimatedHours != null && Number(r.newEstimatedHours) !== Number(p.estimatedHours);
+  const cntChanged = r.newWorkerCount != null && Number(r.newWorkerCount) !== Number(p.workerCount);
+  const canResolve = canResolveReschedule(p);
+  const canWithdraw = canWithdrawReschedule(p);
+  const statusText = r.status === "pending" ? "· <b>待对方确认</b>"
+    : ` · 状态：<b>${r.status === "approved" ? "已同意" : r.status === "rejected" ? "已拒绝" : "已撤回"}</b>${r.resolvedByName ? `（处理人：${esc(r.resolvedByName)}）` : ""}`;
+  const content = `
+    <div class="reschedule-info">
+      <div class="reschedule-info__meta" style="margin-bottom:10px;">
+        <span class="reschedule-info__meta-dot"></span>
+        ${esc(rescheduleSideLabel(r.requestedBySide))}「${esc(r.requestedByName || "未知")}」于 ${esc(fmtDateTime(r.requestedAt))} 提交改期申请${statusText}
+      </div>
+      <div class="reschedule-info__item reschedule-info__item--old">
+        <span class="reschedule-info__label">现预约时间</span>
+        <span class="reschedule-info__time reschedule-info__time--old">${esc(fmtDateTime(r.oldTime) || "无")}</span>
+      </div>
+      <div class="reschedule-info__arrow">↓</div>
+      <div class="reschedule-info__item reschedule-info__item--new">
+        <span class="reschedule-info__label">申请改为</span>
+        <span class="reschedule-info__time reschedule-info__time--new">${esc(fmtDateTime(r.newTime) || "无")}${r.newEnd ? ` ~ ${esc(fmtDateTime(r.newEnd))}` : ""}</span>
+      </div>
+      ${segText ? `<div class="reschedule-info__meta" style="margin-top:8px;">跨天分段：${esc(segText)}</div>` : ""}
+      ${hoursChanged || cntChanged ? `<div class="reschedule-info__meta" style="margin-top:6px;">${hoursChanged ? `预计总工时 → ${r.newEstimatedHours} 人·小时` : ""}${hoursChanged && cntChanged ? "；" : ""}${cntChanged ? `施工人数 → ${r.newWorkerCount} 人` : ""}</div>` : ""}
+      ${r.reason ? `<div class="reschedule-info__meta" style="margin-top:6px;">改期原因：${esc(r.reason)}</div>` : ""}
+      ${r.responseNote ? `<div class="reschedule-info__meta" style="margin-top:6px;">处理说明：${esc(r.responseNote)}</div>` : ""}
+      ${r.status === "pending" ? `<div class="hint" style="margin-top:10px;color:var(--muted);">${canResolve ? "同意后立即生效，并按新日期自动重判加急档位（原「已同意」作废）。" : "等待对方确认后才生效；确认前预约时间保持不变。"}</div>` : ""}
+      ${r.status === "pending" && canResolve ? `<div class="form-actions" style="margin-top:12px;"><button class="btn" onclick="modal.close()">关闭</button><button class="btn" onclick="resolveRescheduleRequest('${esc(id)}', false)">拒绝</button><button class="btn primary" onclick="resolveRescheduleRequest('${esc(id)}', true)">同意改期</button></div>` : ""}
+      ${r.status === "pending" && !canResolve && canWithdraw ? `<div class="form-actions" style="margin-top:12px;"><button class="btn" onclick="modal.close()">关闭</button><button class="btn" onclick="withdrawRescheduleRequest('${esc(id)}')">撤回申请</button></div>` : ""}
+      ${r.status !== "pending" ? `<div class="form-actions" style="margin-top:12px;"><button class="btn" onclick="modal.close()">关闭</button></div>` : ""}
+    </div>`;
+  modal.open("改期申请", content, { titleHtml: svgCal(18) + " 改期申请" });
+}
+/* 同意/拒绝改期申请：同意时才真正写入新预约时间（含工时/人数/分段） */
+async function resolveRescheduleRequest(id, approve) {
+  const p = getProject(id);
+  const r = pendingReschedule(p);
+  if (!p || !r) return;
+  if (!canResolveReschedule(p)) { toast("只有对方侧或总经理可处理该改期申请"); return; }
+  const resolverName = (currentProfile && currentProfile.name) || (currentUser && currentUser.email) || "系统";
+  const now = new Date().toISOString();
+  if (!approve) {
+    if (!(await confirmDialog("确定拒绝该改期申请吗？预约时间将保持不变，发起方会收到通知。", "拒绝改期"))) return;
+    const ok = await repo.patchProject(id, { rescheduleRequest: { ...r, status: "rejected", resolvedAt: now, resolvedByName: resolverName, responseNote: "对方拒绝" } });
+    if (!ok) { toast("保存失败，请重试"); return; }
+    dispatchRescheduleNotice(p.storeId, r.requestedBySide, `改期申请被拒绝：${p.name}`, `${resolverName} 拒绝了将「${p.name}」改期到 ${fmtDateTime(r.newTime)} 的申请，现预约时间不变。`, p.id);
+    modal.close(); renderAll(); toast("已拒绝改期申请");
+    return;
+  }
+  if (!(await confirmDialog(`同意后预约时间将立即改为 ${fmtDateTime(r.newTime)}${r.newEnd ? " ~ " + fmtDateTime(r.newEnd) : ""}，并通知发起方。确定同意？`, "同意改期"))) return;
+  const dateChanged = dateKey(new Date(r.newTime)) !== dateKey(new Date(p.appointmentTime || r.newTime));
+  const patch = {
+    appointmentTime: r.newTime,
+    endTime: r.newEnd || p.endTime,
+    estimatedHours: r.newEstimatedHours != null ? r.newEstimatedHours : p.estimatedHours,
+    workerCount: r.newWorkerCount != null ? r.newWorkerCount : p.workerCount,
+    workSegments: r.newSegments && r.newSegments.length ? r.newSegments : p.workSegments,
+    originalAppointmentTime: p.originalAppointmentTime || p.appointmentTime,
+    scheduleHistory: [
+      ...(p.scheduleHistory || []),
+      { original_time: p.appointmentTime, changed_at: now, reason: `改期申请通过（${rescheduleSideLabel(r.requestedBySide)} ${r.requestedByName} 发起）`, changed_by: resolverName },
+    ],
+    rescheduleRequest: { ...r, status: "approved", resolvedAt: now, resolvedByName: resolverName },
+  };
+  // 加急档位按新日期重判：仅工程部/总经理确认时写入（门店账号写 booking_adj 会被数据库触发器拦截）；
+  // 门店确认时档位保持原值，工程部稍后可在「预约结算」中按新日期调整。
+  if (dateChanged && isEngineeringDept()) {
+    patch.bookingAdj = { ...(p.bookingAdj || {}), level: bookingLevelForDate(dateKey(new Date(r.newTime))), approved: false };
+  }
+  const ok = await repo.patchProject(id, patch);
+  if (!ok) { toast("保存失败，请重试"); return; }
+  dispatchRescheduleNotice(p.storeId, r.requestedBySide, `改期申请已同意：${p.name}`, `${resolverName} 已同意将「${p.name}」改期到 ${fmtDateTime(r.newTime)}${dateChanged && !isEngineeringDept() ? "。加急档位未重判，如涉及加急费用请在预约结算中确认。" : "。"}`, p.id);
+  modal.close(); renderAll(); toast("已同意改期，新预约时间生效");
+}
+/* 发起人撤回待确认申请：预约时间不变 */
+async function withdrawRescheduleRequest(id) {
+  const p = getProject(id);
+  const r = pendingReschedule(p);
+  if (!p || !r) return;
+  if (!canWithdrawReschedule(p)) { toast("只有发起人或总经理可撤回"); return; }
+  if (!(await confirmDialog("确定撤回该改期申请吗？预约时间保持不变。", "撤回申请"))) return;
+  const ok = await repo.patchProject(id, { rescheduleRequest: { ...r, status: "withdrawn", resolvedAt: new Date().toISOString() } });
+  if (!ok) { toast("保存失败，请重试"); return; }
+  renderAll(); toast("已撤回改期申请");
+}
+
 /* 快速修改项目预约时间（总工时/人数保存时自动派生） */
 function workerCountOptions(p) {
   const assigned = (p.assignedWorkerIds && p.assignedWorkerIds.length) || 0;
@@ -13560,6 +14663,7 @@ function quickEditProjectTimeForm(p = {}) {
       <div class="appt-day1-row" style="display:flex;align-items:center;gap:6px;width:100%;">
         <input class="input" type="date" id="pDate" value="${dateKey(startDate)}" min="${todayStr()}" onchange="onDateChange()" style="flex:1;" />
       </div>
+      <div id="pBookingFeeHint" class="booking-fee-hint" style="display:none;"></div>
     </div>
     <div class="form-row">
       <label>施工时间段</label>
@@ -13605,6 +14709,7 @@ function quickEditProjectTimeForm(p = {}) {
         </div>
       </div>
     </div>
+    ${!apptDisabled ? `<div class="form-row"><label>改期原因（随申请发给对方确认）</label><input class="input" type="text" id="pRescheduleReason" maxlength="100" placeholder="如：客户要求挪到周五上午" /></div>` : ""}
     <div class="form-actions">
       <button class="btn" onclick="modal.close()">取消</button>
       <button class="btn primary" onclick="saveQuickEditProjectTime('${p.id || ""}')">保存</button>
@@ -13623,7 +14728,7 @@ function quickEditProjectTime(id) {
     return;
   }
   modal.open("快速修改施工安排", quickEditProjectTimeForm(p));
-  setTimeout(() => { updateSpanHint(); refreshProjectQuickTimeMin(); refreshSegTargetMark(); }, 100);
+  setTimeout(() => { updateSpanHint(); refreshProjectQuickTimeMin(); refreshSegTargetMark(); updateBookingFeeHint(); }, 100);
 }
 
 async function saveQuickEditProjectTime(id) {
@@ -13724,6 +14829,43 @@ async function saveQuickEditProjectTime(id) {
     }
   }
 
+  // 改期双向确认（2026-12-18）：非总经理改期需对方确认后才生效。
+  // 时间/分段/工时/人数真变更时转为「改期申请」，原预约时间保持不变，对方同意后才写入新值。
+  const _resTimeChanged = payload.appointmentTime !== p.appointmentTime || payload.endTime !== p.endTime
+    || JSON.stringify(payload.workSegments || null) !== JSON.stringify(p.workSegments || null);
+  const _resNeedsApproval = _resTimeChanged && !isManager();
+  if (_resNeedsApproval && pendingReschedule(p)) {
+    toast("已有一笔改期申请待对方确认（卡片「📅 待确认改期」可查看），确认前不能再改期；可先撤回再重新提交");
+    return;
+  }
+  if (_resNeedsApproval) {
+    const _reasonEl = document.getElementById("pRescheduleReason");
+    const _reason = _reasonEl ? (_reasonEl.value || "").trim() : "";
+    payload.rescheduleRequest = buildRescheduleRequest(p, {
+      newTime: payload.appointmentTime, newEnd: payload.endTime,
+      newEstimatedHours: payload.estimatedHours, newWorkerCount: payload.workerCount,
+      newSegments: payload.workSegments || null,
+    }, _reason || "快速修改预约时间");
+    // 申请模式下不写任何新值，只挂申请对象
+    payload.appointmentTime = p.appointmentTime;
+    payload.endTime = p.endTime;
+    payload.workSegments = p.workSegments;
+    payload.estimatedHours = p.estimatedHours;
+    payload.workerCount = p.workerCount;
+    payload.bookingAdj = p.bookingAdj; // 时间未变，不重判加急档位
+  }
+
+  // 改期自动重判加急档位（2026-12-18）：预约【日期】真变更时按新日期重判 bookingAdj.level，
+  // approved 重置 false——原「已同意」是针对旧档位的，换档须店长重新同意；
+  // 延期天数/爽约免单/到场工时等字段一概保留，只改日期相关两字段，不碰金额链。
+  if (perm.editAppointment(p) && !payload.rescheduleRequest) {
+    const _newDate = (segPayload && segPayload.length) ? segPayload[0].date : null;
+    const _oldDate = p.appointmentTime ? dateKey(new Date(p.appointmentTime)) : null;
+    if (_newDate && _oldDate !== _newDate) {
+      payload.bookingAdj = { ...(p.bookingAdj || {}), level: bookingLevelForDate(_newDate), approved: false };
+    }
+  }
+
   // 改期留痕：预约时间真正变更时记录操作人
   if (p.appointmentTime !== payload.appointmentTime) {
     payload.scheduleHistory = [
@@ -13758,14 +14900,16 @@ async function saveQuickEditProjectTime(id) {
 
   modal.close();
   renderAll();
-  toast("已更新施工安排");
+  toast(payload.rescheduleRequest ? "改期申请已提交，待对方确认后生效" : "已更新施工安排");
 
   const changes = [];
   if (beforeQuick.appointmentTime !== payload.appointmentTime) changes.push(`预约时间: ${fmtDateTime(beforeQuick.appointmentTime) || "无"} -> ${fmtDateTime(payload.appointmentTime)}`);
   if (beforeQuick.endTime !== payload.endTime) changes.push(`结束时间: ${fmtDateTime(beforeQuick.endTime) || "无"} -> ${fmtDateTime(payload.endTime)}`);
   if (beforeQuick.estimatedHours !== payload.estimatedHours) changes.push(`预计工时: ${beforeQuick.estimatedHours || 0} -> ${payload.estimatedHours}`);
   if (beforeQuick.workerCount !== payload.workerCount) changes.push(`施工人数: ${beforeQuick.workerCount || 1} -> ${payload.workerCount}`);
-  if (changes.length > 0) {
+  if (payload.rescheduleRequest) {
+    logOperation("PROJECT_EDIT", p.name, `ID: ${id}, 提交改期申请: ${fmtDateTime(payload.rescheduleRequest.oldTime) || "无"} -> ${fmtDateTime(payload.rescheduleRequest.newTime)}，待对方确认`);
+  } else if (changes.length > 0) {
     logOperation("PROJECT_EDIT", p.name, `ID: ${id}, 变更: ${changes.join("; ")}`);
   }
 
@@ -13778,6 +14922,13 @@ async function saveQuickEditProjectTime(id) {
       try { await repo.loadAll(); } catch (e) { /* 补偿同步失败不阻断 */ }
       renderAll();
       return;
+    }
+    if (payload.rescheduleRequest) {
+      const _req = payload.rescheduleRequest;
+      dispatchRescheduleNotice(p.storeId, _req.requestedBySide === "engineering" ? "store" : "engineering",
+        `收到改期申请：${p.name}`,
+        `${_req.requestedByName} 申请将「${p.name}」从 ${fmtDateTime(_req.oldTime)} 改到 ${fmtDateTime(_req.newTime)}，请在项目卡片「📅 待确认改期」中处理。`,
+        p.id);
     }
     try {
       await repo.loadAll();
@@ -13902,6 +15053,21 @@ async function saveProject(id) {
     materialFeeNote,
     laborFee,
   };
+  // 方向性变更（2026-12-18）：新项目默认按项计件（工程量分配制）。只在新建（id 为空）
+  // 显式写 payMode；编辑已有项目不写此字段——saveProject 的 {...旧值,...project} 合并会
+  // 保留其原 payMode，老包活项目与已切 piece 的项目都不受影响（v429 铁律）。
+  if (!id) payload.payMode = PAY_MODE_PIECE;
+  // 预约档位自动判定（2026-12-18）：新建时按所选日期写入 bookingAdj.level（当天+20%/明天+10%/后天标准），
+  // approved 默认 false（不虚增费用，须店长在预约结算里同意才计入）。编辑已有项目时只在
+  // 店长从未设置过档位（无 bookingAdj）时回填，不覆盖店长手工设定；延期/免单/到场字段一概不动。
+  {
+    const _ex = id ? getProject(id) : null;
+    const _hasAdj = !!(id && _ex && _ex.bookingAdj && Object.keys(_ex.bookingAdj).length);
+    if (!_hasAdj) {
+      const _level = bookingLevelForDate(firstSeg.date);
+      payload.bookingAdj = { ...((_ex && _ex.bookingAdj) || {}), level: _level, approved: false };
+    }
+  }
 
   // 改期留痕：编辑已有项目时，把"改之前的预约时间"记为最初预约时间（已有则保留最初的）
   if (id) {
@@ -13985,6 +15151,33 @@ async function saveProject(id) {
     }
   }
 
+  // 改期双向确认（2026-12-18）：非总经理改期需对方确认后才生效（与 saveQuickEditProjectTime 同款逻辑）。
+  // 仅拦时间类字段（预约时间/结束时间/分段/工时/人数）；名称、客户、金额等其余字段照常立即保存。
+  if (id && preExisting) {
+    const _resTimeChanged = preExisting.appointmentTime !== payload.appointmentTime || preExisting.endTime !== payload.endTime
+      || JSON.stringify(payload.workSegments || null) !== JSON.stringify(preExisting.workSegments || null);
+    const _resNeedsApproval = _resTimeChanged && !isManager();
+    if (_resNeedsApproval && pendingReschedule(preExisting)) {
+      toast("已有一笔改期申请待对方确认（卡片「📅 待确认改期」可查看），确认前不能再改期；可先撤回再重新提交");
+      return;
+    }
+    if (_resNeedsApproval) {
+      payload.rescheduleRequest = buildRescheduleRequest(preExisting, {
+        newTime: payload.appointmentTime, newEnd: payload.endTime,
+        newEstimatedHours: payload.estimatedHours !== preExisting.estimatedHours ? payload.estimatedHours : null,
+        newWorkerCount: payload.workerCount !== preExisting.workerCount ? payload.workerCount : null,
+        newSegments: payload.workSegments || null,
+      }, "编辑项目改期申请");
+      // 申请模式下不写时间类新值，只挂申请对象；bookingAdj 不重判档位
+      payload.appointmentTime = preExisting.appointmentTime;
+      payload.endTime = preExisting.endTime;
+      payload.workSegments = preExisting.workSegments;
+      if (payload.estimatedHours !== preExisting.estimatedHours) payload.estimatedHours = preExisting.estimatedHours;
+      if (payload.workerCount !== preExisting.workerCount) payload.workerCount = preExisting.workerCount;
+      payload.bookingAdj = preExisting.bookingAdj || null;
+    }
+  }
+
   // 改期留痕：预约时间真正变更时记录操作人
   if (id && preExisting && preExisting.appointmentTime !== payload.appointmentTime) {
     payload.scheduleHistory = [
@@ -14037,7 +15230,7 @@ async function saveProject(id) {
   // 关闭弹窗并立即用本地缓存重绘：新值（含工程金额 / 工费 / 分成池）当下即显示
   modal.close();
   renderAll();
-  toast(`已保存，预计总工时 ${estimatedHours} 人·小时（时长 × 已分配人数）`);
+  toast(payload.rescheduleRequest ? "改期申请已提交，待对方确认后生效" : `已保存，预计总工时 ${estimatedHours} 人·小时（时长 × 已分配人数）`);
   // 弹窗已关闭（按钮随之销毁），释放锁
   window._savingProject = false;
 
@@ -14064,7 +15257,11 @@ async function saveProject(id) {
     if (oldWc !== newWc) changes.push(`施工内容: ${oldWc || "无"} -> ${newWc || "无"}`);
     if (existing.storeId !== payload.storeId) changes.push(`门店: ${storeName(existing.storeId) || "无"} -> ${storeName(payload.storeId) || "无"}`);
     const changeDetail = changes.length > 0 ? changes.join("; ") : "无字段变更";
-    logOperation("PROJECT_EDIT", name, `ID: ${id}, 变更: ${changeDetail}`);
+    if (payload.rescheduleRequest) {
+      logOperation("PROJECT_EDIT", name, `ID: ${id}, 提交改期申请: ${fmtDateTime(payload.rescheduleRequest.oldTime) || "无"} -> ${fmtDateTime(payload.rescheduleRequest.newTime)}，待对方确认`);
+    } else {
+      logOperation("PROJECT_EDIT", name, `ID: ${id}, 变更: ${changeDetail}`);
+    }
   } else if (!id) {
     logOperation("PROJECT_CREATE", name, `客户: ${payload.customer || "无"}, 电话: ${payload.phone || "无"}, 地址: ${payload.address || "无"}, 预约时间: ${fmtDateTime(payload.appointmentTime)}, 预计工时: ${payload.estimatedHours}小时, 施工人数: ${payload.workerCount}, 门店: ${storeName(payload.storeId) || "无"}`);
   }
@@ -14081,6 +15278,13 @@ async function saveProject(id) {
       return;
     }
     const savedId = saved.id || id;
+    if (payload.rescheduleRequest) {
+      const _req = payload.rescheduleRequest;
+      dispatchRescheduleNotice(payload.storeId || (preExisting && preExisting.storeId), _req.requestedBySide === "engineering" ? "store" : "engineering",
+        `收到改期申请：${name}`,
+        `${_req.requestedByName} 申请将「${name}」从 ${fmtDateTime(_req.oldTime)} 改到 ${fmtDateTime(_req.newTime)}，请在项目卡片「📅 待确认改期」中处理。`,
+        savedId);
+    }
     try {
       await uploadFormPhotos(savedId, stagedFormPhotos);
     } catch (e) {
@@ -15133,7 +16337,6 @@ function renderCommissionMultiDayPanel(p, da, opts) {
   const pool = da.pool;
   const infoHtml = isDetail ? `
     <div class="money-chain">
-      <span class="money-chain__tag">${esc(p.contractType || "包工")}</span>
       <span class="money-chain__step"><i>工程金额</i><b>¥${(Number(p.projectAmount) || 0).toFixed(2)}</b></span>
       <span class="money-chain__arrow">→</span>
       <span class="money-chain__step"><i>工费</i><b>¥${getLaborFee(p).toFixed(2)}</b></span>
@@ -15142,7 +16345,6 @@ function renderCommissionMultiDayPanel(p, da, opts) {
     </div>
     <div class="money-chain__note">跨天施工按天分池：每人默认按当日出勤工时占比分摊当天池，含已移除但当天在场的工人</div>` : `
     <div class="info-grid">
-      <div class="info-item"><div class="k">包活方式</div><div class="v">${esc(p.contractType || "包工")}</div></div>
       <div class="info-item"><div class="k">工程金额</div><div class="v">¥${(Number(p.projectAmount) || 0).toFixed(2)}</div></div>
       <div class="info-item"><div class="k">工费</div><div class="v">¥${getLaborFee(p).toFixed(2)}</div></div>
       <div class="info-item"><div class="k">工人分成池</div><div class="v" style="color:#16a34a;font-weight:600">¥${pool.toFixed(2)}</div></div>
@@ -15237,6 +16439,7 @@ function renderCommissionMultiDayPanel(p, da, opts) {
     : `<h3>💰 包活分成</h3>`;
   return `<div class="detail-block commission-panel" id="${isDetail ? "commissionPanelWrap" : ""}">
     ${headHtml}
+    ${isDetail ? payModeSwitcherHtml(p, canEdit) : ""}
     ${infoHtml}
     <div class="commission-days" data-total="${pool}">${dayRows}</div>
     ${isDetail ? "" : footHtml}
@@ -15553,6 +16756,255 @@ function collectCommissionDayInputs(rootSel, projMode, pool) {
   return { dayRatios: outRatios, dayAllocs, resetDays, error };
 }
 
+/* ============================================================
+ * 按项计件面板（2026-12-16）：与包活分成并存，payMode 切换。
+ *   工费全额按测算项拆，施工人逐项认领完成数量，同项多人按数量占比分，店长复核。
+ *   展示/编辑都走 resolvePieceAlloc 内核，与结算落库同源。
+ * ============================================================ */
+
+/* 结算方式切换条（仅店长可见）：包活分成 ⇄ 按项计件，两个方向都能切。
+   老包活面板与计件面板共用同一函数，避免只做了「切回来」漏了「切过去」。
+   每次切换都走 switchPayMode（带二次确认 + persistPiecePatch 持久化）。 */
+function payModeSwitcherHtml(p, canEdit) {
+  if (!p || !canEdit) return "";
+  const piece = isPieceMode(p);
+  return `<div class="piece-mode-switch" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:10px;">
+    <span style="font-size:11px;color:var(--muted);">结算方式</span>
+    <button type="button" class="btn small ${piece ? "outline" : "primary"}" ${piece ? `onclick="switchPayMode('${p.id}','labor')"` : "disabled"}>包活分成</button>
+    <button type="button" class="btn small ${piece ? "primary" : "outline"}" ${piece ? "disabled" : `onclick="switchPayMode('${p.id}','piece')"`}>按项计件</button>
+    <span class="hint" style="font-size:10.5px;color:var(--muted);margin-left:4px;">${piece ? "工费全额按认领的施工项分，无分成池" : "逐项认领，工费全额按施工项分（老分成数据保留）"}</span>
+  </div>`;
+}
+
+/* 项目卡片结算标签：包活→分成池¥X；按项计件→实分¥X（总额），一眼看出结算方式变了 */
+function cardSettlementChip(p) {
+  if (!p) return "";
+  if (isPieceMode(p)) {
+    const pr = resolvePieceAlloc(p);
+    const total = pr ? pr.total : 0;
+    // 还没认领任何施工项时显示 ¥0 会被误读成「白干/没钱」，改为「待认领」提示口径。
+    if (!(total > 0)) return `<span class="card-contract__pool is-pending"><i>按项计件</i><b>待认领</b></span>`;
+    return `<span class="card-contract__pool"><i>按项计件</i><b>¥${total.toFixed(0)}</b></span>`;
+  }
+  const pool = getCommissionPool(p);
+  return pool > 0 ? `<span class="card-contract__pool"><i>分成池</i><b>¥${pool.toFixed(0)}</b></span>` : "";
+}
+
+/* 当前用户能否认领本项目的施工项：本人是派工人员之一，或有分成编辑权（店长复核） */
+function canClaimItems(p) {
+  if (!p || isReviewed(p)) return false;
+  if (perm.editCommission(p)) return true;
+  const myId = currentProfile && currentProfile.id;
+  return !!(myId && (p.assignedWorkerIds || []).some((w) => String(w) === String(myId)));
+}
+
+/* 详情里的按项计件面板 */
+function renderPiecePanel(p) {
+  if (!p) return "";
+  const pr = resolvePieceAlloc(p);
+  const rows = pieceBillableRows(p);
+  const canEdit = perm.editCommission(p);
+  const canClaim = canClaimItems(p);
+  const myId = currentProfile && currentProfile.id;
+  const claimed = Array.isArray(p.itemClaims) ? p.itemClaims : [];
+
+  // 模式切换（仅店长）：包活分成 / 按项计件（复用共用切换条，两向都可切）
+  const switcher = payModeSwitcherHtml(p, canEdit)
+    || `<div class="hint" style="font-size:11px;color:var(--muted);margin-bottom:8px;">结算方式：按项计件（工费全额按认领施工项分，无分成池）</div>`;
+
+  if (!rows.length) {
+    return `<div class="detail-block"><h3>🧮 按项计件</h3>${switcher}
+      <div class="hint" style="padding:14px;background:var(--hover,#f8fafc);border-radius:8px;line-height:1.7;">
+        该项目还没有可计件的施工项。按项计件依赖「施工费测算」拆出的明细行（含金额、非材料）。<br>
+        请先在项目里点「🧮 施工费测算」生成测算快照，再回来认领施工项。
+      </div></div>`;
+  }
+
+  // 施工项清单：每项显示工钱 + 已认领的人与数量（来自 itemClaims）
+  const rowHtml = rows.map((r) => {
+    const cs = claimed.filter((c) => c && String(c.itemId) === r.itemId && (Number(c.qty) || 0) > 0);
+    const claimTxt = cs.length
+      ? cs.map((c) => {
+          const w = getWorker(c.workerId);
+          return esc((w && w.name) || c.workerId) + " " + (Number(c.qty) || 0) + (r.u || "");
+        }).join("、")
+      : `<span style="color:#dc2626;">未认领</span>`;
+    return `<div class="piece-row" style="display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px dashed var(--border);font-size:12px;">
+      <span style="flex:1;min-width:0;">${esc(r.n)}</span>
+      <span style="color:var(--muted);white-space:nowrap;">¥${r.fee.toFixed(2)}${r.q ? " / " + r.q + esc(r.u || "") : ""}</span>
+      <span style="flex:1.3;min-width:0;color:var(--muted);">${claimTxt}</span>
+    </div>`;
+  }).join("");
+
+  // 每人应得汇总
+  const itemHtml = pr.items.length
+    ? pr.items.map((it) => `<div class="piece-person" style="display:flex;align-items:center;gap:8px;padding:6px 0;font-size:12px;">
+        <span style="flex:1;">${esc(it.workerName)}</span>
+        <span style="color:var(--muted);">领 ${it.qtyTotal} · ${it.ratio}%</span>
+        <b style="color:#16a34a;min-width:70px;text-align:right;">¥${it.amount.toFixed(2)}</b>
+      </div>`).join("")
+    : `<div class="hint" style="color:#dc2626;">还没有人认领施工项，当前无可分工钱。</div>`;
+
+  const unclaimedHtml = pr.unclaimed.length
+    ? `<div class="piece-unclaimed hint" style="font-size:11px;color:#b45309;margin-top:8px;line-height:1.6;">
+        ⚠ 未认领：${pr.unclaimed.map((u) => esc(u.n)).join("、")}（合计 ¥${pr.unclaimed.reduce((s, u) => s + u.fee, 0).toFixed(2)}）。未认领项不参与分配，工钱暂不计入任何人。
+      </div>` : "";
+
+  const claimBtn = canClaim
+    ? `<button type="button" class="btn small primary" style="margin-top:10px;" onclick="openItemClaimForm('${p.id}')">✍️ ${canEdit ? "复核/调整认领" : "认领我干的施工项"}</button>`
+    : "";
+
+  return `<div class="detail-block piece-panel" data-pid="${p.id}">
+    <h3>🧮 按项计件</h3>
+    ${switcher}
+    <div class="piece-summary" style="display:flex;gap:16px;flex-wrap:wrap;padding:10px 12px;background:var(--hover,#f8fafc);border-radius:8px;margin-bottom:10px;font-size:12px;">
+      <span>工费总盘 <b>¥${pr.pool.toFixed(2)}</b></span>
+      <span>已认领项工钱 <b style="color:#16a34a;">¥${pr.claimedRowFee.toFixed(2)}</b></span>
+      <span>实分 <b>¥${pr.total.toFixed(2)}</b></span>
+    </div>
+    <div class="piece-section-t" style="font-weight:600;font-size:12px;margin-bottom:4px;">施工项与认领</div>
+    <div class="piece-rows">${rowHtml}</div>
+    ${unclaimedHtml}
+    <div class="piece-section-t" style="font-weight:600;font-size:12px;margin:12px 0 4px;">各人应得（实时）</div>
+    <div class="piece-persons">${itemHtml}</div>
+    ${claimBtn}
+  </div>`;
+}
+
+/* 详情结算面板按 payMode 分流 */
+function renderSettlementPanel(p) {
+  return isPieceMode(p) ? renderPiecePanel(p) : renderCommissionPanel(p);
+}
+
+/* 持久化计件字段（本地 saveLocal / 云端 patchProject 都写库），并同步刷新保持 version 一致。
+   optimisticApplyAndSync 只做本地乐观更新不写库，不能用于需要持久化的 itemClaims/payMode。 */
+async function persistPiecePatch(id, patch, msg) {
+  const p = getProject(id);
+  const before = p ? Object.fromEntries(Object.keys(patch).map((k) => [k, p[k]])) : null;
+  if (p) Object.assign(p, patch);            // 乐观显示
+  if (typeof renderAll === "function") renderAll();
+  let res = false;
+  try { res = (await repo.patchProject(id, patch)) !== false; } catch (e) { console.warn("[piece] 保存失败", e); }
+  if (!res && p && before) {
+    Object.assign(p, before);
+    if (typeof renderAll === "function") renderAll();
+    toast("保存失败，已恢复原数据");
+    return false;
+  }
+  if (typeof repo.loadAll === "function") {
+    try { await repo.loadAll(); } catch (e) { console.warn("[piece] 拉取失败", e); }
+    if (typeof renderAll === "function") renderAll();
+  }
+  if (msg) toast(msg);
+  return true;
+}
+
+/* 店长切换结算模式（含二次确认，防误切影响工资口径） */
+async function switchPayMode(id, mode) {
+  const p = getProject(id);
+  if (!p || !perm.editCommission(p)) { toast("仅店长可切换结算方式"); return; }
+  if (mode === p.payMode) return;
+  const isPiece = mode === PAY_MODE_PIECE;
+  const msg = isPiece
+    ? "切换到「按项计件」：工费将全额按各人认领的施工项分（不再÷2分成池）。\n老包活分成数据保留，切回即可恢复。确定切换吗？"
+    : "切换回「包活分成」：恢复原来的「工费÷2→按人比例」结算。\n按项计件的认领记录保留。确定切换吗？";
+  if (!confirm(msg)) return;
+  const res = await persistPiecePatch(id, { payMode: mode }, isPiece ? "已切到按项计件，可让施工人认领施工项" : "已切回包活分成");
+  return res;
+}
+
+/* 认领弹窗：施工人勾选自己干的项并填完成数量；店长可改所有人 */
+function openItemClaimForm(id) {
+  const p = getProject(id);
+  if (!p) return;
+  if (!canClaimItems(p)) { toast("你没有认领本项目施工项的权限"); return; }
+  const rows = pieceBillableRows(p);
+  if (!rows.length) { toast("该项目没有可认领的施工项，请先做施工费测算"); return; }
+  const canEdit = perm.editCommission(p);
+  const myId = currentProfile && currentProfile.id;
+  const existing = Array.isArray(p.itemClaims) ? p.itemClaims : [];
+
+  // 认领对象：店长可改全部派工人员；施工人只改自己
+  const targets = canEdit
+    ? (p.assignedWorkerIds || []).map((w) => getWorker(w)).filter(Boolean)
+    : (p.assignedWorkerIds || []).filter((w) => String(w) === String(myId)).map((w) => getWorker(w)).filter(Boolean);
+  if (!targets.length) { toast("该项目还没有派工人员，请先分配施工人员"); return; }
+
+  const qtyOf = (wid, iid) => {
+    const c = existing.find((x) => x && String(x.workerId) === String(wid) && String(x.itemId) === String(iid));
+    return c ? (Number(c.qty) || 0) : 0;
+  };
+  // 表格：行=施工项，列=人员，格=完成数量
+  const head = targets.map((w) => `<th style="padding:5px 4px;font-size:11px;">${esc(w.name)}</th>`).join("");
+  const body = rows.map((r) => {
+    const cells = targets.map((w) => `<td style="padding:4px;">
+      <input type="number" class="input claim-qty" min="0" ${Number(r.q) > 0 ? `max="${Number(r.q)}"` : ""} step="0.5" style="width:74px;text-align:right;"
+        data-wid="${w.id}" data-iid="${esc(r.itemId)}" value="${qtyOf(w.id, r.itemId) || ""}"
+        placeholder="0" title="${esc(r.n)} — ${esc(w.name)} 的完成数量${Number(r.q) > 0 ? `，总量上限 ${Number(r.q)}${r.u || ""}` : ""}" />
+    </td>`).join("");
+    return `<tr><td style="padding:5px 4px;font-size:12px;">${esc(r.n)}<div style="font-size:10px;color:var(--muted);">¥${r.fee.toFixed(2)}${r.q ? " / " + r.q + esc(r.u || "") : ""}</div></td>${cells}</tr>`;
+  }).join("");
+
+  const form = `<div class="item-claim-form">
+    <div class="hint" style="font-size:11.5px;color:var(--muted);line-height:1.6;margin-bottom:10px;">
+      在你会干的施工项下填<strong>完成数量</strong>。同一项有多人干时，按各自数量占比自动分该项工钱（如共10㎡：你6、另一人4 → 你拿该项60%）。留空=没干这项。
+      ${canEdit ? "<br><b style='color:#b45309;'>店长复核模式：可修改所有人的完成数量。</b>" : ""}
+    </div>
+    <div style="overflow:auto;max-height:46vh;">
+      <table style="width:100%;border-collapse:collapse;"><thead><tr><th style="text-align:left;padding:5px 4px;font-size:11px;">施工项</th>${head}</tr></thead><tbody>${body}</tbody></table>
+    </div>
+    <div id="claimPreview" style="margin-top:10px;padding:10px;background:var(--hover,#f8fafc);border-radius:8px;font-size:12px;line-height:1.8;"></div>
+  </div>`;
+
+  modal.open("认领施工项 · " + p.name, form, {
+    onOpen: () => {
+      const prev = document.getElementById("claimPreview");
+      const upd = () => {
+        if (!prev) return;
+        // 用临时 p 试算，实时预览各人应得
+        const qtyInputs = Array.from(document.querySelectorAll(".claim-qty"));
+        const claims = [];
+        qtyInputs.forEach((el) => {
+          const qty = Number(el.value) || 0;
+          if (qty > 0) claims.push({ itemId: el.dataset.iid, workerId: el.dataset.wid, qty });
+        });
+        const trial = Object.assign({}, p, { itemClaims: claims });
+        const pr = resolvePieceAlloc(trial);
+        prev.innerHTML = pr && pr.items.length
+          ? "<b>实时试算</b>：" + pr.items.map((it) => esc(it.workerName) + " ¥" + it.amount.toFixed(2)).join("　·　")
+            + "<br><span style='color:var(--muted);font-size:11px;'>实分 ¥" + pr.total.toFixed(2) + " / 工费总盘 ¥" + pr.pool.toFixed(2)
+            + (pr.unclaimed.length ? "；" + pr.unclaimed.length + " 项未认领不计" : "") + "</span>"
+          : "填写完成数量后这里实时显示各人应得工钱。";
+      };
+      document.querySelectorAll(".claim-qty").forEach((el) => el.addEventListener("input", upd));
+      upd();
+    },
+    onConfirm: async () => {
+      const qtyInputs = Array.from(document.querySelectorAll(".claim-qty"));
+      // 保留非本次可编辑人员的历史认领（店长全量可改；施工人只保其他人的）
+      let claims = [];
+      if (!canEdit && Array.isArray(p.itemClaims)) {
+        claims = p.itemClaims.filter((c) => !targets.some((w) => String(w.id) === String(c.workerId)));
+      }
+      qtyInputs.forEach((el) => {
+        const qty = Number(el.value) || 0;
+        if (qty > 0) claims.push({ itemId: el.dataset.iid, workerId: el.dataset.wid, qty });
+      });
+      const over = rows.map((r) => {
+        const total = claims.filter((c) => String(c.itemId) === String(r.itemId)).reduce((s, c) => s + (Number(c.qty) || 0), 0);
+        const limit = Number(r.q) || 0;
+        return limit > 0 && total > limit + 1e-9 ? { name: r.n, total, limit, unit: r.u || "" } : null;
+      }).filter(Boolean);
+      if (over.length) {
+        toast("保存失败：" + over.map((x) => `${x.name} 合计 ${x.total}${x.unit}，超过工程数量 ${x.limit}${x.unit}`).join("；"));
+        return false;
+      }
+      await persistPiecePatch(id, { itemClaims: claims }, canEdit ? "认领已复核保存，各人应得已按数量重算" : "你的认领已保存");
+      return true;
+    },
+  });
+}
+
 /* 包活分成分配面板（项目详情内，经理/店长可编辑，工人只读） */
 function renderCommissionPanel(p) {
   if (!p) return "";
@@ -15572,7 +17024,6 @@ function renderCommissionPanel(p) {
   const cdSum = Math.round((Number(p.materialFee) || 0) * 100) / 100;
   const infoGrid = `
     <div class="money-chain">
-      <span class="money-chain__tag">${esc(p.contractType || "包工")}</span>
       <span class="money-chain__step"><i>工程金额</i><b>¥${(Number(p.projectAmount) || 0).toFixed(2)}</b></span>
       <span class="money-chain__arrow">→</span>
       <span class="money-chain__step"><i>工费</i><b>¥${getLaborFee(p).toFixed(2)}</b></span>
@@ -15583,6 +17034,7 @@ function renderCommissionPanel(p) {
   if (!workers.length && !outsourcedNames.length && !alloc.items.length) {
     return `<div class="detail-block commission-panel">
       <h3>💰 包活分成</h3>
+      ${payModeSwitcherHtml(p, canEditCommission)}
       ${infoGrid}
       <p class="hint" style="margin:6px 0 0">尚未分配安装人员，分配人员后可设置分成。</p>
     </div>`;
@@ -15684,7 +17136,7 @@ function renderCommissionPanel(p) {
   const modeBtns = canEditCommission ? `
     <div class="commission-mode">
       <label class="radio-inline"><input type="radio" name="commMode" value="avg" ${mode === "avg" ? "checked" : ""} onchange="onCommissionModeChange('${p.id}','avg')"> 平均分配</label>
-      <label class="radio-inline"><input type="radio" name="commMode" value="hours" ${mode === "hours" ? "checked" : ""} onchange="onCommissionModeChange('${p.id}','hours')"> 按出勤工时</label>
+      <label class="radio-inline" style="display:none;" title="工时制已停用（历史项目仍按原口径结算）"><input type="radio" name="commMode" value="hours" ${mode === "hours" ? "checked" : ""} onchange="onCommissionModeChange('${p.id}','hours')"> 按出勤工时</label>
       <label class="radio-inline"><input type="radio" name="commMode" value="custom" ${mode === "custom" ? "checked" : ""} onchange="onCommissionModeChange('${p.id}','custom')"> 自定义比例</label>
       <label class="radio-inline"><input type="radio" name="commMode" value="custom_amount" ${mode === "custom_amount" ? "checked" : ""} onchange="onCommissionModeChange('${p.id}','custom_amount')"> 按金额分配</label>
     </div>` : "";
@@ -15697,6 +17149,7 @@ function renderCommissionPanel(p) {
       : `<p class="hint" style="margin:6px 0 0;color:#64748b;">工人分成 = 工费 ÷ 2，按上方方式分摊给已派工人${canEditCommission ? "" : "（仅经理/店长可调整）"}。</p>`);
   return `<div class="detail-block commission-panel" id="commissionPanelWrap">
     <div class="commission-head"><h3>💰 包活分成</h3>${canEditCommission ? `<button class="btn small primary comm-save-btn" id="commSaveBtn" onclick="saveCommissionAlloc('${p.id}')">💾 保存分成</button>` : ""}</div>
+    ${payModeSwitcherHtml(p, canEditCommission)}
     ${infoGrid}
     ${modeBtns}
     <div class="commission-list">${bar}${legendHead}${legend}${lockedLegend}</div>
@@ -15707,13 +17160,13 @@ function renderCommissionPanel(p) {
 /* ============ 维修 / 返工共用的「免费 / 计费」包活区块（2026-10-18） ============
    包活制下：维修单与返工预约不再统计工时计薪，改为「免费 / 计费」二选一——
    免费：¥0，工时仅作考勤记录，工人无包活分成；
-   计费：选包活方式（仅出人工费 / 包工包料）+ 填工程金额，工费÷2 为分成池，
+   计费：填工程金额，工费÷2 为分成池，
          参与人员均分（与项目包活分成同模型），计入提成统计。
+         2026-12-18：费用按工程量计算，不再区分包工/包工包料。
    前缀：维修单用 rp，返工预约用 rw，避免 DOM id 冲突。 */
 function repairPayBlockHtml(prefix, state) {
   const st = state || {};
   const paid = st.payType === "paid";
-  const ct = st.contractType === "包工包料" ? "包工包料" : "包工";
   const amt = st.projectAmount != null && st.projectAmount !== "" ? String(st.projectAmount) : "";
   const title = st.title || "收费方式";
   const freeLabel = st.freeLabel || "免费";
@@ -15733,11 +17186,7 @@ function repairPayBlockHtml(prefix, state) {
         <label class="radio-inline"><input type="radio" name="${prefix}PayType" value="paid" ${paid ? "checked" : ""} onchange="onRepairPayTypeChange('${prefix}')" /> ${esc(paidLabel)}</label>
       </div>
       <div id="${prefix}PayDetail" style="${paid ? "" : "display:none;"}">
-        <div class="repair-contract-radios" style="margin-bottom:8px;">
-          <label style="font-weight:500;margin:0;display:flex;align-items:center;gap:6px;"><span style="color:#16a34a;">📋</span> 包活方式</label>
-          <label class="radio-inline"><input type="radio" name="${prefix}ContractType" value="包工" ${ct === "包工" ? "checked" : ""} onchange="onRepairContractTypeChange('${prefix}')" /> 仅出人工费</label>
-          <label class="radio-inline"><input type="radio" name="${prefix}ContractType" value="包工包料" ${ct === "包工包料" ? "checked" : ""} onchange="onRepairContractTypeChange('${prefix}')" /> 包工包料</label>
-        </div>
+        <!-- 2026-12-18：费用按工程量计算，不再区分包工/包工包料——包活方式单选行移除，扣项恒显示 -->
         <div class="form-grid">
           <div class="form-row" style="margin:0;">
             <label><span style="color:#16a34a;">💵</span> 工程金额 *</label>
@@ -15778,11 +17227,10 @@ function onRepairPayTypeChange(prefix) {
 }
 
 function onRepairContractTypeChange(prefix) {
-  // 成本扣项为多行编辑器（含材料/现场成本/外协工钱），包工与包工包料均支持，恒显示，仅切换标题用语
-  const isMaterial = !!(document.querySelector(`input[name="${prefix}ContractType"]:checked`) && document.querySelector(`input[name="${prefix}ContractType"]:checked`).value === "包工包料");
+  // 2026-12-18：包活方式单选已移除（费用按工程量计，不再区分）；保留函数兜底旧调用点
   const row = document.getElementById(prefix + "MaterialFeeRow");
   const labelEl = row ? row.querySelector("#" + prefix + "MaterialFeeLabel") : null;
-  if (labelEl) labelEl.innerHTML = `<span style="color:#16a34a;">📦</span> ${isMaterial ? "材料费与成本扣项（多行）" : "现场成本与外协工钱（多行）"}`;
+  if (labelEl) labelEl.innerHTML = `<span style="color:#16a34a;">📦</span> 成本扣项（多行）`;
   updateRepairContractCalc(prefix);
 }
 
@@ -15794,8 +17242,6 @@ function updateRepairContractCalc(prefix) {
   const poolTxt = document.getElementById(prefix + "PoolTxt");
   const noteEl = document.getElementById(prefix + "PayNote");
   if (!amtEl || !laborTxt || !poolTxt) return;
-  const ctEl = document.querySelector(`input[name="${prefix}ContractType"]:checked`);
-  const isMaterial = ctEl && ctEl.value === "包工包料";
   const amt = Number(amtEl.value) || 0;
   const mat = costDeductionSum(prefix);
   const labor = Math.max(0, amt - mat);
@@ -15804,7 +17250,7 @@ function updateRepairContractCalc(prefix) {
   poolTxt.textContent = "¥" + (Math.round(labor / 2 * 100) / 100).toFixed(2);
   if (noteEl) {
     noteEl.textContent = amt > 0
-      ? (mat > 0 ? `（工程金额 ¥${amt.toFixed(2)} − 成本扣项 ¥${mat.toFixed(2)}）` : (isMaterial ? "（包工包料：未填材料费，工费=工程金额）" : "（包工：未填扣项，工费=工程金额）"))
+      ? (mat > 0 ? `（工程金额 ¥${amt.toFixed(2)} − 成本扣项 ¥${mat.toFixed(2)}）` : "（未填扣项，工费=工程金额）")
       : "（请填写工程金额）";
   }
 }
@@ -15817,8 +17263,8 @@ function readRepairPayBlock(prefix) {
   if (payType === "free") {
     return { payType: "free", contractType: "包工", projectAmount: 0, materialFee: 0, laborFee: 0, pool: 0, materialFeeNote: "", costDeductions: [] };
   }
-  const ctEl = document.querySelector(`input[name="${prefix}ContractType"]:checked`);
-  const contractType = ctEl && ctEl.value === "包工包料" ? "包工包料" : "包工";
+  // 2026-12-18：不再区分包活方式，计费统一按「包工」口径落库（保留字段兼容）
+  const contractType = "包工";
   const projectAmount = Math.round((Number(document.getElementById(prefix + "ProjectAmount").value) || 0) * 100) / 100;
   const cd = readCostDeductions(prefix);
   const materialFee = costDeductionSum(prefix);
@@ -15862,7 +17308,7 @@ function repairPaySummaryHtml(ro) {
   const labor = Number(ro.laborFee) || 0;
   const pool = Number(ro.commissionPool) || 0;
   const alloc = Array.isArray(ro.commissionAlloc) ? ro.commissionAlloc : [];
-  return `<div class="info-item"><div class="k">本单费用</div><div class="v" style="color:#16a34a;font-weight:600;">💵 额外收费 · ${esc(ro.contractType || "包工")}</div></div>
+  return `<div class="info-item"><div class="k">本单费用</div><div class="v" style="color:#16a34a;font-weight:600;">💵 额外收费</div></div>
     <div class="info-item"><div class="k">本单金额</div><div class="v">¥${amt.toFixed(2)}</div></div>
     <div class="info-item"><div class="k">工费</div><div class="v">¥${labor.toFixed(2)}</div></div>
     <div class="info-item"><div class="k">工人分成池</div><div class="v">¥${pool.toFixed(2)}${alloc.length ? `（${alloc.length} 人均分）` : ""}</div></div>${ro.materialFeeNote ? `<div class="info-item"><div class="k">扣项说明</div><div class="v">${esc(ro.materialFeeNote)}</div></div>` : ""}`;
@@ -15910,7 +17356,6 @@ function repairFeeBlockHtml(ro) {
     : "完工时按分成池自动均分";
   return `<div class="repair-fee">${head}
     <div class="money-chain">
-      <span class="money-chain__tag">${esc(ro.contractType || "包工")}</span>
       <span class="money-chain__step"><i>工程金额</i><b>¥${amt.toFixed(2)}</b></span>
       <span class="money-chain__arrow">→</span>
       <span class="money-chain__step"><i>工费</i><b>¥${labor.toFixed(2)}</b></span>
@@ -16010,7 +17455,6 @@ function renderCompleteCommission(p) {
   const outsourcedNames = (p.outsourcedWorkers || "").split(/[,，]/).map((n) => n.trim()).filter(Boolean);
   const infoGrid = `
     <div class="info-grid">
-      <div class="info-item"><div class="k">包活方式</div><div class="v">${esc(p.contractType || "包工")}</div></div>
       <div class="info-item"><div class="k">工程金额</div><div class="v">¥${(Number(p.projectAmount) || 0).toFixed(2)}</div></div>
       <div class="info-item"><div class="k">工费</div><div class="v">¥${getLaborFee(p).toFixed(2)}</div></div>
       <div class="info-item"><div class="k">工人分成池</div><div class="v" style="color:#16a34a;font-weight:600">¥${pool.toFixed(2)}</div></div>
@@ -16124,7 +17568,7 @@ function renderCompleteCommission(p) {
   const modeBtns = canEditCommission ? `
     <div class="commission-mode">
       <label class="radio-inline"><input type="radio" name="commModeC" value="avg" ${mode === "avg" ? "checked" : ""} onchange="onCompleteCommMode('${p.id}','avg')"> 平均分配</label>
-      <label class="radio-inline"><input type="radio" name="commModeC" value="hours" ${mode === "hours" ? "checked" : ""} onchange="onCompleteCommMode('${p.id}','hours')"> 按出勤工时</label>
+      <label class="radio-inline" style="display:none;" title="工时制已停用（历史项目仍按原口径结算）"><input type="radio" name="commModeC" value="hours" ${mode === "hours" ? "checked" : ""} onchange="onCompleteCommMode('${p.id}','hours')"> 按出勤工时</label>
       <label class="radio-inline"><input type="radio" name="commModeC" value="custom" ${mode === "custom" ? "checked" : ""} onchange="onCompleteCommMode('${p.id}','custom')"> 自定义比例</label>
       <label class="radio-inline"><input type="radio" name="commModeC" value="custom_amount" ${mode === "custom_amount" ? "checked" : ""} onchange="onCompleteCommMode('${p.id}','custom_amount')"> 按金额分配</label>
     </div>` : "";
@@ -17074,7 +18518,9 @@ function renderConstruction() {
         </div>`;
     })()}
 
-    ${renderCommissionPanel(p)}
+    ${bookingSettleBlockHtml(p)}
+
+    ${renderSettlementPanel(p)}
 
     ${(p.appointmentTime || p.startedAt || p.finishedAt || p.workSessions.length > 0 || p.pauseCount > 0 || p.reviewedAt || p.pauseHistory.length > 0 || p.delayHistory.length > 0 || (p.acceptance && p.acceptance.acceptedAt) || p.workerChangeHistory.length > 0 || p.actionLogs.length > 0 || p.cancelledAt) ? `
     <div class="detail-block">
@@ -17446,8 +18892,9 @@ function renderEstimateCard() {
       : (ageDays >= 7 ? `<div class="est-ref-stale">ℹ️ 快照 ${ageTxt}，仅供参考</div>` : "");
     const canFill = typeof perm.editContract === "function" && perm.editContract(p);
     card.innerHTML = `
-      <div class="est-ref-head"><h3>🧮 施工费测算参考 <span class="est-ref-time">${esc((ce.at || "").slice(0, 16).replace("T", " "))}</span></h3>
+      <div class="est-ref-head"><h3>🧮 施工费测算参考 <span class="est-ref-time">${esc((ce.at || "").slice(0, 16).replace("T", " "))} · ${esc(Number(ce.pv) > 0 ? "价格版本 v" + ce.pv : "内置默认价")}${ce.storeId ? " · " + esc((getStore(ce.storeId) || {}).name || "") : ""}</span></h3>
         <span class="est-ref-btns">
+          <button class="btn small outline" onclick="openSettlementSheet('${esc(currentProjectId || '')}')" title="生成逐项列明数量、单价、金额与计价依据的结算单，门店与工程部双方确认后锁定">${p && p.settlementSheet && p.settlementSheet.status !== "void" ? "查看结算单" : "生成结算单"}</button>
           ${canFill ? `<button class="btn small outline" onclick="estFillAmountFromEstimate('${esc(currentProjectId || '')}')">💰 按此填金额</button>` : ""}
           ${estCanManage() ? `<button class="btn small outline" onclick="estOpenAccuracy()" title="按已完工项目统计测算偏差，一键校准工时">🎯 校准建议</button>` : ""}
           <button class="btn small outline" onclick="estFromProjectDetail('${esc(currentProjectId || '')}')">重新测算</button>
@@ -17464,7 +18911,7 @@ function renderEstimateCard() {
       </div>
       ${accHtml}
       ${staleHtml}
-      <div class="est-ref-note">仅作结算参考，未计入工程金额与提成</div>`;
+      <div class="est-ref-note">按价格版本计价，行金额不取整、仅合计取整到分。仅作结算参考，未计入工程金额与提成</div>`;
   }
   box.appendChild(card);
 }
@@ -17699,6 +19146,13 @@ async function estFromProjectDetail(pid) {
     items: getWorkItems(p),
     onInsert: async ({ snapshot, workNames, result }) => {
       const cur = getProject(pid);
+      // 价格版本变化提示（2026-12-18）：项目已有快照且是按旧版价格算的，重算会按当前价格重新计价
+      const oldCe = cur ? (typeof costEstimateObject === "function" ? costEstimateObject(cur.costEstimate) : cur.costEstimate) : null;
+      if (oldCe && oldCe.rows && oldCe.rows.length && Number(oldCe.pv) !== Number(snapshot.pv)) {
+        const oldTxt = Number(oldCe.pv) > 0 ? "v" + oldCe.pv : "内置默认价";
+        const newTxt = Number(snapshot.pv) > 0 ? "v" + snapshot.pv : "内置默认价";
+        if (!confirm(`项目已有一份按价格版本 ${oldTxt} 算的测算（合计 ${fmtEstMoney(oldCe.grand)}）。\n\n继续将按当前价格版本 ${newTxt} 重新计价（合计 ${fmtEstMoney(snapshot.grand)}）并覆盖旧快照。\n已确认的结算单不受影响。仍要覆盖吗？`)) return;
+      }
       const canEditBasic = !cur || (typeof perm.editProject !== "function" || perm.editProject(cur));
       snapshot.items = canEditBasic
         ? mergeEstimateRowsIntoItems(snapshot.items || getWorkItems(cur), result && result.rows)
@@ -19182,6 +20636,13 @@ function delayProject(id) {
       <label><span style="color:#f59e0b;">📝</span> 延期原因</label>
       <textarea id="delayReason" rows="2" class="input" placeholder="请输入延期原因..."></textarea>
     </div>
+    ${typeof isEngineeringDept === "function" && isEngineeringDept() ? `<div class="form-row">
+      <label><span style="color:#2563eb;">💰</span> 工程部原因</label>
+      <label style="display:inline-flex;align-items:center;gap:6px;font-weight:400;">
+        <input type="checkbox" id="delayByDept" /> 工期排不开（与门店协商后勾选，按延期天数优惠施工费）
+      </label>
+      <div class="hint" style="font-size:11px;color:var(--muted);">仅工程部原因的延期才计优惠（1天−10%／2天−20%）；客户或门店原因不勾。施工人无权延期。</div>
+    </div>` : ""}
     <div class="form-row">
       <label><span style="color:#2563eb;">${svgCal(14)}</span> 新预约日期</label>
       <input type="date" id="delayDate" value="${defaultDate}" class="input" min="${dateKey(now)}">
@@ -19242,6 +20703,12 @@ function delayProject(id) {
       const newDate = document.getElementById("delayDate").value;
       const newTime = document.getElementById("delayTime").value;
       const endTimeStr = document.getElementById("delayEndTime").value;
+      // 预约结算：仅「工程部原因」勾选时，按延期自然日数记入 bookingAdj（优惠1天10%/2天20%）
+      // 折扣由工程部专属：非工程部即使绕过 UI 强行勾选也不写入（门店改期不产生折扣）
+      const byDept = !!(typeof isEngineeringDept === "function" && isEngineeringDept() && document.getElementById("delayByDept") && document.getElementById("delayByDept").checked);
+      const delayDaysForAdj = byDept && originalDateStr && newDate
+        ? Math.max(0, Math.round((new Date(newDate + "T00:00:00") - new Date(originalDateStr + "T00:00:00")) / 86400000))
+        : 0;
 
       if (!reason) {
         toast("请填写延期原因");
@@ -19354,6 +20821,13 @@ function delayProject(id) {
         }
       }
       
+      // 预约结算（独立记账，不碰金额链/分成池）：工程部原因延期写入 delayDays + 留痕
+      const adj = { ...(p.bookingAdj || {}) };
+      if (delayDaysForAdj > 0) {
+        adj.delayDays = delayDaysForAdj;
+        adj.logs = [...(adj.logs || [])];
+        adj.logs.push({ t: new Date().toISOString(), by: (currentProfile && currentProfile.name) || "系统", desc: "工程部原因延期" + delayDaysForAdj + "天，施工费优惠" + Math.round(bookingDelayRate(delayDaysForAdj) * 100) + "%（已与门店协商）" });
+      }
       const patch = {
         status: STATUS.DELAYED,
         appointmentTime: newAppointmentTime,
@@ -19365,7 +20839,8 @@ function delayProject(id) {
         scheduleHistory: scheduleHistory,
         delayHistory: delayHistory,
         workerChangeHistory: workerChangeHistory,
-        actionLogs: actionLogs
+        actionLogs: actionLogs,
+        bookingAdj: adj
       };
       
       clearTimeout(reloadTimer);
@@ -19930,7 +21405,7 @@ function reworkPaySummaryHtml(p) {
   }
   const labor = Number(p.laborFee) || 0;
   const pool = getCommissionPool(p);
-  return `<div class="rework-pay-control"><span class="rework-pay-hint">💵 计费返工 · ${esc(p.contractType || "包工")} · 工程金额 ¥${amt.toFixed(2)} · 工费 ¥${labor.toFixed(2)} · 分成池 ¥${pool.toFixed(2)}</span></div>`;
+  return `<div class="rework-pay-control"><span class="rework-pay-hint">💵 计费返工 · 工程金额 ¥${amt.toFixed(2)} · 工费 ¥${labor.toFixed(2)} · 分成池 ¥${pool.toFixed(2)}</span></div>`;
 }
 
 async function recomputeActualHours(pid) {
@@ -20331,26 +21806,16 @@ function generateWorkerScheduleDescription(dateStr = null) {
       workerHours[worker ? worker.name : "未知"] = totalHrs.toFixed(1);
     });
     
-    // 「超时提醒」收敛为：跨夜 / 连续施工超过阈值(WORKING_TIMEOUT_HOURS)仍施工中、疑似忘点完工。
-    // 不再用"实际工时 > 预计工时"——否则正常推进的多天项目（如撤场）会被误报。
-    const overtimeProjects = allTodayProjects.filter(p => getForgottenCompleteInfo(p));
-
+    // 「超时提醒」横幅已下线（2026-12-18）：连续施工/跨夜未完工类提醒不再打扰日程页；
+    // 工时异常的兜底确认改由进入施工管理/完工时的弹窗处理。
     const highLoadWorkers = Object.entries(workerHours).filter(([name, hrs]) => parseFloat(hrs) > 10);
     // 工时不可行检测：人均需工时 > 当天可用施工窗口
     const infeasibleProjects = allTodayProjects
       .map(p => ({ p, f: checkProjectHourFeasibility(p, dateStrFormatted) }))
       .filter(({ f }) => !f.ok);
 
-    if (overtimeProjects.length > 0 || highLoadWorkers.length > 0 || infeasibleProjects.length > 0) {
+    if (highLoadWorkers.length > 0 || infeasibleProjects.length > 0) {
       description += `<div class="sched-sec-h">⚠️ 今日需关注</div>`;
-      if (overtimeProjects.length > 0) {
-        const overtimeNames = overtimeProjects.slice(0, 5).map(p => {
-          const info = getForgottenCompleteInfo(p);
-          return `${esc(p.name)}（${info.level === "overnight" ? "🌙" + info.text : info.text}）`;
-        }).join("、");
-        const moreCount = overtimeProjects.length > 5 ? `等${overtimeProjects.length}个` : "";
-        description += `<div class="sched-warn-amber strong">⏰ <strong>超时提醒</strong>：${overtimeNames}${moreCount}疑似忘记点完工，请确认${overtimeProjects.some(p => getForgottenCompleteInfo(p).level === "overnight") ? "（含跨夜项目）" : ""}！</div>`;
-      }
       if (infeasibleProjects.length > 0) {
         const infList = infeasibleProjects.slice(0, 5).map(({ p, f }) => {
           const workers = Math.max(1, (p.assignedWorkerIds || []).length);
@@ -20764,7 +22229,7 @@ function generateWorkerScheduleDescription(dateStr = null) {
       let statusText = p.status;
       let statusColor = "#6b7280";
 
-      // 进度统一走 getProjectProgress（工时投入口径），与卡片进度条完全一致；
+      // 进度统一走 getProjectProgress（工时投入口径）；卡片进度条已下线，进度跟踪页/统计仍用本口径。
       // 预约中未开工时 getProjectProgress 自然返回 0，无需单独处理。
       const doneP = sumHours(p);
       const { est: pEst, act: pAct, hasActual: pHas } = hoursDiff(p);
@@ -20963,9 +22428,7 @@ function getProjectStatusNote(p, { includeStatus = true, maxLen = 60, showReason
     if (h >= 1) {
       const d = Math.floor(h / 24);
       const rem = Math.round(h % 24);
-      reason = h > 24
-        ? `🚨 虚假施工${d > 0 ? `${d}天${rem > 0 ? rem + "小时" : ""}` : Math.round(h) + "小时"}（疑似忘点完工）`
-        : `已连续施工${d > 0 ? `${d}天${rem > 0 ? rem + "小时" : ""}` : Math.round(h) + "小时"}`;
+      reason = `已连续施工${d > 0 ? `${d}天${rem > 0 ? rem + "小时" : ""}` : Math.round(h) + "小时"}`;
     }
     if (p.note) reason = reason ? `${reason} · ${p.note}` : p.note;
     label = "施工中";
@@ -22714,7 +24177,7 @@ function openReminderSettingsModal() {
       </div>
       <div class="modal-body" style="padding:14px;">
         <p style="color:#666;margin-bottom:14px;font-size:12px;line-height:1.6;">
-          项目被点「开工」后，若<b>连续施工</b>超过阈值仍未点「完工」，会在「项目预约」列表自动置顶并标红提醒（中途暂停施工不计时长）。<br/>
+          项目被点「开工」后，若<b>连续施工</b>超过阈值仍未点「完工」，进入施工管理/完工时会弹窗提示并可一键标记完工（中途暂停施工不计时长）。<br/>
           <b style="color:#b45309;">判断时优先对比「预约施工时长」：实际工时超过「预约时长 + 误差余量（预约时长×50%＋2小时）」才视为异常；无预约时长信息时，按下方设定值判断。夜间预约（22:00~次日6:00 或跨午夜）跨午夜属正常，不误报。</b>
         </p>
         <div style="display:flex;flex-direction:column;gap:6px;">
@@ -28148,7 +29611,7 @@ function exportProjects() {
   // 包活金额（当前工资真源：包活分成）；工时不计入工资，仅保留「实际工时(考勤)」一列作考勤参考
   // （预计工时/外协工时列已移除：包活制下无计薪意义，考勤明细另有「考勤记录」全量导出）
   const headers = ["项目ID", "项目名称", "门店", "客户名称", "联系电话", "地址", "状态", "预约时间", "结束时间",
-    "工程金额", "材料费", "成本扣项说明", "工费金额", "工人分成合计", "分成池(工费÷2)", "包活方式", "分成方式",
+    "工程金额", "材料费", "成本扣项说明", "工费金额", "工人分成合计", "分成池(工费÷2)", "分成方式",
     "实际工时(考勤)", "施工人数", "施工人员", "外协人员", "开工时间", "完工时间", "备注", "创建时间", "更新时间"];
   const rows = cache.projects.map(p => [
     p.id,
@@ -28166,7 +29629,6 @@ function exportProjects() {
     getLaborFee(p),
     resolveCommissionAlloc(p).total,
     getCommissionPool(p),
-    p.contractType || "",
     p.commissionMode === "custom" ? "自定义比例" : p.commissionMode === "custom_amount" ? "按金额分配" : "平均分配",
     p.actualHours || 0,
     p.workerCount || 1,
@@ -32126,13 +33588,36 @@ async function saveTimelineTaskTime(projectId, newStart, newEnd) {
     return;
   }
 
+  const timeChanged = newStart.getTime() !== new Date(p.appointmentTime || 0).getTime();
+
+  // 改期双向确认（2026-12-18）：非总经理拖动改期需对方确认后才生效，拖动结果转为改期申请。
+  if (timeChanged && !isManager()) {
+    if (pendingReschedule(p)) {
+      toast("已有一笔改期申请待对方确认（卡片「📅 待确认改期」可查看），确认前不能再改期；可先撤回再重新提交");
+      renderAll();
+      return;
+    }
+    const req = buildRescheduleRequest(p, { newTime: newStart.toISOString(), newEnd: newEnd.toISOString() }, "时间线拖动调整");
+    const ok = await repo.patchProject(projectId, { rescheduleRequest: req });
+    if (!ok) { toast("保存失败，请重试"); renderAll(); return; }
+    dispatchRescheduleNotice(p.storeId, req.requestedBySide === "engineering" ? "store" : "engineering",
+      `收到改期申请：${p.name}`,
+      `${req.requestedByName} 申请将「${p.name}」从 ${fmtDateTime(req.oldTime)} 改到 ${fmtDateTime(req.newTime)}，请在项目卡片「📅 待确认改期」中处理。`,
+      p.id);
+    modifiedProjectIds.add(projectId);
+    logOperation("PROJECT_EDIT", p.name, `ID: ${projectId}, 提交改期申请: ${fmtDateTime(req.oldTime) || "无"} -> ${fmtDateTime(req.newTime)}，待对方确认`);
+    repo.loadAll().then(() => renderAll()).catch((e) => console.warn("[sync] saveTimelineTaskTime 后台同步失败：", e));
+    renderAll();
+    toast("改期申请已提交，待对方确认后生效");
+    return;
+  }
+
   const patch = {
     appointment_time: newStart.toISOString(),
     end_time: newEnd.toISOString(),
     original_appointment_time: p.originalAppointmentTime || p.appointmentTime,
   };
 
-  const timeChanged = newStart.getTime() !== new Date(p.appointmentTime || 0).getTime();
   if (timeChanged) {
     patch.schedule_history = [
       ...(p.scheduleHistory || []),
@@ -33204,7 +34689,7 @@ async function init() {
       if (!p) return;
       const text = getElapsedSinceStartText(p);
       if (!text) return;
-      // chip 类元素带 data-elapsed-prefix（如 "🚨 虚假施工"），时间线元素默认前缀 "已施工"
+      // chip 类元素可带 data-elapsed-prefix 自定义前缀，时间线元素默认前缀 "已施工"
       const prefix = span.getAttribute('data-elapsed-prefix') || '已施工';
       span.textContent = `${prefix} ${text}`;
     });
@@ -33559,9 +35044,9 @@ if ("serviceWorker" in navigator && window.location.protocol !== "file:") {
   }, true);
 
   // 当前前端版本号，由 release.js 按源文件内容自动计算并与 sw.js 的 VERSION 保持同步。
-  const APP_VERSION = "v680115e6";
+  const APP_VERSION = "v3f417f29";
   // 展示用发布序号（每次内容变化 +1）；只给界面看，缓存/更新判断仍用上面的内容指纹。
-  const BUILD_NO = 91;
+  const BUILD_NO = 127;
   // 暴露给全局（「我的」页版本块 / 关于弹窗 / 版本状态查询使用）
   window.__APP_VERSION__ = APP_VERSION;
   window.__BUILD_NO__ = BUILD_NO;
@@ -35930,17 +37415,188 @@ function estCfgSavedBy(uid) {
 }
 function estCfgSavedText() {
   const m = _estimateCfgMeta || {};
+  let txt;
   if (m.source === "cloud" && m.at) {
     const d = new Date(m.at);
     const p = (n) => String(n).padStart(2, "0");
     const by = m.by ? ` · 保存人：${estCfgSavedBy(m.by)}` : " · 保存人：早期版本未记录";
-    return `上次保存：${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())} · 云端（全员共享）${by}`;
-  }
-  if (m.source === "local") {
+    txt = `上次保存：${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())} · 云端（全员共享）${by}`;
+  } else if (m.source === "local") {
     const me = (currentProfile && currentProfile.name) || (currentUser && currentUser.email) || "";
-    return "本机保存（云端未读到 estimate_config，当前用本机副本）" + (me ? ` · 当前：${me}` : "");
+    txt = "本机保存（云端未读到 estimate_config，当前用本机副本）" + (me ? ` · 当前：${me}` : "");
+  } else {
+    txt = "服务器上还没有保存过配置，现在显示的是默认值";
   }
-  return "服务器上还没有保存过配置，现在显示的是默认值";
+  return txt + " · " + estPvLabel();
+}
+/* ===== 价格版本（2026-12-18）=====
+   每次保存测算配置时与上一版比对：有实质改动才把 pv +1，并记下改了什么、谁改的。
+   项目测算快照写入当时的 pv，事后全局调价不影响已算项目，也能说清「按哪一版价格算的」。 */
+let _estCfgBase = null; // 上一版配置的完整副本（调用方常在 estCfg() 上原位改，不能用 _estimateCfg 自己比对）
+function estPvLabel() {
+  const v = Number((estCfg() || {}).pv) || 0;
+  return v > 0 ? `价格版本 v${v}` : "价格版本：内置默认（尚未发布）";
+}
+const EST_CFG_SECTION_LABELS = {
+  catalog: "单价库（材料/设备价目）", customItems: "自定义施工项", itemOverrides: "内置施工项覆盖",
+  hiddenItems: "隐藏的施工项", combos: "方案模板", synonyms: "同义词", door: "门头工艺参数", doorEx: "自定义门头工艺", doorExHide: "隐藏的门头工艺",
+};
+/* 协议价归一/比对/文案（2026-12-18 阶梯价）：旧单一价 {p,u} 与单档阶梯等价 */
+function estAgreementNorm(a) {
+  if (!a || typeof a !== "object") return null;
+  return (window.Estimate && Estimate.normAgreement) ? Estimate.normAgreement(a) : null;
+}
+function estAgreementKey(a) {
+  const n = estAgreementNorm(a);
+  return n ? JSON.stringify({ m: n.mode, t: n.tiers }) : "";
+}
+/* 材料绑定归一 key（2026-12-18）：单值 string 与单条数组 [{id,q:1}] 视为等价，供版本比对用 */
+function estItemMatKey(v) {
+  const arr = Array.isArray(v) ? v : (v ? [v] : []);
+  const list = arr.map((x) => (x && typeof x === "object")
+    ? { id: String(x.id || ""), q: Math.max(0, Number(x.q) || 1) }
+    : { id: String(x || ""), q: 1 }).filter((x) => x.id && x.q > 0);
+  return list.length ? JSON.stringify(list) : "";
+}
+/* 协议价文字：单一价「¥90/㎡」；阶梯价「1㎡ ¥120 · 2-5㎡ ¥110 · 6㎡起 ¥100」 */
+function estAgreementText(a, unit) {
+  const n = estAgreementNorm(a);
+  if (!n) return "未设置";
+  const u = n.u || unit || "";
+  if (n.tiers.length === 1) return `¥${n.tiers[0].p}${u ? "/" + u : ""}`;
+  const parts = n.tiers.map((t, i) => {
+    const rg = (window.Estimate && Estimate.tierRangeLabel) ? Estimate.tierRangeLabel(n.tiers, i, u) : (t.min + u);
+    return `${rg} ¥${t.p}${u ? "/" + u : ""}`;
+  });
+  return (n.mode === "graduated" ? "分段累进：" : "") + parts.join(" · ");
+}
+/* 比对两版配置：标量字段逐项记录旧值（可回滚）；整块配置只记「有改动」 */
+function estCfgDiff(base, next) {
+  base = base || {};
+  const changes = [], restorable = {};
+  const same = (a, b) => JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b);
+  const push = (path, label, from, to) => {
+    changes.push({ path, label, from: from === undefined ? null : from, to: to === undefined ? null : to });
+    if (path) restorable[path] = from === undefined ? null : from;
+  };
+  const keysOf = (a, b) => [...new Set([...Object.keys(a || {}), ...Object.keys(b || {})])];
+  // 数值按数值比（1 与 1.00 相同）；非数值（如 crewTarget='auto'）按字符串比
+  const numEq = (x, y) => {
+    const a = Number(x), b = Number(y);
+    return (isFinite(a) && isFinite(b)) ? a === b : String(x) === String(y);
+  };
+  const labels = (window.Estimate && Estimate.WORK_PARAM_LABELS) || [];
+  keysOf(base.params, next.params).forEach((k) => {
+    if (!numEq(base.params && base.params[k], next.params && next.params[k])) {
+      const lab = (labels.find((x) => x[0] === k) || [])[1] || k;
+      push(`params.${k}`, `工种单价/系数：${lab}`, base.params && base.params[k], next.params && next.params[k]);
+    }
+  });
+  const itemName = (id) => { const it = (window.Estimate && Estimate.WORK_ITEMS || []).find((x) => x.id === id); return (it && it.n) || id; };
+  keysOf(base.WH, next.WH).forEach((k) => {
+    if (!numEq(base.WH && base.WH[k], next.WH && next.WH[k])) push(`WH.${k}`, `定额工时：${itemName(k)}`, base.WH && base.WH[k], next.WH && next.WH[k]);
+  });
+  keysOf(base.agreement, next.agreement).forEach((scope) => {
+    keysOf(base.agreement && base.agreement[scope], next.agreement && next.agreement[scope]).forEach((itemId) => {
+      const a = (base.agreement && base.agreement[scope] && base.agreement[scope][itemId]) || null;
+      const b = (next.agreement && next.agreement[scope] && next.agreement[scope][itemId]) || null;
+      // 阶梯价与旧单一价按归一后的档位比对（{p,u} 等价于单档阶梯）
+      if (estAgreementKey(a) === estAgreementKey(b)) return;
+      push(`agreement.${scope}.${itemId}`, `协议价：${itemName(itemId)}（${scope === "*" ? "全部门店" : (getStore(scope) || {}).name || scope}）`, a, b);
+    });
+  });
+  keysOf(base.itemMat, next.itemMat).forEach((k) => {
+    if (estItemMatKey((base.itemMat || {})[k]) !== estItemMatKey((next.itemMat || {})[k])) push(`itemMat.${k}`, `材料绑定：${itemName(k)}`, (base.itemMat || {})[k], (next.itemMat || {})[k]);
+  });
+  Object.keys(EST_CFG_SECTION_LABELS).forEach((sec) => { if (!same(base[sec], next[sec])) push("", EST_CFG_SECTION_LABELS[sec] + " 有改动", null, null); });
+  return { changes, restorable };
+}
+/* 生成新一版价格版本号；无实质改动则沿用当前版本号 */
+function estBumpPriceVersion(merged, note) {
+  const base = _estCfgBase;
+  const diff = base ? estCfgDiff(base, merged) : { changes: [], restorable: {} };
+  if (diff.changes.length === 0 && Number(merged.pv) > 0) return false;
+  const v = Number(merged.pv || 0) + 1;
+  merged.pv = v;
+  merged.pvAt = new Date().toISOString();
+  merged.pvBy = (currentProfile && currentProfile.id) || (currentUser && currentUser.id) || "";
+  merged.pvByName = (currentProfile && currentProfile.name) || (currentUser && currentUser.email) || "";
+  merged.pvLog = [
+    ...(Array.isArray(merged.pvLog) ? merged.pvLog : []),
+    { v, at: merged.pvAt, by: merged.pvBy, byName: merged.pvByName, note: String(note || ""),
+      changes: diff.changes.length ? diff.changes.slice(0, 80) : [{ path: "", label: base ? "首次发布价格版本" : "建立价格版本基线", from: null, to: null }],
+      restorable: diff.restorable },
+  ].slice(-40);
+  return true;
+}
+/* 按路径写回旧值（协议价被删除的旧值也恢复） */
+function estApplyPath(cfg, path, value) {
+  let m;
+  if ((m = path.match(/^params\.(.+)$/))) { cfg.params = cfg.params || {}; if (value == null) delete cfg.params[m[1]]; else cfg.params[m[1]] = value; return; }
+  if ((m = path.match(/^WH\.(.+)$/))) { cfg.WH = cfg.WH || {}; if (value == null) delete cfg.WH[m[1]]; else cfg.WH[m[1]] = value; return; }
+  if ((m = path.match(/^agreement\.([^.]+)\.(.+)$/))) {
+    cfg.agreement = cfg.agreement || {};
+    cfg.agreement[m[1]] = cfg.agreement[m[1]] || {};
+    const okVal = value && (Number(value.p) > 0 || (Array.isArray(value.tiers) && value.tiers.length > 0));
+    if (okVal) cfg.agreement[m[1]][m[2]] = value; else delete cfg.agreement[m[1]][m[2]];
+    return;
+  }
+  if ((m = path.match(/^itemMat\.(.+)$/))) {
+    cfg.itemMat = cfg.itemMat || {};
+    const arr = Array.isArray(value) ? value.filter((x) => x && x.id) : (value ? [value] : []);
+    if (arr.length) cfg.itemMat[m[1]] = Array.isArray(value) ? arr.map((x) => ({ id: String(x.id), q: Math.max(0, Number(x.q) || 1) })) : value;
+    else delete cfg.itemMat[m[1]];
+  }
+}
+/* 回滚：把某版本改动过的工种单价/系数/定额工时/协议价/材料绑定恢复为该版本之前的值，并生成新一版 */
+async function estPvRollback(v) {
+  if (!estCanManage()) { toast("无测算管理权限"); return; }
+  const c = estCfg();
+  const entry = (c.pvLog || []).find((x) => Number(x.v) === Number(v));
+  if (!entry) { toast("没有找到该版本的改动记录"); return; }
+  const paths = Object.keys(entry.restorable || {});
+  if (!paths.length) { toast("该版本只改了价目/模板等整块配置，请用「恢复」备份文件回退"); return; }
+  if (!confirm(`将把 v${v} 改动过的 ${paths.length} 项取值恢复为该版本之前，并生成新的价格版本。\n\n整块配置（单价库/模板等）不在此回滚范围内。确定？`)) return;
+  paths.forEach((p) => estApplyPath(c, p, entry.restorable[p]));
+  await saveEstimateConfig(c, { note: `回滚 v${v} 的取值` });
+  estOpenPvHistory();
+}
+/* 价格版本历史抽屉 */
+function estOpenPvHistory() {
+  const c = estCfg();
+  const log = [...(c.pvLog || [])].reverse();
+  const rows = log.length ? log.map((x) => {
+    const cs = (x.changes || []);
+    const detail = cs.map((d) => {
+      const val = (v) => {
+        if (v && typeof v === "object") {
+          if (Array.isArray(v.tiers) || v.p != null) return estAgreementText(v);
+          if (Array.isArray(v)) {
+            const cr = []; estCatalog().forEach((g) => (g.rows || []).forEach((r) => cr.push(r)));
+            return v.map((x) => { const r = cr.find((y) => y.id === (x && x.id)); return (r ? r.n : (x && x.id)) + (x && Number(x.q) && Number(x.q) !== 1 ? "×" + x.q : ""); }).join(" + ");
+          }
+          return `${v.p}元/${v.u || ""}`;
+        }
+        if (typeof v === "string" && v) {
+          const cr = []; estCatalog().forEach((g) => (g.rows || []).forEach((r) => cr.push(r)));
+          const hit = cr.find((y) => y.id === v);
+          if (hit) return hit.n;
+        }
+        return v == null ? "—" : v;
+      };
+      return `<li>${esc(d.label)}${cs.length && d.from == null && d.to == null ? "" : `：<s>${esc(val(d.from))}</s> → <b>${esc(val(d.to))}</b>`}</li>`;
+    }).join("");
+    const canRoll = Object.keys(x.restorable || {}).length > 0;
+    return `<div class="est-pv-item">
+      <div class="est-pv-head"><b>v${esc(x.v)}</b><span>${esc((x.at || "").slice(0, 16).replace("T", " "))} · ${esc(x.byName || estCfgSavedBy(x.by) || "系统")}</span>
+        ${x.note ? `<em>${esc(x.note)}</em>` : ""}${estCanManage() && canRoll ? `<button class="btn small outline" onclick="estPvRollback(${Number(x.v)})">回滚取值</button>` : ""}</div>
+      <ul class="est-pv-changes">${detail || "<li>整块配置有改动（单价库/模板等），用「恢复」备份文件回退</li>"}</ul>
+    </div>`;
+  }).join("") : `<div class="est-empty est-empty-compact">还没有发布过价格版本，当前为内置默认价</div>`;
+  estShowDrawer("价格版本历史", `
+    <div class="est-cfg-tip">每次保存测算配置，有实质改动就生成一个新版本号。项目测算按生成时的版本计价，之后调价不影响已算项目。点「回滚取值」可把工种单价、定额工时、协议价恢复到该版本之前。</div>
+    <div class="est-cfg-saved">🗄 当前：${esc(estPvLabel())}</div>
+    ${rows}`);
 }
 function estCfg() {
   if (!_estimateCfg) {
@@ -35967,6 +37623,7 @@ async function loadEstimateConfig(prefetched) {
       }
       if (!error && data && data.value && typeof data.value === "object") {
         _estimateCfg = normalizeEstimateConfig(data.value);
+        _estCfgBase = JSON.parse(JSON.stringify(_estimateCfg));
         _estimateCfgMeta = { source: "cloud", at: data.updated_at || "", by: data.updated_by || "" };
         estSyncCustomItems();
         return;
@@ -35980,7 +37637,7 @@ async function loadEstimateConfig(prefetched) {
   // 本地模式 / 云端无该 key：尝试 localStorage
   try {
     const raw = localStorage.getItem("estimate_config");
-    if (raw) { _estimateCfg = normalizeEstimateConfig(safeJsonParse(raw, null)); _estimateCfgMeta = { source: "local", at: "" }; }
+    if (raw) { _estimateCfg = normalizeEstimateConfig(safeJsonParse(raw, null)); _estCfgBase = JSON.parse(JSON.stringify(_estimateCfg)); _estimateCfgMeta = { source: "local", at: "" }; }
   } catch (_) {}
   estSyncCustomItems();
 }
@@ -35997,12 +37654,26 @@ function normalizeEstimateConfig(cfg) {
   // v:5（2026-11-23）：补「工地大门整套」——只按名字补这一套，绝不复活用户在 v4 主动删掉的其它模板。
   // v:6（2026-11-23）：补「工地围挡整套/宣传物料整套/展厅布置整套」——同样按名字白名单补，不动用户改过的。
   // v:7（2026-11-25）：补「墙面基层涂饰整套/墙面基层+发光字整套」——按名字白名单补两套，不动用户改过的。
+  // v:8（2026-12-18）：补「店铺室内装修整套/门头雨棚整套/店面翻新整套」+ 单价库「⑬ 室内装修材料」组。
+  // v:9（2026-12-18）：结合实际广告安装施工补 20 套高频方案（门头翻新/各类门头/楼顶大字更换/亮化改造/
+  //   户外广告牌/宣传栏/交通牌/开业庆典/招聘会/幕墙字/外墙刷字/门头清洗维修/灯箱换画面/小区标识/LED屏维修/活动门楼）。
   const ver = Number(cfg.v) || 1;
   const NEW_IN_V5 = ["工地大门整套"];
   const NEW_IN_V6 = ["工地围挡整套", "宣传物料整套", "展厅布置整套"];
   const NEW_IN_V7 = ["墙面基层涂饰整套", "墙面基层+发光字整套"];
+  const NEW_IN_V8 = ["店铺室内装修整套", "门头雨棚整套", "店面翻新整套"];
+  const NEW_IN_V9 = ["门头翻新整套", "铝塑板门头整套", "喷绘布门头整套", "软膜灯箱门头整套", "拉布灯箱门头整套",
+    "吸塑灯箱整套", "楼顶大字更换整套", "楼体亮化改造整套", "户外广告牌整套", "宣传栏整套", "交通标识整套",
+    "开业庆典整套", "招聘会布置整套", "玻璃幕墙字整套", "外墙刷字整套", "门头清洗维修整套", "灯箱画面更换整套",
+    "小区标识整套", "LED屏维修整套", "活动门楼整套"];
+  // v:10（2026-12-18）：用户点名补「雕刻字/刻字/泡沫字 + 高炮/落地/墙面/围挡广告牌」8 套方案
+  const NEW_IN_V10 = ["雕刻字安装整套", "PVC雕刻字整套", "即时贴刻字整套", "泡沫字整套",
+    "高炮广告牌整套", "落地广告牌整套", "墙面广告牌整套", "围挡广告牌整套"];
+  // v:11（2026-12-18）：用户点名补「壁布、桁架绷布、文化墙、导视系统」9 套方案
+  const NEW_IN_V11 = ["桁架绷布背景整套", "壁布铺贴整套", "党建文化墙整套", "企业形象墙整套", "校园文化墙整套",
+    "医院导视整套", "学校导视整套", "写字楼导视整套", "园区导视整套"];
   return {
-    v: 7,
+    v: 11,
     params: (() => {
       const p = { ...d.params, ...(cfg.params || {}) };
       // 普通工 30 元/时是旧默认（≈240 元/天，低于市场 280–350/天），仅首次迁移抬到 36
@@ -36137,6 +37808,58 @@ function normalizeEstimateConfig(cfg) {
           });
         });
       }
+      // v:8 一次性迁移：补室内装修/雨棚/店面翻新三套（2026-12-18），只按名字白名单补、不复活用户删掉的。
+      if (own && own.length && ver < 8 && window.Estimate && Estimate.SCENE_COMBOS) {
+        const have = new Set(own.map((c) => c.n));
+        Estimate.SCENE_COMBOS.filter((d) => d && NEW_IN_V8.includes(d.n)).forEach((d) => {
+          if (!have.has(d.n)) own.push({
+            n: d.n,
+            ids: Array.isArray(d.ids) ? d.ids.slice() : [],
+            q: (d.q && typeof d.q === "object") ? { ...d.q } : {},
+            ...((d.m && Object.keys(d.m).length) ? { m: { ...d.m } } : {}),
+            ...((d.f && Object.keys(d.f).length) ? { f: { ...d.f } } : {}),
+          });
+        });
+      }
+      // v:9 一次性迁移：补第 6 批 20 套广告安装高频方案（2026-12-18），只按名字白名单补、不复活用户删掉的。
+      if (own && own.length && ver < 9 && window.Estimate && Estimate.SCENE_COMBOS) {
+        const have = new Set(own.map((c) => c.n));
+        Estimate.SCENE_COMBOS.filter((d) => d && NEW_IN_V9.includes(d.n)).forEach((d) => {
+          if (!have.has(d.n)) own.push({
+            n: d.n,
+            ids: Array.isArray(d.ids) ? d.ids.slice() : [],
+            q: (d.q && typeof d.q === "object") ? { ...d.q } : {},
+            ...((d.m && Object.keys(d.m).length) ? { m: { ...d.m } } : {}),
+            ...((d.f && Object.keys(d.f).length) ? { f: { ...d.f } } : {}),
+          });
+        });
+      }
+      // v:10 一次性迁移：补第 7 批 8 套（雕刻字 + 各类广告牌，2026-12-18），同样只按名字白名单补。
+      if (own && own.length && ver < 10 && window.Estimate && Estimate.SCENE_COMBOS) {
+        const have = new Set(own.map((c) => c.n));
+        Estimate.SCENE_COMBOS.filter((d) => d && NEW_IN_V10.includes(d.n)).forEach((d) => {
+          if (!have.has(d.n)) own.push({
+            n: d.n,
+            ids: Array.isArray(d.ids) ? d.ids.slice() : [],
+            q: (d.q && typeof d.q === "object") ? { ...d.q } : {},
+            ...((d.m && Object.keys(d.m).length) ? { m: { ...d.m } } : {}),
+            ...((d.f && Object.keys(d.f).length) ? { f: { ...d.f } } : {}),
+          });
+        });
+      }
+      // v:11 一次性迁移：补第 8 批 9 套（壁布/桁架绷布/文化墙/导视，2026-12-18），同样只按名字白名单补。
+      if (own && own.length && ver < 11 && window.Estimate && Estimate.SCENE_COMBOS) {
+        const have = new Set(own.map((c) => c.n));
+        Estimate.SCENE_COMBOS.filter((d) => d && NEW_IN_V11.includes(d.n)).forEach((d) => {
+          if (!have.has(d.n)) own.push({
+            n: d.n,
+            ids: Array.isArray(d.ids) ? d.ids.slice() : [],
+            q: (d.q && typeof d.q === "object") ? { ...d.q } : {},
+            ...((d.m && Object.keys(d.m).length) ? { m: { ...d.m } } : {}),
+            ...((d.f && Object.keys(d.f).length) ? { f: { ...d.f } } : {}),
+          });
+        });
+      }
       return own || JSON.parse(JSON.stringify((window.Estimate && Estimate.SCENE_COMBOS) || []));
     })(),
     // 自定义施工项（总经理可增删改）+ 被隐藏的内置项 id（空数组=没隐藏，不能回退）
@@ -36192,6 +37915,19 @@ function normalizeEstimateConfig(cfg) {
           rows: grp.rows.map((r) => ({ id: r[0], n: r[1], p: Number(r[2]) || 0, u: r[3], note: r[4] || "" })),
         });
       }
+      // v:8：老快照补「⑫ 墙面基层材料」「⑬ 室内装修材料」两组（老用户存过单价库快照时也能用自动补料）
+      if (ver < 8) {
+        ["⑫ 墙面基层材料", "⑬ 室内装修材料"].forEach((cn) => {
+          const g = (window.Estimate && Estimate.CATALOG || []).find((x) => x.cat === cn);
+          if (g && !saved.some((x) => x.cat === cn)) {
+            saved.push({
+              cat: g.cat,
+              desc: String(g.desc || "").slice(0, 80),
+              rows: g.rows.map((r) => ({ id: r[0], n: r[1], p: Number(r[2]) || 0, u: r[3], note: r[4] || "" })),
+            });
+          }
+        });
+      }
       return saved;
     })() : null,
     hiddenItems: Array.isArray(cfg.hiddenItems) ? cfg.hiddenItems.filter(Boolean).map(String) : [],
@@ -36226,6 +37962,60 @@ function normalizeEstimateConfig(cfg) {
           if (key && id) m[key] = id;
           return m;
         }, {}) : {},
+    // ===== 统一计价库（2026-12-18）=====
+    // 价格版本：pv 每次保存有实质改动 +1（0 = 内置默认、尚未发布过）；pvLog 最近 40 条改动记录
+    pv: Math.max(0, Number(cfg.pv) || 0),
+    pvAt: String(cfg.pvAt || ""),
+    pvBy: String(cfg.pvBy || ""),
+    pvByName: String(cfg.pvByName || ""),
+    pvLog: (Array.isArray(cfg.pvLog) ? cfg.pvLog : []).filter((x) => x && Number(x.v) > 0).slice(-40).map((x) => ({
+      v: Number(x.v), at: String(x.at || ""), by: String(x.by || ""), byName: String(x.byName || ""),
+      note: String(x.note || ""), changes: Array.isArray(x.changes) ? x.changes.slice(0, 80) : [],
+      restorable: (x.restorable && typeof x.restorable === "object") ? x.restorable : {},
+    })),
+    // 协议价：{ "*": {itemId:{u,mode,tiers:[{min,p}],...}}, "<storeId>": {...} }；单位必须与施工项一致
+    // 兼容旧格式 {p,u}（按单档阶梯归一），阶梯按「起量」分档：flat=全量按档（默认）/ graduated=分段累进
+    agreement: (() => {
+      const src = (cfg.agreement && typeof cfg.agreement === "object" && !Array.isArray(cfg.agreement)) ? cfg.agreement : {};
+      const out = {};
+      Object.keys(src).forEach((scope) => {
+        const m = src[scope];
+        if (!m || typeof m !== "object") return;
+        const clean = {};
+        Object.keys(m).forEach((itemId) => {
+          const a = m[itemId];
+          const n = (window.Estimate && Estimate.normAgreement) ? Estimate.normAgreement(a) : null;
+          if (!n) return;
+          clean[String(itemId).slice(0, 40)] = {
+            u: String(n.u || "").slice(0, 8), mode: n.mode,
+            tiers: n.tiers.map((t) => ({ min: t.min, p: t.p })),
+            at: String((a && a.at) || ""), by: String((a && a.by) || ""), byName: String((a && a.byName) || ""),
+          };
+        });
+        if (Object.keys(clean).length) out[String(scope).slice(0, 40)] = clean;
+      });
+      return out;
+    })(),
+    // 施工项绑定的材料价目行（2026-12-18 支持多材料）：{itemId: catalogRowId | [{id,q}]}
+    // 兼容旧单值 string；数组=多条材料+每 1 个施工项单位的用量 q（默认 1），最多 8 条
+    itemMat: (() => {
+      const src = (cfg.itemMat && typeof cfg.itemMat === "object" && !Array.isArray(cfg.itemMat)) ? cfg.itemMat : {};
+      const out = {};
+      Object.keys(src).forEach((k) => {
+        const v = src[k];
+        if (!v) return;
+        if (Array.isArray(v)) {
+          const arr = v.filter((x) => x && x.id).map((x) => ({
+            id: String(x.id).slice(0, 60),
+            q: Math.max(0, Number(x.q) || 1),
+          })).filter((x) => x.q > 0).slice(0, 8);
+          if (arr.length) out[String(k).slice(0, 40)] = arr;
+        } else {
+          out[String(k).slice(0, 40)] = String(v).slice(0, 60);
+        }
+      });
+      return out;
+    })(),
   };
 }
 
@@ -36604,9 +38394,12 @@ function estAddCandidates() {
    value 是 jsonb，整包存一个对象。其他成员下次刷新后生效。
    2026-11-22 加两道诊断：①失败按错误码给出人话原因；②成功后**回读一次**确认真的落库，
    避免 upsert "看起来成功、实际读不到"（RLS 只写不读）时用户以为存住了。 */
-async function saveEstimateConfig(cfg) {
+async function saveEstimateConfig(cfg, opts) {
+  opts = opts || {};
   const merged = normalizeEstimateConfig(cfg);
+  const bumped = estBumpPriceVersion(merged, opts.note);
   _estimateCfg = merged;
+  _estCfgBase = JSON.parse(JSON.stringify(merged));
   estSyncCustomItems();
   if (MODE === "cloud" && sb) {
     const nowIso = new Date().toISOString();
@@ -36644,13 +38437,13 @@ async function saveEstimateConfig(cfg) {
     }
     const t = new Date(at);
     const hh = String(t.getHours()).padStart(2, "0"), mm = String(t.getMinutes()).padStart(2, "0");
-    toast(`测算参数已保存到云端（${hh}:${mm}），全员下次刷新生效`);
+    toast(`测算参数已保存到云端（${hh}:${mm}），全员下次刷新生效${bumped ? ` · 价格版本 v${merged.pv}` : ""}`);
     return true;
   }
   try { localStorage.setItem("estimate_config", JSON.stringify(merged)); } catch (_) {}
   _estimateCfgMeta = { source: "local", at: new Date().toISOString() };
   estCfgDirtyClear();
-  toast("测算参数已保存到本机（当前是本地单机模式，未连 Supabase）");
+  toast(`测算参数已保存到本机（当前是本地单机模式，未连 Supabase）${bumped ? ` · 价格版本 v${merged.pv}` : ""}`);
   return true;
 }
 
@@ -36667,6 +38460,30 @@ function estTransportRate() {
   return Number((estCfg().prices || {}).transport) || 0;
 }
 
+/* 协议价查询（2026-12-18）：门店专属价优先，其次全部门店默认价（scope="*"）。
+   支持单一价与阶梯价（tiers 按起量分档）；返回 {p,u,scope,mode,tiers,tiered} 或 null，
+   p 为第一档单价（展示「¥x起」用），实际结算价由内核 agreementCalc 按数量落档。 */
+function estAgreementFor(itemId, storeId, cfg) {
+  const c = cfg || estCfg();
+  const ag = c.agreement || {};
+  const pick = (scope, label) => {
+    const raw = scope && ag[scope] && ag[scope][itemId];
+    const n = estAgreementNorm(raw);
+    if (!n) return null;
+    return { p: n.tiers[0].p, u: n.u, scope: label, mode: n.mode, tiers: n.tiers, tiered: n.tiers.length > 1 };
+  };
+  return pick(storeId, "门店协议") || pick("*", "默认协议");
+}
+/* 传给内核的协议价上下文：只带当前门店适用的价 */
+function estAgreementCtx(storeId) {
+  const c = estCfg();
+  const ag = c.agreement || {};
+  const prices = {};
+  Object.keys(ag["*"] || {}).forEach((k) => { prices[k] = ag["*"][k]; });
+  Object.keys((storeId && ag[storeId]) || {}).forEach((k) => { prices[k] = ag[storeId][k]; });
+  return { storeId: storeId || "", prices };
+}
+
 /* 构造传给内核 calculate 的 ctx（从当前配置读取 params/WH + 本次高度/墙面/里程） */
 function estCalcCtx(height, wall) {
   const c = estCfg();
@@ -36676,6 +38493,8 @@ function estCalcCtx(height, wall) {
     transportRate: estTransportRate(), // 单价库「市内运输」元/公里（见上）
     roundTrip: _estUI ? !!_estUI.roundTrip : false,            // 往返（里程×2）
     equipDays: _estUI ? (Number(_estUI.equipDays) || 0) : 0,   // 本单设备天数覆盖（0=按自动/配置）
+    priceVersion: Number(c.pv) || 0,                           // 价格版本：随快照落到项目
+    agreement: estAgreementCtx(_estUI ? _estUI.storeId : ""),   // 协议价（按门店）
   };
 }
 
@@ -36689,7 +38508,12 @@ function buildCostEstimate(work, result, ctx, items) {
     work: (work || []).map((w) => ({ n: w.n, u: w.u, q: w.q, id: w.id || "", calc: w.calc || "", isMat: !!w.isMat, kind: w.kind || "", p: w.p, cid: w.cid || "", mode: w.mode || "", h: w.h, tr: w.tr, hm: w.hm, hh: !!w.hh })),
     // id 带上定额项 id：完工后「按项反推工时」要按 id 把实际工时分摊回具体项
     // （老快照没有 id，反推时按 work/rows 顺序对齐并校验行数，对不齐就跳过该单）
-    rows: (result && result.rows || []).map((r) => ({ id: (r.it && r.it.id) || "", n: r.n, u: r.u, q: r.q, hours: r.hours, fee: r.fee, isMat: !!r.isMat, note: r.note || "" })),
+    rows: (result && result.rows || []).map((r) => ({ id: (r.it && r.it.id) || "", n: r.n, u: r.u, q: r.q, hours: r.hours, fee: r.fee, isMat: !!r.isMat, note: r.note || "",
+      ap: r.ap ? { p: r.ap.p, u: r.ap.u, mode: r.ap.mode || "", tiers: r.ap.tiers || null, label: r.ap.label || "", tierText: r.ap.tierText || "" } : null })),
+    // 价格版本与协议价门店（2026-12-18）：说明这份快照按哪一版价格、给哪家门店算的
+    pv: Number(result && result.priceVersion) || 0,
+    storeId: (result && result.agreementStoreId) || (ctx && ctx.agreement && ctx.agreement.storeId) || "",
+    rounding: "total", // 行金额不取整，仅合计取整到分
     totalHours: result ? Math.round(result.totalHours * 100) / 100 : 0,
     labor: result ? Math.round(result.labor * 100) / 100 : 0,
     equip: result ? Math.round(result.equip * 100) / 100 : 0,
@@ -36847,6 +38671,18 @@ function estOpenHistory() {
   estRenderHistList();
 }
 
+/* 协议价门店下拉：空 = 只用全部门店默认协议价 */
+function estStoreOptionsHtml(selected) {
+  const stores = (cache.stores || []).filter((s) => s && s.id);
+  return `<option value=""${!selected ? " selected" : ""}>全部门店默认</option>` + stores.map((s) => `<option value="${esc(s.id)}"${s.id === selected ? " selected" : ""}>${esc(s.name)}</option>`).join("");
+}
+/* 切换协议价门店：只影响协议价取值，重算本单 */
+function estStoreChange(storeId) {
+  if (!_estUI) return;
+  _estUI.storeId = storeId || "";
+  estRecalc();
+}
+
 /* 载入历史：原样恢复清单 + 高度/墙面/报价，重算。当前清单非空时先确认，避免误覆盖 */
 function estLoadHistory(i) {
   const h = estHistoryLoad()[i];
@@ -36905,8 +38741,12 @@ let _estUI = null; // 当前测算器会话状态
 function openEstimateModal(opts) {
   opts = opts || {};
   const isMobile = window.innerWidth <= 768;
+  // 协议价门店：从项目进入取项目所属门店；独立测算取本门店（工程部/总经理默认只用全部门店价，可在测算器里切换）
+  const _proj = opts.projectId ? getProject(opts.projectId) : null;
+  const _myStore = (typeof myStore === "function") ? myStore() : "";
   _estUI = {
     projectId: opts.projectId || "",
+    storeId: opts.storeId || (_proj && _proj.storeId) || ((_myStore && _myStore !== ENGINEERING_STORE_ID) ? _myStore : ""),
     mode: opts.mode || "standalone",
     onInsert: opts.onInsert || null,
     items: normalizeWorkItems(opts.items || []), // 带入来源项目的施工明细，测算插入时保留并补数量/工时
@@ -36953,6 +38793,11 @@ function openEstimateModal(opts) {
               <button class="btn small ghost" onclick="estOpenScenes('combo')" title="整套方案 + 专项测算（脚手架 / 土建 / 精神堡垒）">方案库</button>
               <button class="btn small ghost" onclick="estOpenQuickAdd()" title="从常用施工项里勾选加入清单">常用施工项</button>
               <button class="btn small ghost" onclick="estOpenHistory()" title="最近的测算记录">历史</button>
+            </div>
+            <div class="est-store-row">
+              <label for="estStoreSel" title="协议价按门店设置：选了门店后，有协议价的施工项按协议价计价，其余按定额工时计价">🏪 协议价门店</label>
+              <select class="input" id="estStoreSel" onchange="estStoreChange(this.value)">${estStoreOptionsHtml(_estUI.storeId)}</select>
+              <span class="est-tip" id="estPvTip">${esc(estPvLabel())}</span>
             </div>
             <div class="est-dist-row">
               <label for="estDistanceKm">🚚 运输里程</label>
@@ -37187,6 +39032,11 @@ const EST_AUTO_MAT = {
   // 桁架（2026-11-22）：背景架通常租不买。数量取内核给的 matQ（框架+后斜撑的总长），
   // 不是人工口径的周长——少了后斜撑就会少租 40%。
   i_truss:       { n: "桁架租赁", cat: "桁架租赁（含底座/横杆）", u: "米" },
+  // 2026-12-18 第 8 批：桁架绷布/绷布/文化墙造型/导视索引牌按㎡自动补料
+  i_trusscloth:  { n: "黑底布/绷布（遮光）", cat: "黑底布/绷布（遮光）", u: "㎡" },
+  i_tension:     { n: "黑底布/绷布（遮光）", cat: "黑底布/绷布（遮光）", u: "㎡" },
+  i_culturewall: { n: "文化墙造型板（UV/雪弗板）", cat: "文化墙造型板（UV/雪弗板）", u: "㎡" },
+  i_indexsign:   { n: "亚克力/铝板索引牌", cat: "亚克力/铝板索引牌", u: "㎡" },
   // 2026-11-25 墙面基层：按面积带出材料。石膏板隔墙需「板+龙骨」两种材料，
   // 故 cat 支持数组（estAutoMaterialHits 已兼容单对象/数组两种写法）。
   i_walllevel:   { n: "墙面找平石膏/砂浆", cat: "墙面找平石膏/砂浆", u: "㎡" },
@@ -37196,6 +39046,43 @@ const EST_AUTO_MAT = {
     { n: "石膏板（12mm）", cat: "石膏板（12mm）", u: "㎡" },
     { n: "轻钢龙骨", cat: "轻钢龙骨", u: "㎡" },
   ],
+  // 2026-12-18 第 4 批：雨棚 + 室内装修按面积/长度自动补料（单价库⑬组，同名精确匹配）
+  i_canopy:        { n: "雨棚/彩钢瓦", cat: "雨棚/彩钢瓦", u: "㎡" },
+  i_wallpaper:     { n: "墙纸/墙布", cat: "墙纸/墙布", u: "㎡" },
+  i_tile:          { n: "墙地砖", cat: "墙地砖", u: "㎡" },
+  i_ceiling:       { n: "石膏板吊顶（含龙骨）", cat: "石膏板吊顶（含龙骨）", u: "㎡" },
+  i_aluceiling:    { n: "铝扣板吊顶（含龙骨）", cat: "铝扣板吊顶（含龙骨）", u: "㎡" },
+  i_floorlevel:    { n: "地面找平砂浆", cat: "地面找平砂浆", u: "㎡" },
+  i_glasspartition:{ n: "玻璃隔断（含框架）", cat: "玻璃隔断（含框架）", u: "㎡" },
+  i_cabinet:       { n: "木工板/柜体（投影面积）", cat: "木工板/柜体（投影面积）", u: "㎡" },
+  i_skirting:      { n: "踢脚线", cat: "踢脚线", u: "米" },
+  i_cornice:       { n: "石膏线/顶角线", cat: "石膏线/顶角线", u: "米" },
+  i_artpaint:      { n: "艺术漆/硅藻泥", cat: "艺术漆/硅藻泥", u: "㎡" },
+  i_wallpanel:     { n: "护墙板/木饰面", cat: "护墙板/木饰面", u: "㎡" },
+  i_safetyfilm:    { n: "玻璃防爆膜/隔热膜", cat: "玻璃防爆膜/隔热膜", u: "㎡" },
+  // 2026-12-18 第 5 批：把带主材的施工项都接上自动补料（单价库同名精确匹配，单位与施工项一致）
+  i_fascia:        { n: "铝塑板", cat: "铝塑板", u: "㎡" },
+  i_steel:         { n: "热镀锌钢架（门头）", cat: "热镀锌钢架（门头）", u: "㎡" },
+  i_roofsteel:     { n: "楼顶大字钢结构", cat: "楼顶大字钢结构", u: "㎡" },
+  i_lvf:           { n: "铝方通（U型槽）", cat: "铝方通（U型槽）", u: "米" },
+  i_stone:         { n: "石材/瓷砖板", cat: "石材/瓷砖板", u: "㎡" },
+  i_coat:          { n: "真石漆/涂料", cat: "真石漆/涂料", u: "㎡" },
+  i_baseboard:     { n: "灯箱底板（镀锌/彩钢）", cat: "灯箱底板（镀锌/彩钢）", u: "㎡" },
+  i_seal:          { n: "底板/封底（PVC/镀锌）", cat: "底板/封底（PVC/镀锌）", u: "㎡" },
+  i_fence:         { n: "镀锌板/彩钢板", cat: "镀锌板/彩钢板", u: "㎡" },
+  i_ledmod:        { n: "LED模组/光源", cat: "LED模组/光源", u: "㎡" },
+  i_strip:         { n: "LED灯带", cat: "LED灯带", u: "米" },
+  i_power:         { n: "LED电源", cat: "LED电源", u: "个" },
+  i_cable:         { n: "电线/线缆（2.5mm²）", cat: "电线/线缆（2.5mm²）", u: "米" },
+  i_conduit:       { n: "线管/桥架/防水盒", cat: "线管/桥架/防水盒", u: "米" },
+  i_tray:          { n: "线管/桥架/防水盒", cat: "线管/桥架/防水盒", u: "米" },
+  i_alusign:       { n: "铝板标识牌", cat: "铝板标识牌", u: "㎡" },
+  // 2026-12-18 第 6 批：雕刻字（按㎡项）与广告牌主材自动补料（单价库同名精确匹配）
+  i_foamword:      { n: "泡沫字/苯板字（刷漆）", cat: "泡沫字/苯板字（刷漆）", u: "㎡" },
+  i_carvefilm:     { n: "即时贴刻字膜（含转移膜）", cat: "即时贴刻字膜（含转移膜）", u: "㎡" },
+  i_highpolem:     { n: "高炮广告牌钢结构（含立柱）", cat: "高炮广告牌钢结构（含立柱）", u: "㎡" },
+  i_wallbill:      { n: "墙面广告牌（铝板/镀锌板）", cat: "墙面广告牌（铝板/镀锌板）", u: "㎡" },
+  i_fencead:       { n: "喷绘布画面", cat: "喷绘布画面", u: "㎡" },
 };
 
 /* 机械工序 → 设备租赁自动关联（2026-11-25）：机械挖坑/高空车/吊篮只报了人工工时，
@@ -39251,6 +41138,8 @@ function estRecalc() {
   const eqd = document.getElementById("estEquipDays");
   if (h) _estUI.height = h.value;
   if (w) _estUI.wall = w.value;
+  const ss = document.getElementById("estStoreSel");
+  if (ss && _estUI.storeId !== (ss.value || "")) _estUI.storeId = ss.value || "";
   if (dm) _estUI.distanceKm = Math.max(0, Number(dm.value) || 0);
   if (rt) _estUI.roundTrip = !!rt.checked;
   if (eqd) { const n = Number(eqd.value); _estUI.equipDays = (isNaN(n) || n <= 0) ? 0 : Math.max(1, Math.round(n)); }
@@ -39453,7 +41342,7 @@ function renderEstimateResult(r, ctx) {
       // 不必先「插入到项目」再回表单找按钮。仅当有工程金额输入框且可编辑时出现。
       const amtInp = document.getElementById("pProjectAmount");
       if (amtInp && !amtInp.disabled) {
-        btns.push(`<button class="btn outline est-fill-amount" onclick="estFillAmountFromResult()" title="把本次测算金额写入工程金额（包工包料会同步记材料扣项），保存前还能改">↗ 填入工程金额</button>`);
+        btns.push(`<button class="btn outline est-fill-amount" onclick="estFillAmountFromResult()" title="把本次测算金额写入工程金额，保存前还能改">↗ 填入工程金额</button>`);
       }
       btns.push(`<button class="btn outline" onclick="estOpenExportPanel()">导出报价单</button>`);
       btns.push(`<button class="btn outline" onclick="estOpenPriceLib()" title="查看材料/画面参考单价">📖 参考价</button>`);
@@ -39562,6 +41451,7 @@ function estUpdateCondHint() {
   const hf = Number({ low: p.hfLow, mid: p.hfMid, high: p.hfHigh }[ctx.height]) || 1;
   const wf = Number({ flat: p.wfFlat, tile: p.wfTile, glass: p.wfGlass }[ctx.wall]) || 1;
   const parts = [];
+  if (r && r.agreementCount > 0) parts.push(`协议价 ${r.agreementCount} 项（${_estUI.storeId ? ((getStore(_estUI.storeId) || {}).name || "所选门店") : "全部门店"}）`);
   if (hf !== 1) parts.push(`高度系数 ×${hf.toFixed(2)}`);
   if (wf !== 1) parts.push(`墙面系数 ×${wf.toFixed(2)}`);
   if (r && r.equip > 0) parts.push(`设备 ${r.equipDays} 天 ${fmtEstMoney(r.equip)}`);
@@ -39614,8 +41504,12 @@ function estOpenQuickAdd() {
       const it = Estimate.WORK_ITEMS.find((x) => x.id === a[0]);
       const tr = it && TRADES[it.tr] ? TRADES[it.tr].n : "";
       const price = priceOf(it);
-      const tip = (it && it.m ? it.m : "") + (tr ? " ｜ " + tr + " " + price + "元/" + (it ? it.u : "") : "");
-      return `<button class="est-pick-chip" data-id="${esc(a[0])}" title="${esc(tip)}" onclick="estPickAdd('${esc(a[0])}')">${esc(a[1])}<span>${esc(it ? it.u : '')}${price !== "" ? " ≈¥" + price : ""}</span></button>`;
+      // 协议价（2026-12-18）：当前门店有协议价的项直接标「协议 ¥x/单位」，阶梯价标「协议 阶梯¥x起」
+      const ap = it ? estAgreementFor(it.id, _estUI ? _estUI.storeId : "") : null;
+      const priceTag = ap ? (ap.tiered ? `协议 阶梯¥${ap.p}起` : `协议 ¥${ap.p}`) : (price !== "" ? " ≈¥" + price : "");
+      const apTip = ap ? (ap.tiered ? ` ｜ ${ap.scope} 阶梯价 ${estAgreementText(ap)}` : ` ｜ ${ap.scope} ¥${ap.p}/${it.u}`) : "";
+      const tip = (it && it.m ? it.m : "") + (tr ? " ｜ " + tr + " " + price + "元/" + (it ? it.u : "") : "") + apTip;
+      return `<button class="est-pick-chip${ap ? " is-agreement" : ""}" data-id="${esc(a[0])}" title="${esc(tip)}" onclick="estPickAdd('${esc(a[0])}')">${esc(a[1])}<span>${esc(it ? it.u : '')}${priceTag}</span></button>`;
     }).join("")}</div>`).join("");
   // 校准 + 施工项增删入口（有测算管理权限者可见）
   const adminBar = estCanManage()
@@ -40103,6 +41997,7 @@ function estOpenMultiDoor() {
           <span class="est-md-faceref-tip">各面进深一致时画<strong>统一箱体</strong>；不一致时自动画成<strong>不规则形状</strong>（哪面进深大就往外凸一块），侧板外缘<strong>分色标进深值</strong>，可拖动旋转核对。下面「逐面尺寸对照」按实际数字再列一遍。</span>
         </div>
         <div id="estFaceMapHost">${estFaceMapSvg()}</div>
+        <div id="estFaceSplitHost">${estFaceSplitHint()}</div>
         <div class="est-md-head"><span>面名</span><span>边①</span><span></span><span>边②</span><span></span><span>数量</span><span></span></div>
         <div id="estMdRows">${rows}</div>
         <button class="btn ghost small" onclick="estMdAddRow('faces')">＋ 加一面</button>
@@ -40195,11 +42090,34 @@ function estMdRow(i, field, val) {
   if (field === "w" || field === "h") { estMdLinkDim(i, field, val); estCubeRedraw(); }
   estFaceMapRedraw(); // 逐面尺寸对照图随每行数字/面名变化（纯展示）
 }
-/* 只重绘逐面尺寸对照图，不碰输入框与光标 */
+/* faces 模式「疑似转角/多招牌拼接」轻提示：纯展示，不改 faces、不碰算料/金额链。
+   判据（满足任一才提示，避免对正常单块门头造成打扰）：
+   ① 某面进深 > 正面宽 × 0.5；② 最大进深 / 最小进深 > 2。
+   进深都来自逐面表的实际数字（estCubeIrregularDims 反推），不另造口径。 */
+function estFaceSplitHint() {
+  if (typeof estCubeIrregularDims !== "function") return "";
+  const d = estCubeIrregularDims();
+  const w = Math.abs(Number(d.w)) || 0;
+  const dep = [d.dTop, d.dBottom, d.dLeft, d.dRight].map((v) => Math.abs(Number(v)) || 0).filter((v) => v > 0);
+  if (!(w > 0) || !dep.length) return "";
+  const mx = Math.max.apply(null, dep), mn = Math.min.apply(null, dep);
+  const bigVsWidth = mx > w * 0.5;
+  const bigRatio = mn > 0 && mx / mn > 2;
+  if (!bigVsWidth && !bigRatio) return "";
+  const why = bigVsWidth
+    ? "某面进深已超过正面宽的一半（" + mx.toFixed(2) + " 米 / 宽 " + w.toFixed(2) + " 米）"
+    : "各面进深相差超过一倍（" + mn.toFixed(2) + " ~ " + mx.toFixed(2) + " 米）";
+  return '<div class="est-face-split-hint"><strong>建议核对门头形态：</strong>' + why +
+    '，这种形态常是<strong>转角拼接或多块招牌</strong>。若确实是转角/多招牌，建议拆成多个项目分别录入、分别算料更清楚；' +
+    '若确为一块异形门头可忽略本提示。<strong>图示仅作示意，算料始终以逐面表的实际数字为准。</strong></div>';
+}
+/* 只重绘逐面尺寸对照图与形态提示，不碰输入框与光标 */
 function estFaceMapRedraw() {
   if (typeof document === "undefined" || !document.getElementById) return;
   const host = document.getElementById("estFaceMapHost");
   if (host && typeof estFaceMapSvg === "function") host.innerHTML = estFaceMapSvg();
+  const hint = document.getElementById("estFaceSplitHint");
+  if (hint && typeof estFaceSplitHint === "function") hint.innerHTML = estFaceSplitHint();
 }
 /* 发光字字数/字高：只存 _estUI，生成清单时拼「发光字N个X厘米」交内核按字数×字高²精算。
    字高留空则内核退回门头面积40%暂估（老口径不变），不碰金额链。 */
@@ -40623,6 +42541,7 @@ function estRenderItemManage() {
       <button class="est-item-op" onclick="estItemMove(${i},-1)" title="上移">↑</button>
       <button class="est-item-op" onclick="estItemMove(${i},1)" title="下移">↓</button>
       <button class="est-item-op est-item-del" onclick="estItemDel(${i})" title="删除">×</button>
+      <input class="est-item-m-inp" value="${esc(it.m || "")}" placeholder="施工方式（可选）：一句话说明怎么干，只做说明不参与算钱" title="施工方式：说明性文字，导出/导入保留" oninput="estItemField(${i},'m',this.value)"/>
     </div>`).join("");
   const q = _estItemBuiltinQ.trim().toLowerCase();
   const whCfg = estCfg().WH || {};
@@ -40639,11 +42558,18 @@ function estRenderItemManage() {
     const calib = whCfg[it.id] != null && Number(whCfg[it.id]) !== Number(base.h);
     const tr = TRADES[it.tr] || null;
     const price = priceOf(it, cur);
+    // 材料徽标（2026-12-18）：在施工项列表就能看出这项有没有材料（绑定/同名/自动补），不用逐张翻计价卡
+    const cardD = estItemCardData(it, "", estCfg());
+    const matN = cardD.mats.length;
+    const matTip = matN
+      ? "含材料：" + cardD.mats.map((m) => m.row.n + " ¥" + m.row.p + "/" + (m.row.u || "") + (m.q !== 1 ? "×" + m.q : "")).join(" + ")
+        + (cardD.matFits ? "；综合单价 ≈¥" + Math.round(cardD.comprehensive) + "/" + it.u : "（单位与施工项不一致，不计入综合）")
+      : "纯人工安装项：材料另计，可在计价库绑定材料";
     // 一行看清「干什么活 / 按什么工种 / 怎么施工 / 折多少钱」，便于对照本地市场价判断是否离谱
-    const tip = `${it.n} ｜单位 ${it.u} ｜工种 ${tr ? tr.n + "（" + tr.note + "）" : "普工"} ｜施工方式 ${it.m || "—"} ｜标准 ${base.h} 工时/${it.u} ≈ ${price} 元/${it.u}（人工口径，材料另计）`;
+    const tip = `${it.n} ｜单位 ${it.u} ｜工种 ${tr ? tr.n + "（" + tr.note + "）" : "普工"} ｜施工方式 ${it.m || "—"} ｜标准 ${base.h} 工时/${it.u} ≈ ${price} 元/${it.u}（人工口径）｜${matTip}`;
     return `<div class="est-item-bi" data-bi-row="${esc(it.id)}">
       <input type="checkbox" data-bi="${esc(it.id)}" ${hidden.has(it.id) ? '' : 'checked'} title="勾选=显示，取消勾选=隐藏"/>
-      <span class="est-item-bi-n" title="${esc(tip)}"><b>${esc(it.n)}</b>${tr ? `<i class="est-item-tr" title="工种：${esc(tr.n)} · ${esc(tr.note)}">${esc(tr.n.slice(0, 2))}</i>` : ''}${it.hf ? `<i class="est-item-hf est-item-hfb" title="受高度系数影响：高空时改按高空工单价">高</i>` : '<i class="est-item-hf est-item-hfb" style="display:none" title="受高度系数影响">高</i>'}${calib ? '<i class="est-item-hf est-item-cal" title="工时已校准">校</i>' : ''}${edited ? '<i class="est-item-hf est-item-ovd" title="名称/单位/工种/方式已改，点 ✎ 可改回">改</i>' : ''}${it.m ? `<em class="est-item-m">${esc(it.m)}</em>` : ''}</span>
+      <span class="est-item-bi-n" title="${esc(tip)}"><b>${esc(it.n)}</b>${tr ? `<i class="est-item-tr" title="工种：${esc(tr.n)} · ${esc(tr.note)}">${esc(tr.n.slice(0, 2))}</i>` : ''}${it.hf ? `<i class="est-item-hf est-item-hfb" title="受高度系数影响：高空时改按高空工单价">高</i>` : '<i class="est-item-hf est-item-hfb" style="display:none" title="受高度系数影响">高</i>'}${calib ? '<i class="est-item-hf est-item-cal" title="工时已校准">校</i>' : ''}${edited ? '<i class="est-item-hf est-item-ovd" title="名称/单位/工种/方式已改，点 ✎ 可改回">改</i>' : ''}${matN ? `<i class="est-item-hf est-item-matb" title="${esc(matTip)}">料${matN > 1 ? matN : ""}</i>` : ''}${it.m ? `<em class="est-item-m">${esc(it.m)}</em>` : ''}</span>
       <em class="est-item-bi-p" data-price="${esc(it.id)}" title="折合人工 ${price} 元/${esc(it.u)}（${esc(tr ? tr.n : "普工")} ${Estimate && Estimate.tradeRate ? Math.round(Estimate.tradeRate(it, params)) : ""} 元/时 × ${cur} 工时），材料另计">≈¥${price}/${esc(it.u)}</em>
       <input class="est-item-bi-h${calib ? ' is-calib' : ''}" type="number" min="0" step="0.01" value="${cur}" data-wh="${esc(it.id)}" data-tr="${esc(it.tr || "pg")}" data-hd="${base.h}" data-u="${esc(it.u)}" oninput="estWhInput(this)" title="标准工时/单位（工时×工种单价）。改即校准，改回 ${base.h} 保存则恢复默认"/>
       <button class="est-item-ov-btn${edited ? " is-edited" : ""}" data-ov-btn="${esc(it.id)}" onclick="estItemOvToggle('${esc(it.id)}')" title="直接编辑这一项：名称 / 单位 / 工种 / 施工方式 / 高墙系数">✎</button>
@@ -40958,6 +42884,581 @@ async function estImportItems(input) {
   finally { if (input) input.value = ""; }
 }
 
+/* ===== 统一计价库（2026-12-18）：一个施工项一张计价卡 =====
+   计价卡把三处价格放在一处看清楚：
+     人工 = 标准工时（含校准）× 工种单价；材料 = 绑定的材料价目行（单价库）；协议价 = 门店与工程部约定的结算单价。
+   协议价按门店设置（门店专属价优先，其次全部门店默认价），支持「阶梯价」：按起量分档（1个/2-5个/6个起…），
+   不同量级执行不同单价；全量按档（默认）或分段累进。测算里直接按数量落档计价。
+   全员可查（门店据此核算付给工程部的费用），有测算管理权限者可在此设置协议价/阶梯价、绑定材料，并导出/导入价格表。 */
+let _estBookStore = "";   // 当前查看哪家门店的协议价（"" = 全部门店默认）
+let _estBookKw = "";
+let _estBookOpen = null;   // 计价库展开的分类集合（打开某分类后重绘仍保持展开）
+function estBookGroupToggle(name, open) {
+  if (!_estBookOpen) {
+    const first = (Estimate.WORK_GROUPS || [])[0];
+    _estBookOpen = new Set(first ? [first.g] : []);
+  }
+  if (open) _estBookOpen.add(name); else _estBookOpen.delete(name);
+}
+let _estTierEdit = null;  // 阶梯价编辑草稿 { itemId, mode:'flat'|'graduated', tiers:[{min,p}] }
+/* 施工项绑定的材料清单（2026-12-18 多材料）：兼容旧单值 string 与新数组 [{id,q}] */
+function estItemMatList(itemId, cfg) {
+  const v = ((cfg || estCfg()).itemMat || {})[itemId];
+  const arr = Array.isArray(v) ? v : (v ? [v] : []);
+  return arr.map((x) => (x && typeof x === "object")
+    ? { id: String(x.id || ""), q: Math.max(0, Number(x.q) || 1) }
+    : { id: String(x || ""), q: 1 }).filter((x) => x.id && x.q > 0);
+}
+/* 施工项绑定的材料价目行（第一个有效行，兼容旧调用）；多材料请用 estItemCardData().mats */
+function estCatalogRowForItem(itemId, name) {
+  const rows = [];
+  estCatalog().forEach((g) => (g.rows || []).forEach((r) => rows.push({ ...r, cat: g.cat || "" })));
+  const list = estItemMatList(itemId);
+  for (let i = 0; i < list.length; i++) {
+    const hit = rows.find((r) => r.id === list[i].id);
+    if (hit) return hit;
+  }
+  const nm = String(name || "").trim();
+  return nm ? (rows.find((r) => r.n === nm) || null) : null;
+}
+/* 单张计价卡的数据（纯函数，便于测试）：
+   人工 = 标准工时（含校准）× 工种单价；
+   材料 = ①显式绑定（可多条+用量）→ ②同名匹配 → ③自动补材料（EST_AUTO_MAT，按面积带出画面/板材/灯条等）；
+   综合单价 = 人工 + Σ材料（材料单位与施工项一致才计入，否则标「单位不同」）。 */
+function estItemCardData(it, storeId, cfg) {
+  const c = cfg || estCfg();
+  const p = c.params || {};
+  const wh = (c.WH || {})[it.id];
+  const h = (wh != null && wh !== "" && !isNaN(parseFloat(wh))) ? parseFloat(wh) : (Number(it.h) || 0);
+  const rate = (window.Estimate && Estimate.tradeRate) ? Estimate.tradeRate(it, p) : 0;
+  const labor = h * rate;
+  const rows = [];
+  estCatalog().forEach((g) => (g.rows || []).forEach((r) => rows.push({ ...r, cat: g.cat || "" })));
+  const mats = [];
+  // ① 显式绑定（多材料 + 用量 q）
+  const bound = (c.itemMat || {})[it.id];
+  const bArr = Array.isArray(bound) ? bound : (bound ? [bound] : []);
+  bArr.forEach((x) => {
+    const id = (x && typeof x === "object") ? String(x.id || "") : String(x || "");
+    const q = (x && typeof x === "object") ? Math.max(0, Number(x.q) || 1) : 1;
+    if (!id || !(q > 0)) return;
+    const row = rows.find((r) => r.id === id);
+    if (row) mats.push({ row, q, src: "bound" });
+  });
+  // ② 没绑定 → 同名匹配（单位一致才计入）
+  if (!mats.length && it.n) {
+    const hit = rows.find((r) => r.n === String(it.n).trim());
+    if (hit) mats.push({ row: hit, q: 1, src: "same" });
+  }
+  // ③ 仍没有 → 自动补材料（画面/板材/灯条/墙面基层等按面积自动带出）
+  if (!mats.length && typeof EST_AUTO_MAT !== "undefined" && EST_AUTO_MAT && EST_AUTO_MAT[it.id]) {
+    const defs = Array.isArray(EST_AUTO_MAT[it.id]) ? EST_AUTO_MAT[it.id] : [EST_AUTO_MAT[it.id]];
+    defs.forEach((d) => { if (d && d.cat) { const row = rows.find((r) => r.n === d.cat); if (row) mats.push({ row, q: 1, src: "auto" }); } });
+  }
+  const unitOf = (u) => (window.Estimate && Estimate.unitOf) ? Estimate.unitOf(u || "") : "";
+  mats.forEach((m) => {
+    m.fits = unitOf(m.row.u || "") === it.u && Number(m.row.p) > 0;
+    m.amount = m.fits ? Number(m.row.p) * m.q : 0;
+  });
+  const mat = mats.length ? mats[0].row : null;
+  const matFits = mats.some((m) => m.fits);
+  const matSum = mats.reduce((s, m) => s + (m.amount || 0), 0);
+  const ap = estAgreementFor(it.id, storeId, c);
+  return {
+    h, calibrated: wh != null && wh !== "", rate, labor,
+    mat, matFits, mats, matSum,
+    matSrc: mats.length ? mats[0].src : "",
+    comprehensive: labor + matSum,
+    ap,
+    storeOwn: !!(storeId && (c.agreement || {})[storeId] && c.agreement[storeId][it.id]),
+  };
+}
+function estBookStoreLabel() {
+  if (!_estBookStore) return "全部门店";
+  return (getStore(_estBookStore) || {}).name || "所选门店";
+}
+/* 阶梯价编辑区：起量 + 单价，一行一档；范围由起量自动推导（不用填止量，不会重叠/断档） */
+function estTierPreviewText(ed, unit) {
+  const u = unit || "";
+  const tiers = ((ed && ed.tiers) || []).map((t) => ({ min: Number(t.min), p: Number(t.p) }))
+    .filter((t) => t.min > 0 && t.p > 0).sort((a, b) => a.min - b.min);
+  if (!tiers.length) return "填好每一档的起量和单价后，这里自动预览各档适用范围";
+  const fmt = (n) => String(Math.round(n * 100) / 100);
+  const parts = tiers.map((t, i) => `${(window.Estimate && Estimate.tierRangeLabel) ? Estimate.tierRangeLabel(tiers, i, u) : (t.min + u)} ¥${t.p}/${u}`);
+  if (ed.mode === "graduated" && tiers.length > 1) {
+    let rem = 3, s = 0; const ps = [];
+    tiers.forEach((t, i) => {
+      const next = tiers[i + 1];
+      const cap = next ? next.min - t.min : Infinity;
+      const take = Math.max(0, Math.min(rem, cap));
+      if (take > 0) { s += take * t.p; ps.push(`${fmt(take)}×${t.p}`); rem -= take; }
+    });
+    return parts.join(" · ") + `｜分段累进：如 3${u} = ${ps.join(" + ")} = ¥${fmt(s)}`;
+  }
+  return parts.join(" · ") + `｜全量按档：数量落在哪一档，全部数量都按该档单价`;
+}
+function estTierEditorHtml(it, d) {
+  const ed = _estTierEdit, u = esc(it.u);
+  const tiers = ed.tiers || [];
+  const rows = tiers.map((t, i) => {
+    const next = tiers[i + 1];
+    const nextMin = next && Number(next.min) > 0 ? Number(next.min) : 0;
+    const curMin = Number(t.min);
+    const isInt = (n) => Math.abs(n - Math.round(n)) < 1e-9;
+    const hi = nextMin > 0 ? ((isInt(curMin) && isInt(nextMin)) ? nextMin - 1 : Math.round((nextMin - 0.001) * 1000) / 1000) : 0;
+    const range = nextMin > 0 ? `${t.min === "" ? "?" : t.min}${u} ～ ${hi}${u}`
+      : (curMin <= 1 || t.min === "" ? "不限量" : `≥${t.min}${u}`);
+    return `<div class="est-tier-row">
+      <span class="est-tier-idx">${i + 1}</span>
+      <input class="input est-tier-inp" type="number" min="0.01" step="1" data-tier-min="${i}" value="${t.min === "" ? "" : esc(t.min)}" placeholder="起量" oninput="estTierPreviewRefresh()"/>
+      <span class="est-tier-unit">${u} 起</span>
+      <input class="input est-tier-inp" type="number" min="0" step="0.01" data-tier-p="${i}" value="${t.p === "" ? "" : esc(t.p)}" placeholder="单价" oninput="estTierPreviewRefresh()"/>
+      <span class="est-tier-unit">元/${u}</span>
+      <span class="est-tier-range">${esc(range)}</span>
+      <button type="button" class="est-cat-rowdel" onclick="estTierRowDel(${i})" title="删除这一档">×</button>
+    </div>`;
+  }).join("");
+  return `<div class="est-pb-row est-pb-row--ap est-tier-editor">
+    <div class="est-tier-head"><b>协议价阶梯 · ${esc(estBookStoreLabel())}</b><span class="est-tier-hint">按「起量」分档：填 1 / 2 / 6，就是 1${u} 一档、2～5${u} 一档、6${u} 起一档</span></div>
+    ${rows}
+    <div class="est-tier-foot">
+      <button type="button" class="btn small outline" onclick="estTierRowAdd()">＋ 添加阶梯</button>
+      <label class="est-tier-mode">计价方式
+        <select class="input" data-tier-mode onchange="estTierModeChange(this.value)">
+          <option value="flat"${ed.mode !== "graduated" ? " selected" : ""}>全量按档（数量落在哪档，全部按该档单价）</option>
+          <option value="graduated"${ed.mode === "graduated" ? " selected" : ""}>分段累进（像阶梯电费，逐段累加）</option>
+        </select>
+      </label>
+      <span class="est-tier-btns">
+        <button type="button" class="btn small primary" onclick="estTierSave('${esc(it.id)}')">保存</button>
+        <button type="button" class="btn small outline" onclick="estTierCancel()">取消</button>
+        ${d.comprehensive > 0 ? `<button type="button" class="btn small outline" onclick="estTierFillComp(${Math.round(d.comprehensive * 100) / 100})" title="把综合单价（人工+材料）填入第一档，可再手动调">按综合单价</button>` : ""}
+      </span>
+    </div>
+    <div class="est-tier-preview">${esc(estTierPreviewText(ed, it.u))}</div>
+  </div>`;
+}
+function estTierEditOpen(itemId) {
+  const it = (Estimate.WORK_ITEMS || []).find((x) => x.id === itemId); if (!it) return;
+  const c = estCfg();
+  const scope = _estBookStore || "*";
+  const raw = ((c.agreement || {})[scope] || {})[itemId];
+  const n = estAgreementNorm(raw);
+  _estTierEdit = {
+    itemId,
+    mode: n ? n.mode : "flat",
+    tiers: n ? n.tiers.map((t) => ({ min: t.min, p: t.p })) : [{ min: 1, p: "" }],
+  };
+  estOpenPriceBook(true);
+  const first = document.querySelector("#estDrawer .est-tier-editor [data-tier-p]");
+  if (first && !first.value) first.focus();
+}
+function estTierCollect() {
+  if (!_estTierEdit) return;
+  document.querySelectorAll("#estDrawer [data-tier-min]").forEach((el) => {
+    const i = Number(el.dataset.tierMin);
+    if (_estTierEdit.tiers[i]) _estTierEdit.tiers[i].min = el.value === "" ? "" : Number(el.value);
+  });
+  document.querySelectorAll("#estDrawer [data-tier-p]").forEach((el) => {
+    const i = Number(el.dataset.tierP);
+    if (_estTierEdit.tiers[i]) _estTierEdit.tiers[i].p = el.value === "" ? "" : Number(el.value);
+  });
+  const ms = document.querySelector("#estDrawer [data-tier-mode]");
+  if (ms) _estTierEdit.mode = ms.value === "graduated" ? "graduated" : "flat";
+}
+function estTierPreviewRefresh() {
+  if (!_estTierEdit) return;
+  const tiers = [];
+  document.querySelectorAll("#estDrawer [data-tier-min]").forEach((el) => { const i = Number(el.dataset.tierMin); tiers[i] = tiers[i] || {}; tiers[i].min = el.value; });
+  document.querySelectorAll("#estDrawer [data-tier-p]").forEach((el) => { const i = Number(el.dataset.tierP); tiers[i] = tiers[i] || {}; tiers[i].p = el.value; });
+  const it = (Estimate.WORK_ITEMS || []).find((x) => x.id === _estTierEdit.itemId);
+  const box = document.querySelector("#estDrawer .est-tier-preview");
+  if (box) box.textContent = estTierPreviewText({ tiers, mode: _estTierEdit.mode }, it ? it.u : "");
+}
+function estTierRowAdd() {
+  estTierCollect();
+  if (!_estTierEdit) return;
+  const maxMin = _estTierEdit.tiers.reduce((m, t) => Math.max(m, Number(t.min) || 0), 0);
+  _estTierEdit.tiers.push({ min: Math.round((maxMin + 1) * 1000) / 1000, p: "" });
+  estOpenPriceBook(true);
+  const ps = document.querySelectorAll("#estDrawer .est-tier-editor [data-tier-p]");
+  if (ps.length) ps[ps.length - 1].focus();
+}
+function estTierRowDel(i) {
+  estTierCollect();
+  if (!_estTierEdit) return;
+  if (_estTierEdit.tiers.length <= 1) { toast("至少保留一档；不想设阶梯价可点「取消」，或删除整个协议价"); return; }
+  _estTierEdit.tiers.splice(i, 1);
+  estOpenPriceBook(true);
+}
+function estTierModeChange(v) {
+  estTierCollect();
+  if (!_estTierEdit) return;
+  _estTierEdit.mode = v === "graduated" ? "graduated" : "flat";
+  estOpenPriceBook(true);
+}
+function estTierCancel() { _estTierEdit = null; estOpenPriceBook(true); }
+function estTierFillComp(value) {
+  if (!_estTierEdit) return;
+  estTierCollect();
+  const v = Math.round((Number(value) || 0) * 100) / 100;
+  if (!(v > 0)) { toast("综合单价为 0，无法填入"); return; }
+  _estTierEdit.tiers = _estTierEdit.tiers.length ? _estTierEdit.tiers : [{ min: 1, p: "" }];
+  _estTierEdit.tiers[0].p = v;
+  estOpenPriceBook(true);
+}
+async function estTierSave(itemId) {
+  if (!estCanManage()) { toast("无测算管理权限，无法设置协议价"); return; }
+  if (!_estTierEdit) return;
+  estTierCollect();
+  const it = (Estimate.WORK_ITEMS || []).find((x) => x.id === itemId); if (!it) return;
+  const rows = _estTierEdit.tiers.map((t) => ({ min: Number(t.min), p: Number(t.p) }));
+  if (rows.some((t) => !(t.min > 0) || !(t.p > 0))) { toast("每一档都要填大于 0 的起量和单价"); return; }
+  if (new Set(rows.map((t) => t.min)).size !== rows.length) { toast("起量不能重复：每一档的起量必须不同"); return; }
+  rows.sort((a, b) => a.min - b.min);
+  if (rows[0].min !== 1 && !confirm(`第一档起量是 ${rows[0].min}，数量小于 ${rows[0].min} 时也按第一档单价算。\n建议第一档从 1 开始，仍要保存吗？`)) return;
+  const c = estCfg();
+  const scope = _estBookStore || "*";
+  c.agreement = c.agreement || {};
+  c.agreement[scope] = c.agreement[scope] || {};
+  c.agreement[scope][itemId] = {
+    u: it.u, mode: _estTierEdit.mode === "graduated" ? "graduated" : "flat",
+    tiers: rows.map((t) => ({ min: Math.round(t.min * 1000) / 1000, p: Math.round(t.p * 100) / 100 })),
+    at: new Date().toISOString(), by: (currentProfile && currentProfile.id) || "", byName: (currentProfile && currentProfile.name) || "",
+  };
+  const ok = await saveEstimateConfig(c, { note: `设置协议价${rows.length > 1 ? "阶梯" : ""}：${it.n}（${estBookStoreLabel()}）` + (rows.length > 1 ? ` ${rows.length} 档` : "") });
+  if (ok) { _estTierEdit = null; estOpenPriceBook(true); }
+}
+function estOpenPriceBook(keepScroll) {
+  if (!window.Estimate) return;
+  if (_estBookStore && !(cache.stores || []).some((s) => s.id === _estBookStore)) _estBookStore = "";
+  const canEdit = estCanManage();
+  const c = estCfg();
+  const TRADES = Estimate.TRADES || {};
+  const kw = _estBookKw.trim();
+  const synHit = (it) => Object.keys(c.synonyms || {}).some((w) => w.includes(kw) && c.synonyms[w] === it.id);
+  const items = (Estimate.WORK_ITEMS || []).filter((it) => it && it.n);
+  const groups = (Estimate.WORK_GROUPS || []).map((g) => ({
+    g: g.g, rows: (g.rows || []).map((a) => items.find((x) => x.id === a[0])).filter(Boolean),
+  })).filter((x) => x.rows.length);
+  const card = (it) => {
+    const d = estItemCardData(it, _estBookStore, c);
+    const trade = TRADES[it.tr] ? TRADES[it.tr].n : "普工";
+    const iid = esc(it.id);
+    const editing = _estTierEdit && _estTierEdit.itemId === it.id;
+    const SRC_N = { bound: "已绑定", same: "同名", auto: "自动补" };
+    const matHtml = d.mats.length
+      ? d.mats.map((m) => `<span class="est-pb-matrow"><i class="est-pb-src est-pb-src--${m.src}">${SRC_N[m.src] || "材料"}</i>${esc(m.row.n)} <b>¥${m.row.p}</b>/${esc(m.row.u || "")}${m.q !== 1 ? ` × ${m.q}` : ""}${m.fits ? "" : `<em class="est-pb-matwarn" title="材料单位与施工项单位不一致，不能直接相加">单位不同，不计入综合</em>`}</span>`).join("")
+      : `<span class="est-pb-matnone">未含材料（纯人工安装项，材料另计）</span>`;
+    let apHtml = `<span class="est-pb-ap-none">未设置，测算按定额计价</span>`;
+    if (d.ap) {
+      if (d.ap.tiered) {
+        const grad = d.ap.mode === "graduated";
+        apHtml = `<span class="est-pb-tiers">${d.ap.tiers.map((t, i) => `<i class="est-tier-chip${grad ? " is-grad" : ""}">${esc(Estimate.tierRangeLabel(d.ap.tiers, i, it.u))} <b>¥${t.p}</b></i>`).join("")}</span><i class="est-pb-tag${grad ? " is-grad" : ""}">${grad ? "分段累进" : "全量按档"}</i>`;
+      } else {
+        apHtml = `<b class="est-pb-ap${d.storeOwn ? " is-own" : ""}">¥${d.ap.p}/${esc(it.u)}</b>`;
+      }
+    }
+    const apRow = editing ? estTierEditorHtml(it, d) : `<div class="est-pb-row est-pb-row--ap">
+        <span class="est-pb-ap-lb">协议价 · ${esc(estBookStoreLabel())}</span>
+        ${apHtml}
+        <span class="est-pb-ap-src">${d.ap ? (d.storeOwn ? "本门店专属" : "沿用全部门店默认") : ""}</span>
+        ${canEdit ? `<span class="est-pb-ap-edit">
+          <button class="btn small primary" onclick="estTierEditOpen('${iid}')">${d.ap ? "编辑阶梯价" : "设置阶梯价"}</button>
+          ${d.ap && (d.storeOwn || !_estBookStore) ? `<button class="btn small outline" onclick="estAgreementDel('${iid}')" title="${_estBookStore ? "删除本门店专属价，改用全部门店默认价" : "删除全部门店默认价"}">${_estBookStore ? "删除本店价" : "删除默认价"}</button>` : ""}
+        </span>` : ""}
+      </div>`;
+    return `<div class="est-pb-card" data-pb="${iid}">
+      <div class="est-pb-row est-pb-row--head"><b>${esc(it.n)}</b><span class="est-pb-unit">/${esc(it.u)}</span><i class="est-pb-tag">${esc(trade)}</i>${d.calibrated ? '<i class="est-pb-tag is-cal">已校准</i>' : ""}${it.hf ? '<i class="est-pb-tag">受高度系数</i>' : ""}</div>
+      <div class="est-pb-row est-pb-row--parts">
+        <span title="标准工时 × 工种单价（不含高度/墙面系数）">人工 <b>${d.h}</b> 工时 × <b>${d.rate}</b> 元 = <b>≈¥${Math.round(d.labor)}</b>/${esc(it.u)}</span>
+        <span class="est-pb-mat">${matHtml}${canEdit ? ` <button class="est-pb-link" onclick="estItemMatBindToggle('${iid}')" title="为这个施工项绑定材料价目行（可绑多条 + 用量），用于综合单价">${d.mats.length ? "材料清单" : "绑定材料"}</button>` : ""}</span>
+        <span class="est-pb-linkbox" id="estMatBind_${iid}" hidden></span>
+        <span class="est-pb-comp" title="综合单价 = 人工 + 材料（材料单位与施工项一致才计入）">${d.matFits ? `综合单价 <b>≈¥${Math.round(d.comprehensive)}</b>/${esc(it.u)}` : `综合单价 <b>≈¥${Math.round(d.labor)}</b>/${esc(it.u)}<em>（仅人工）</em>`}</span>
+      </div>
+      ${apRow}
+    </div>`;
+  };
+  const body = groups.map((g, gi) => {
+    const matHit = (it) => { const d = estItemCardData(it, _estBookStore, c); return d.mats.some((m) => String(m.row.n || "").includes(kw)); };
+    const rows = kw ? g.rows.filter((it) => it.n.includes(kw) || ((TRADES[it.tr] || {}).n || "").includes(kw) || synHit(it) || matHit(it)) : g.rows;
+    if (!rows.length) return "";
+    const openNow = !!kw || (_estBookOpen ? _estBookOpen.has(g.g) : gi === 0);
+    return `<details class="est-pb-group"${openNow ? " open" : ""} ontoggle="estBookGroupToggle('${esc(g.g)}', this.open)"><summary>${esc(g.g)}<span>${rows.length} 项</span></summary>${rows.map(card).join("")}</details>`;
+  }).join("") || `<div class="est-empty est-empty-compact">没有匹配的施工项</div>`;
+  const prevBody = document.querySelector("#estDrawer .est-drawer-body");
+  const keepTop = keepScroll && prevBody ? prevBody.scrollTop : 0;
+  estShowDrawer("统一计价库 · 施工项计价卡", (canEdit ? estCfgHubTabs("book") : "") + `
+    <div class="est-pb-bar">
+      <label>协议价门店 <select class="input" onchange="estBookStoreChange(this.value)">${estStoreOptionsHtml(_estBookStore)}</select></label>
+      <input class="input" placeholder="搜索施工项 / 工种 / 同义词 / 材料名…" value="${esc(_estBookKw)}" oninput="estBookFilter(this.value)"/>
+      <button class="btn small outline" onclick="estOpenCoverage()" title="盘点遗漏：哪些施工项只有人工没材料、没设协议价，哪些单价库行没被引用">🔍 覆盖检查</button>
+      <button class="btn small outline" onclick="estExportPriceTable()" title="导出价格表 CSV（全部门店+所选门店的协议价阶梯，含人工/综合参考价，Excel/WPS 可编辑）">📤 导出价格表</button>
+      ${canEdit ? `<label class="btn small outline est-import-label" title="导入价格表 CSV（门店/施工项/起量/单价/计价方式），覆盖或按门店+施工项合并">📥 导入价格表<input type="file" accept=".csv,text/csv" onchange="estImportPriceTable(this)" hidden/></label>` : ""}
+      <span class="est-pb-pv">${esc(estPvLabel())}</span>
+    </div>
+    <div class="est-cfg-tip">门店在这里查「这项活付给工程部多少钱」：<b>协议价</b>是双方约定的结算单价，支持<b>阶梯价</b>——按数量分档（如 1 个一档、2–5 个一档、6 个起一档），不同量级执行不同单价；测算时优先按它计价，没设协议价的施工项按「工时 × 工种单价」计价。<br>阶梯规则：按本行数量落在哪一档，<b>全量按档</b>（默认）或<b>分段累进</b>（逐段累加）。三处价格分工：<b>人工</b>＝施工项工时 × 工种单价（施工项·工时 / 参数与单价）；<b>材料</b>＝单价库（材料/设备/机械/费率价目，可绑定到施工项或按同名/自动补带出）；<b>结算价</b>＝本页协议价。综合单价 = 人工 + 材料，仅供对照。${canEdit ? "有管理权限者可设置/编辑阶梯价（按门店或全部门店）、绑定材料、导出/导入价格表。" : "价格表可由有管理权限者导出，在 Excel/WPS 里改好再导入。"}</div>
+    <div id="estPbList">${body}</div>`);
+  const nb = document.querySelector("#estDrawer .est-drawer-body");
+  if (nb && keepTop) nb.scrollTop = keepTop;
+}
+function estBookStoreChange(v) {
+  _estBookStore = v || "";
+  _estTierEdit = null;
+  estOpenPriceBook();
+}
+function estBookFilter(v) {
+  _estBookKw = String(v || "");
+  estOpenPriceBook();
+  const inp = document.querySelector("#estDrawer .est-pb-bar input");
+  if (inp) { inp.focus(); const n = inp.value.length; try { inp.setSelectionRange(n, n); } catch (_) {} }
+}
+/* 设置协议价（旧版单一价入口，保留兼容）：门店专属（选了门店）或全部门店默认 */
+async function estAgreementSave(itemId) {
+  if (!estCanManage()) { toast("无测算管理权限，无法设置协议价"); return; }
+  const it = (Estimate.WORK_ITEMS || []).find((x) => x.id === itemId);
+  const inp = document.querySelector(`#estDrawer [data-ap-inp="${itemId}"]`);
+  if (!it || !inp) return;
+  const p = Number(inp.value);
+  const c = estCfg();
+  const scope = _estBookStore || "*";
+  c.agreement = c.agreement || {};
+  c.agreement[scope] = c.agreement[scope] || {};
+  if (!(p > 0)) {
+    if (!c.agreement[scope][itemId]) { toast("请输入大于 0 的协议价"); return; }
+    if (!confirm(`删除「${it.n}」在 ${estBookStoreLabel()} 的协议价？`)) return;
+    delete c.agreement[scope][itemId];
+  } else {
+    c.agreement[scope][itemId] = { p: Math.round(p * 100) / 100, u: it.u, at: new Date().toISOString(), by: (currentProfile && currentProfile.id) || "", byName: (currentProfile && currentProfile.name) || "" };
+  }
+  await saveEstimateConfig(c, { note: `${p > 0 ? "设置" : "删除"}协议价：${it.n}（${estBookStoreLabel()}）` });
+  estOpenPriceBook();
+}
+function estAgreementFill(itemId, value) {
+  const inp = document.querySelector(`#estDrawer [data-ap-inp="${itemId}"]`);
+  if (inp) { inp.value = Math.round(Number(value) * 100) / 100; inp.focus(); }
+}
+async function estAgreementDel(itemId) {
+  if (!estCanManage()) return;
+  const scope = _estBookStore || "*";
+  const it = (Estimate.WORK_ITEMS || []).find((x) => x.id === itemId);
+  const c = estCfg();
+  if (!it || !(c.agreement || {})[scope] || !c.agreement[scope][itemId]) return;
+  const where = _estBookStore ? "本门店专属协议价，改为沿用全部门店默认价" : "全部门店默认协议价";
+  if (!confirm(`删除「${it.n}」的${where}？`)) return;
+  delete c.agreement[scope][itemId];
+  await saveEstimateConfig(c, { note: `删除协议价：${it.n}（${estBookStoreLabel()}）` });
+  _estTierEdit = null;
+  estOpenPriceBook(true);
+}
+/* 价格表导出（2026-12-18）：全部门店默认 + 各门店专属 + 当前所选门店，每个施工项一行一档；
+   人工参考/综合单价列供对照，导入时只看 门店/施工项/起量/单价/计价方式，改完可原样导回 */
+function estAgreementScopesAll(c) {
+  const scopes = Object.keys((c || {}).agreement || {});
+  if (_estBookStore && scopes.indexOf(_estBookStore) < 0) scopes.push(_estBookStore);
+  if (!scopes.length) scopes.push("*");
+  const nm = (s) => (s === "*" ? "全部门店" : ((getStore(s) || {}).name || s));
+  return scopes.sort((a, b) => (a === "*" ? -1 : b === "*" ? 1 : String(nm(a)).localeCompare(String(nm(b)), "zh")));
+}
+function estExportPriceTable() {
+  if (!window.Estimate) return;
+  const c = estCfg();
+  const items = (Estimate.WORK_ITEMS || []).filter((x) => x && x.n);
+  const scopes = estAgreementScopesAll(c);
+  const header = ["门店", "门店ID", "施工项", "施工项ID", "单位", "人工参考单价", "综合单价", "起量", "单价", "计价方式", "说明"];
+  const rows = [];
+  scopes.forEach((scope) => {
+    const scopeName = scope === "*" ? "全部门店" : ((getStore(scope) || {}).name || scope);
+    const ag = (c.agreement || {})[scope] || {};
+    items.forEach((it) => {
+      const d = estItemCardData(it, scope === "*" ? "" : scope, c);
+      const raw = ag[it.id];
+      const n = raw ? estAgreementNorm(raw) : null;
+      const base = [scopeName, scope, it.n, it.id, it.u, Math.round(d.labor * 100) / 100, Math.round(d.comprehensive * 100) / 100];
+      if (!n) { rows.push([...base, "", "", "", "未设置"]); return; }
+      const modeTxt = n.mode === "graduated" && n.tiers.length > 1 ? "分段累进" : "全量按档";
+      n.tiers.forEach((t, i) => rows.push([...base, t.min, t.p, modeTxt, i === 0 ? (n.tiers.length > 1 ? "阶梯价" : "单一价") : "阶梯价"]));
+    });
+  });
+  estDownloadCsv("GG计价库-协议价表-" + new Date().toISOString().slice(0, 10) + ".csv", header, rows);
+  toast(`已导出 ${scopes.length} 个价格范围 / ${items.length} 个施工项，Excel/WPS 编辑后可导入`);
+}
+/* 价格表导入：CSV（本系统导出的格式即可）；按 门店+施工项 归组，多行起量=多档；
+   门店ID 为空/全部门店 → "*"；施工项按 ID 或名称匹配；单价/起量都空的行（未设置）忽略 */
+async function estImportPriceTable(input) {
+  if (!estCanManage()) { toast("无测算管理权限，无法导入价格表"); return; }
+  const file = input && input.files && input.files[0];
+  if (!file) return;
+  try {
+    const txt = (await estReadTextFile(file)).replace(/^\uFEFF/, "");
+    if (!txt.trim()) throw new Error("文件是空的");
+    const rows = estParseCsv(txt);
+    const head = rows[0] || [];
+    const ciScopeName = estCsvCol(head, ["门店", "门店名称"]);
+    const ciScopeId = estCsvCol(head, ["门店ID", "门店id"]);
+    const ciItemName = estCsvCol(head, ["施工项", "施工项名称"]);
+    const ciItemId = estCsvCol(head, ["施工项ID", "施工项id"]);
+    const ciUnit = estCsvCol(head, ["单位"]);
+    const ciMin = estCsvCol(head, ["起量", "起始数量", "最小数量"]);
+    const ciP = estCsvCol(head, ["单价", "协议价", "单价(元)"]);
+    const ciMode = estCsvCol(head, ["计价方式", "方式"]);
+    if (ciMin < 0 || ciP < 0 || (ciScopeId < 0 && ciScopeName < 0) || (ciItemId < 0 && ciItemName < 0)) {
+      throw new Error("CSV 需要「门店」「施工项」「起量」「单价」列（请用本系统导出的价格表模板）");
+    }
+    const items = (Estimate.WORK_ITEMS || []).filter((x) => x && x.n);
+    const stores = cache.stores || [];
+    const resolveScope = (idTxt, nameTxt) => {
+      const id = String(idTxt || "").trim(), nm = String(nameTxt || "").trim();
+      if (id === "*" || nm === "全部门店" || nm === "全部门店默认" || nm === "默认") return "*";
+      if (id && stores.some((s) => s.id === id)) return id;
+      if (nm) { const s = stores.find((x) => x.name === nm); if (s) return s.id; }
+      return "";
+    };
+    const resolveItem = (idTxt, nameTxt) => {
+      const id = String(idTxt || "").trim(), nm = String(nameTxt || "").trim();
+      if (id) { const it = items.find((x) => x.id === id); if (it) return it; }
+      if (nm) { const exact = items.find((x) => x.n === nm); if (exact) return exact; }
+      return null;
+    };
+    const map = new Map();
+    const bad = [];
+    rows.slice(1).forEach((r) => {
+      const nameTxt = ciItemName >= 0 ? String(r[ciItemName] || "").trim() : "";
+      const pTxt = String(r[ciP] || "").trim();
+      const minTxt = ciMin >= 0 ? String(r[ciMin] || "").trim() : "";
+      if (!pTxt && !minTxt) return; // 未设置行
+      const scope = resolveScope(ciScopeId >= 0 ? r[ciScopeId] : "", ciScopeName >= 0 ? r[ciScopeName] : "");
+      const it = resolveItem(ciItemId >= 0 ? r[ciItemId] : "", nameTxt);
+      if (!scope || !it) { bad.push(nameTxt || "?"); return; }
+      const p = Number(pTxt), min = Number(minTxt || 1);
+      if (!(p > 0) || !(min > 0)) { bad.push(it.n + "（起量/单价无效）"); return; }
+      const uCsv = ciUnit >= 0 ? String(r[ciUnit] || "").trim() : "";
+      if (uCsv && uCsv !== it.u) { bad.push(it.n + "（单位应为 " + it.u + "）"); return; }
+      const modeTxt = ciMode >= 0 ? String(r[ciMode] || "") : "";
+      const g = map.get(scope) || {};
+      const e = g[it.id] || { mode: "flat", tiers: [] };
+      if (modeTxt.indexOf("分段") >= 0) e.mode = "graduated";
+      e.tiers.push({ min, p });
+      g[it.id] = e;
+      map.set(scope, g);
+    });
+    if (!map.size) throw new Error("没有可导入的有效价格行" + (bad.length ? "（" + Array.from(new Set(bad)).slice(0, 3).join("、") + " 无法识别）" : ""));
+    const groups = Array.from(map.values()).reduce((n, g) => n + Object.keys(g).length, 0);
+    const cover = confirm(`识别到 ${map.size} 个价格范围 / ${groups} 个施工项的协议价。\n\n【确定】覆盖当前全部协议价表（文件里没有的门店/施工项会被清空）\n【取消】按门店+施工项合并：文件里有的覆盖，其余保留`);
+    const c = estCfg();
+    const now = new Date().toISOString();
+    const by = (currentProfile && currentProfile.id) || "", byName = (currentProfile && currentProfile.name) || "";
+    const cleanScope = (g) => {
+      const out = {};
+      Object.keys(g).forEach((itemId) => {
+        const e = g[itemId];
+        const it = items.find((x) => x.id === itemId);
+        const n = estAgreementNorm({ u: it ? it.u : "", mode: e.mode, tiers: e.tiers });
+        if (n) out[itemId] = { u: it ? it.u : "", mode: n.mode, tiers: n.tiers, at: now, by, byName };
+      });
+      return out;
+    };
+    if (cover) {
+      c.agreement = {};
+      map.forEach((g, scope) => { const clean = cleanScope(g); if (Object.keys(clean).length) c.agreement[scope] = clean; });
+    } else {
+      c.agreement = c.agreement || {};
+      map.forEach((g, scope) => { c.agreement[scope] = Object.assign({}, c.agreement[scope] || {}, cleanScope(g)); });
+    }
+    const ok = await saveEstimateConfig(c, { note: `导入价格表（${cover ? "覆盖" : "合并"}）：${map.size} 个范围 / ${groups} 项` });
+    if (!ok) return;
+    _estTierEdit = null;
+    if (bad.length) toast("已导入；以下行无法识别已跳过：" + Array.from(new Set(bad)).slice(0, 3).join("、") + (bad.length > 3 ? " 等" + bad.length + "行" : ""), 6000);
+    else toast(`价格表已导入：${map.size} 个范围 / ${groups} 项`);
+    estOpenPriceBook();
+  } catch (e) { toast("导入失败：" + (e.message || "文件格式不对")); }
+  finally { if (input) input.value = ""; }
+}
+/* 材料绑定：点「绑定材料」时才生成下拉（避免每张卡都渲染上百个选项） */
+/* 材料绑定编辑器（2026-12-18 多材料）：草稿态编辑（选行 + 用量 + 增删），点「保存」才落库 */
+let _estMatEdit = null; // { itemId, list:[{id,q}] }
+function estItemMatBindToggle(itemId) {
+  const box = document.getElementById("estMatBind_" + itemId);
+  if (!box) return;
+  if (!box.hidden && _estMatEdit && _estMatEdit.itemId === itemId) { box.hidden = true; _estMatEdit = null; return; }
+  _estMatEdit = { itemId, list: estItemMatList(itemId).map((x) => ({ id: x.id, q: x.q })) };
+  box.innerHTML = estItemMatEditorHtml(_estMatEdit);
+  box.hidden = false;
+}
+function estItemMatEditorHtml(ed) {
+  const rows = [];
+  estCatalog().forEach((g) => (g.rows || []).forEach((r) => rows.push({ ...r, cat: g.cat || "" })));
+  const opts = (cur) => `<option value="">选择材料价目行…</option>` + rows.map((r) => `<option value="${esc(r.id)}"${r.id === cur ? " selected" : ""}>${esc(r.cat)} · ${esc(r.n)} ¥${r.p}/${esc(r.u || "")}</option>`).join("");
+  const lines = (ed.list || []).map((m, i) => `<div class="est-pb-matedit-row">
+      <select class="input" onchange="estItemMatRowSet(${i}, this.value)">${opts(m.id)}</select>
+      <input class="input est-pb-matq" type="number" min="0" step="0.01" value="${m.q}" title="每 1 个施工项单位用多少材料（默认 1）" onchange="estItemMatQtySet(${i}, this.value)"/>
+      <button class="est-pb-link" onclick="estItemMatRowDel(${i})" title="移除这条材料">移除</button>
+    </div>`).join("");
+  return `${lines || `<div class="est-pb-matnone">还没绑定材料；不绑定则按同名 / 自动补规则匹配</div>`}
+    <div class="est-pb-matedit-bar">
+      <button class="btn small outline" onclick="estItemMatRowAdd()">＋ 添加材料</button>
+      <button class="btn small primary" onclick="estItemMatCommit()">保存</button>
+      <button class="btn small outline" onclick="estItemMatCancel()">取消</button>
+      <span class="est-pb-matedit-tip">可绑多条；材料单位与施工项一致（如都是 ㎡）才计入综合单价</span>
+    </div>`;
+}
+function estMatEditRender() {
+  if (!_estMatEdit) return;
+  const box = document.getElementById("estMatBind_" + _estMatEdit.itemId);
+  if (box) { box.innerHTML = estItemMatEditorHtml(_estMatEdit); box.hidden = false; }
+}
+function estItemMatRowAdd() {
+  if (!_estMatEdit) return;
+  if (_estMatEdit.list.length >= 8) { toast("一个施工项最多绑定 8 条材料"); return; }
+  _estMatEdit.list.push({ id: "", q: 1 });
+  estMatEditRender();
+}
+function estItemMatRowSet(i, rowId) {
+  if (!_estMatEdit || !_estMatEdit.list[i]) return;
+  _estMatEdit.list[i].id = rowId;
+  estMatEditRender();
+}
+function estItemMatQtySet(i, v) {
+  if (!_estMatEdit || !_estMatEdit.list[i]) return;
+  _estMatEdit.list[i].q = Math.max(0, Number(v) || 1);
+  estMatEditRender();
+}
+function estItemMatRowDel(i) {
+  if (!_estMatEdit) return;
+  _estMatEdit.list.splice(i, 1);
+  estMatEditRender();
+}
+function estItemMatCancel() {
+  if (!_estMatEdit) return;
+  const box = document.getElementById("estMatBind_" + _estMatEdit.itemId);
+  if (box) box.hidden = true;
+  _estMatEdit = null;
+}
+async function estItemMatCommit() {
+  if (!estCanManage() || !_estMatEdit) return;
+  const itemId = _estMatEdit.itemId;
+  const list = _estMatEdit.list.filter((x) => x && x.id).map((x) => ({ id: String(x.id), q: Math.max(0.01, Number(x.q) || 1) }));
+  if (_estMatEdit.list.some((x) => x && !x.id)) { toast("有一行还没选材料，请选择或移除"); return; }
+  const c = estCfg();
+  c.itemMat = c.itemMat || {};
+  const it = (Estimate.WORK_ITEMS || []).find((x) => x.id === itemId);
+  if (list.length) c.itemMat[itemId] = list; else delete c.itemMat[itemId];
+  const ok = await saveEstimateConfig(c, { note: `${list.length ? "绑定材料" : "解除材料"}：${it ? it.n : itemId}` + (list.length ? `（${list.length} 条）` : "") });
+  if (!ok) return;
+  _estMatEdit = null;
+  estOpenPriceBook(true);
+}
+/* 兼容旧入口：绑定/解除单条材料 */
+async function estItemMatSet(itemId, rowId) {
+  if (!estCanManage()) return;
+  const c = estCfg();
+  c.itemMat = c.itemMat || {};
+  const it = (Estimate.WORK_ITEMS || []).find((x) => x.id === itemId);
+  if (rowId) c.itemMat[itemId] = rowId; else delete c.itemMat[itemId];
+  await saveEstimateConfig(c, { note: `${rowId ? "绑定" : "解除"}材料价目：${it ? it.n : itemId}` });
+  estOpenPriceBook();
+}
+
 /* 当前单价库：用户配置优先（存 estimate_config.catalog），兜底内核默认（数组行转对象行） */
 function estCatalog() {
   const c = estCfg();
@@ -40970,13 +43471,53 @@ function estCatalog() {
 }
 let _estCatEdit = false;
 let _estCatDraft = null;   // 编辑草稿：进入编辑模式时从当前单价库快照，保存才落配置（与模板管理同口径，取消不污染内存配置）
-/* 单价库抽屉：全员可看参考价；有测算管理权限者可进编辑模式（改价/改名/增删行/增删分类），存 estimate_config.catalog */
+let _estCatKw = "";        // 单价库只读态搜索词（按名称/分类/备注/类型过滤）
+/* 单价库每行的用途类型（2026-12-18）：让用户一眼看出这行价「管什么、参不参与测算」 */
+function estCatalogRowKind(row, cat) {
+  const id = String((row && row.id) || "");
+  const c = String(cat || "");
+  if (id.indexOf("calc:") === 0) return { k: "calc", label: "测算参数", tip: "直接参与测算：运输/设备台班/辅材费率/拆除等，改价即改测算结果" };
+  if (id.indexOf("dm:") === 0) return { k: "recipe", label: "门头配方", tip: "门头配方材料费按精确同名取值，改价即改配方材料费" };
+  if (id.indexOf("wm:") === 0) return { k: "auto", label: "墙面自动补", tip: "识别到墙面基层施工项时按面积自动补材料，改价即改补料金额" };
+  if (id.indexOf("im:") === 0) return { k: "auto", label: "装修自动补", tip: "识别到雨棚/室内装修施工项时按面积或长度自动补材料，改价即改补料金额" };
+  if (/人工/.test(c)) return { k: "ref", label: "人工参考", tip: "人工日薪/单价参考；实际人工费按施工项「工时 × 工种单价」算" };
+  if (/设备|机械|高空/.test(c)) return { k: "ref", label: "设备机械", tip: "台班/租赁参考价；吊篮/吊车按高度自动算，挖机等按机械工序自动关联" };
+  if (/运输|杂费|拆除|售后|其他/.test(c)) return { k: "ref", label: "杂费参考", tip: "运输/审批/保险/拆除等参考价；运输按元/公里在测算里自动算" };
+  return { k: "ref", label: "参考价", tip: "备查参考价：可在施工项上绑定后计入综合单价，或按同名被配方/自动补引用" };
+}
+/* 单价库某行被哪些地方引用：绑定（多材料）/ 自动补材料 / 自动设备 / 同名施工项 / 门头配方 */
+function estCatalogRowUsage(row, cfg) {
+  const c = cfg || estCfg();
+  const out = { kind: estCatalogRowKind(row), bound: [], auto: [], equip: [], sameItem: [], recipe: String((row && row.id) || "").indexOf("dm:") === 0 };
+  const id = row && row.id, nm = String((row && row.n) || "");
+  Object.keys(c.itemMat || {}).forEach((iid) => {
+    const v = c.itemMat[iid];
+    const arr = Array.isArray(v) ? v : (v ? [v] : []);
+    if (arr.some((x) => ((x && typeof x === "object") ? x.id : x) === id)) out.bound.push(iid);
+  });
+  const auto = (typeof EST_AUTO_MAT !== "undefined" && EST_AUTO_MAT) ? EST_AUTO_MAT : {};
+  Object.keys(auto).forEach((iid) => {
+    const defs = Array.isArray(auto[iid]) ? auto[iid] : [auto[iid]];
+    if (defs.some((d) => d && d.cat === nm)) out.auto.push(iid);
+  });
+  const eq = (typeof EST_EQUIP_MAP !== "undefined" && EST_EQUIP_MAP) ? EST_EQUIP_MAP : {};
+  Object.keys(eq).forEach((iid) => { if (eq[iid] && eq[iid].cat === nm) out.equip.push(iid); });
+  ((window.Estimate && Estimate.WORK_ITEMS) || []).forEach((it) => { if (it && it.n === nm) out.sameItem.push(it.id); });
+  return out;
+}
+/* 单价库抽屉：全员可看参考价；有测算管理权限者可进编辑模式（改价/改名/备注/增删行/增删分类），存 estimate_config.catalog */
 function estOpenPriceLib() {
   if (!window.Estimate) return;
   const canEdit = estCanManage();
   if (!canEdit) _estCatEdit = false;
   const isAdmin = canEdit && _estCatEdit && Array.isArray(_estCatDraft);
   const cat = isAdmin ? _estCatDraft : estCatalog();
+  const kw = isAdmin ? "" : _estCatKw.trim();
+  // 类型统计（只读态展示，让用户看清单价库不只材料）
+  const kindCount = { calc: 0, recipe: 0, auto: 0, ref: 0 };
+  let totalRows = 0;
+  cat.forEach((g) => (g.rows || []).forEach((r) => { totalRows++; const k = estCatalogRowKind(r, g.cat).k; kindCount[k] = (kindCount[k] || 0) + 1; }));
+  const itemNameOf = (iid) => { const it = ((window.Estimate && Estimate.WORK_ITEMS) || []).find((x) => x.id === iid); return it ? it.n : iid; };
   const body = cat.map((g, ci) => {
     const head = isAdmin
       ? `<div class="est-pick-cat est-cat-head">
@@ -40985,18 +43526,41 @@ function estOpenPriceLib() {
            <button type="button" class="est-cat-del" onclick="estCatDel(${ci})" title="删除整个分类">🗑️</button>
          </div>`
       : `<div class="est-pick-cat">${esc(g.cat)}${g.desc ? `<span class="est-pick-desc">${esc(g.desc)}</span>` : ''}</div>`;
-    const rows = g.rows.map((r, ri) => isAdmin
-      ? `<div class="est-cat-row">
-           <input class="est-cat-rn" value="${esc(r.n)}" data-est-row="${ci}.${ri}.n" placeholder="项目名称" list="estCatNameDl" title="可输入施工项名称，联想 142 项定额+自定义项——与定额同名即可被「按面积/周长」项匹配"/>
-           <input class="est-cat-rp" type="number" min="0" step="1" value="${r.p}" data-est-row="${ci}.${ri}.p" title="参考单价"/>
-           <input class="est-cat-ru" value="${esc(r.u)}" data-est-row="${ci}.${ri}.u" placeholder="单位"/>
-           <button type="button" class="est-cat-rowdel" onclick="estCatRowDel(${ci},${ri})" title="删除这一行">×</button>
-         </div>`
-      : `<div class="est-price-row"><span>${esc(r.n)}</span><b>${esc(r.u === '元/㎡' ? '¥' : '')}${esc(r.p)} ${esc(r.u || '')}</b></div>`).join("");
+    const rowList = (g.rows || []).filter((r) => !kw || String(r.n || "").includes(kw) || String(g.cat || "").includes(kw) || String(r.note || "").includes(kw) || estCatalogRowKind(r, g.cat).label.includes(kw));
+    if (kw && !rowList.length && !String(g.cat || "").includes(kw)) return "";
+    const rows = rowList.map((r, ri) => {
+      const realIdx = (g.rows || []).indexOf(r);
+      if (isAdmin) {
+        return `<div class="est-cat-row">
+           <input class="est-cat-rn" value="${esc(r.n)}" data-est-row="${ci}.${realIdx}.n" placeholder="项目名称" list="estCatNameDl" title="可输入施工项名称，联想全部定额+自定义项——与定额同名即可被「按面积/周长」项匹配"/>
+           <input class="est-cat-rp" type="number" min="0" step="1" value="${r.p}" data-est-row="${ci}.${realIdx}.p" title="参考单价"/>
+           <input class="est-cat-ru" value="${esc(r.u)}" data-est-row="${ci}.${realIdx}.u" placeholder="单位"/>
+           <button type="button" class="est-cat-rowdel" onclick="estCatRowDel(${ci},${realIdx})" title="删除这一行">×</button>
+           <input class="est-cat-rnote" value="${esc(r.note || "")}" data-est-row="${ci}.${realIdx}.note" placeholder="备注（规格 / 说明，导出导入会保留）"/>
+         </div>`;
+      }
+      const kind = estCatalogRowKind(r, g.cat);
+      const u = estCatalogRowUsage(r, estCfg());
+      const refs = [];
+      if (u.bound.length) refs.push("绑定施工项：" + u.bound.map(itemNameOf).join("、"));
+      if (u.auto.length) refs.push("自动补材料：" + u.auto.map(itemNameOf).join("、"));
+      if (u.equip.length) refs.push("自动关联设备：" + u.equip.map(itemNameOf).join("、"));
+      if (u.sameItem.length) refs.push("同名施工项：" + u.sameItem.map(itemNameOf).join("、"));
+      if (u.recipe) refs.push("门头配方按同名取值");
+      if (kind.k === "calc") refs.push("直接参与测算");
+      const refN = u.bound.length + u.auto.length + u.equip.length + u.sameItem.length + (u.recipe ? 1 : 0) + (kind.k === "calc" ? 1 : 0);
+      return `<div class="est-price-row"><span class="est-price-name"><i class="est-cat-kind est-cat-kind--${kind.k}" title="${esc(kind.tip)}">${esc(kind.label)}</i>${esc(r.n)}${r.note ? `<em class="est-price-note" title="${esc(r.note)}">${esc(r.note)}</em>` : ""}${refN ? `<em class="est-price-ref" title="${esc(refs.join("；"))}">引用 ${refN}</em>` : ""}</span><b>${esc(r.u === '元/㎡' ? '¥' : '')}${esc(r.p)} ${esc(r.u || '')}</b></div>`;
+    }).join("");
     return head + `<div class="est-price-rows">${rows}</div>` + (isAdmin
       ? `<button type="button" class="btn small outline est-cat-addrow" onclick="estCatRowAdd(${ci})">＋ 本分类添加一项</button>`
       : "");
-  }).join("");
+  }).join("") || (kw ? `<div class="est-empty est-empty-compact">没有匹配「${esc(kw)}」的价目</div>` : "");
+  const searchBar = isAdmin
+    ? `<div class="est-cat-searchbar"><span class="est-cat-savebar-hint">编辑中不支持搜索（避免过滤后保存丢行）；保存或取消后可搜索</span></div>`
+    : `<div class="est-cat-searchbar">
+         <input class="input" placeholder="搜索单价库：名称 / 分类 / 备注 / 类型（材料·测算参数·配方…）" value="${esc(_estCatKw)}" oninput="estCatFilter(this.value)"/>
+         <span class="est-cat-kinds"><i class="est-cat-kind est-cat-kind--calc">测算参数 ${kindCount.calc}</i><i class="est-cat-kind est-cat-kind--recipe">门头配方 ${kindCount.recipe}</i><i class="est-cat-kind est-cat-kind--auto">墙面自动补 ${kindCount.auto}</i><i class="est-cat-kind est-cat-kind--ref">参考价 ${kindCount.ref}</i><em>共 ${totalRows} 项</em></span>
+       </div>`;
   const manageBar = canEdit
     ? (isAdmin
       ? `<div class="est-pick-admin est-cat-savebar"><span>改动保存后全员共享</span>
@@ -41007,16 +43571,75 @@ function estOpenPriceLib() {
              <label class="btn small outline est-import-label" title="导入 CSV（分类/说明/名称/单价/单位/备注）或旧版 JSON，覆盖或按分类合并">📥 导入<input type="file" accept=".csv,.json,application/json,text/csv" onchange="estImportCatalog(this)" hidden/></label>
            </span></div>`
       : `<div class="est-pick-admin"><span>${Array.isArray(estCfg().catalog) ? "参考价 · 自定义版本（管理员保存）" : "参考价 · 内置默认价"}</span><button class="btn small outline" onclick="estCatEditToggle()">编辑单价库</button></div>`)
-    : "";
+    : `<div class="est-pick-admin"><span>参考价 · 只读</span><button class="btn small outline" onclick="estOpenPriceBook()" title="按施工项查折合人工、综合单价与各门店协议价">计价库 · 按门店查价</button></div>`;
   const tip = isAdmin
     ? `<div class="est-cfg-tip">黄色底为编辑区；空名称行保存时自动忽略；改动保存后全员生效。<br>
-       <b>参与测算的：</b>①「⑨运输/杂费 → 市内运输」按元/公里算车费；② 方案库中<b>按面积/周长计价</b>的项（喷绘画面、灯箱、导视牌等）按名称取本表单价；③ 手动添加的材料项，名称匹配本表时会自动带出单价；④ <b>门头配方材料价</b>：「⑪ 门头配方材料」组就是配方正在用的价，直接改即生效；其他组建与配方材料完全同名的行同样生效（只认精确同名）。<br>
-       <b>不参与测算的：</b>「门头板材 / 发光字」这类<b>整门成品参考价</b>（①②组，铝塑板门头 650/㎡ 等），以及按工时定额计算的安装项——后者按「工时 × 工时单价」算，要调请用「定额校准」。</div>`
-    : "";
-  estShowDrawer("配置管理 · 完整单价库", (estCanManage() ? estCfgHubTabs("catalog") : "") + manageBar + tip
+       <b>单价库是什么：</b>材料 / 设备 / 机械 / 费率价目（不只材料）。人工价在「施工项·工时」按「工时 × 工种单价」算；门店结算价在「计价库」按协议价（阶梯）算。<br>
+       <b>参与测算的：</b>① 类型标「测算参数」的（运输元/公里、吊篮/吊车/挖机台班、辅材费率等）直接进测算；② 类型标「门头配方」的按精确同名进门头配方材料费；③ 类型标「墙面自动补」的识别到墙面基层项时按面积自动补料；④ 方案库按面积/周长计价的项按名称取本表单价；⑤ 手动添加的材料项/施工项绑定材料按本表价带出。<br>
+       <b>参考价：</b>①②类整门成品参考价（铝塑板门头 650/㎡ 等）不直接进测算；可在「计价库」施工项卡片上绑定材料后计入综合单价（可绑多条 + 用量）。</div>`
+    : `<div class="est-cfg-tip">单价库 = <b>材料 / 设备 / 机械 / 费率</b>价目（不只是材料）：标「测算参数」的直接进测算，标「门头配方 / 墙面自动补」的按规则带出材料，标「参考价」的可绑定到施工项计入综合单价。人工在「施工项·工时」，门店结算价在「计价库」。</div>`;
+  estShowDrawer("配置管理 · 完整单价库", (estCanManage() ? estCfgHubTabs("catalog") : "") + manageBar + searchBar + tip
     + (isAdmin ? estCatNameDatalistHtml() : "") + body + (isAdmin
     ? `<button type="button" class="btn small outline est-cat-addrow" onclick="estCatAdd()" style="margin-top:12px;">＋ 添加分类</button>`
     : ""));
+}
+/* 单价库搜索（只读态）：过滤行/分类，不落库 */
+function estCatFilter(v) {
+  _estCatKw = String(v || "");
+  estOpenPriceLib();
+  const inp = document.querySelector("#estDrawer .est-cat-searchbar input");
+  if (inp) { inp.focus(); const n = inp.value.length; try { inp.setSelectionRange(n, n); } catch (_) {} }
+}
+/* 覆盖检查（2026-12-18）：把「施工项 / 材料 / 协议价 / 单价库 / 施工内容识别」一次盘清，找出遗漏。
+   纯函数便于测试：返回 { total, withMat, pureLabor, withAp, noAp, rows, unused, synN, unk } */
+function estCoverageData(cfg) {
+  const c = cfg || estCfg();
+  const items = ((window.Estimate && Estimate.WORK_ITEMS) || []).filter((x) => x && x.n);
+  const rows = [];
+  estCatalog().forEach((g) => (g.rows || []).forEach((r) => rows.push({ ...r, cat: g.cat || "" })));
+  const used = new Set();
+  const pureLabor = [], noAp = [];
+  let withAp = 0, withMat = 0;
+  items.forEach((it) => {
+    const d = estItemCardData(it, "", c);
+    if (d.ap) withAp++; else noAp.push(it);
+    if (d.mats.length) { withMat++; d.mats.forEach((m) => used.add(m.row.id)); } else pureLabor.push(it);
+  });
+  rows.forEach((r) => {
+    const u = estCatalogRowUsage(r, c);
+    if (u.bound.length || u.auto.length || u.equip.length || u.sameItem.length || u.recipe || r.id.indexOf("calc:") === 0) used.add(r.id);
+  });
+  const unused = rows.filter((r) => !used.has(r.id));
+  const synN = Object.keys(c.synonyms || {}).length;
+  const unkLocal = (typeof estUnknownLoad === "function") ? estUnknownLoad().length : 0;
+  const unkCloud = (typeof _estUnkCloud !== "undefined" && Array.isArray(_estUnkCloud)) ? _estUnkCloud.length : 0;
+  return { total: items.length, withAp, noAp, withMat, pureLabor, rows: rows.length, unused, synN, unk: Math.max(unkLocal, unkCloud) };
+}
+function estOpenCoverage() {
+  if (!window.Estimate) return;
+  const d = estCoverageData();
+  const chips = (arr, sub) => arr.length
+    ? `<div class="est-cov-list">${arr.map((x) => `<span class="est-cov-chip">${esc(x.n)}<em>${esc(sub ? sub(x) : "/" + (x.u || ""))}</em></span>`).join("")}</div>`
+    : `<div class="est-empty est-empty-compact">无</div>`;
+  estShowDrawer("计价库 · 覆盖检查", `
+    <div class="est-cfg-tip">把「施工项 / 材料 / 协议价 / 单价库 / 施工内容识别」一次盘清：哪些施工项只有人工没材料、哪些还没设协议价、哪些单价库行没被引用、还有多少词没识别。</div>
+    <div class="est-cov-cards">
+      <div class="est-cov-card"><b>${d.total}</b><span>施工项（含自定义）</span></div>
+      <div class="est-cov-card"><b>${d.withMat}</b><span>有材料（绑定/同名/自动补）</span></div>
+      <div class="est-cov-card"><b>${d.pureLabor.length}</b><span>纯人工（材料另计）</span></div>
+      <div class="est-cov-card"><b>${d.withAp}</b><span>已设默认协议价</span></div>
+      <div class="est-cov-card"><b>${d.noAp.length}</b><span>未设默认协议价</span></div>
+      <div class="est-cov-card"><b>${d.unused.length}/${d.rows}</b><span>单价库行未被引用</span></div>
+      <div class="est-cov-card"><b>${d.synN}</b><span>同义词</span></div>
+      <div class="est-cov-card"><b>${d.unk}</b><span>未识别词记录</span></div>
+    </div>
+    <div class="est-cov-sec"><h4>纯人工施工项（${d.pureLabor.length}）<span>测算只算安装人工，材料需另加或在「计价库」绑定材料</span></h4>${chips(d.pureLabor)}</div>
+    <div class="est-cov-sec"><h4>未设默认协议价的施工项（${d.noAp.length}）<span>门店与工程部未约定结算价时按定额人工计价</span></h4>${chips(d.noAp)}</div>
+    <div class="est-cov-sec"><h4>单价库未被引用的行（${d.unused.length}）<span>参考价或暂时没用到的价目；可在单价库补充/清理</span></h4>${chips(d.unused, (r) => "¥" + r.p + "/" + (r.u || ""))}</div>
+    <div class="est-cfg-save">
+      <button class="btn small outline" onclick="estOpenPriceBook()">返回计价库</button>
+      <button class="btn small outline" onclick="estOpenPriceLib()">去单价库</button>
+    </div>`);
 }
 /* 名称联想数据源：全部定额 + 自定义施工项名称（与「按面积/周长」匹配同一份清单） */
 function estCatNameDatalistHtml() {
@@ -41042,6 +43665,7 @@ function estCatRenderAndCollect() {
     if (!row) return;
     if (f === "p") row.p = Math.max(0, Number(el.value) || 0);
     else if (f === "u") row.u = el.value;
+    else if (f === "note") row.note = String(el.value || "").slice(0, 80);
     else row.n = el.value;
   });
 }
@@ -41483,21 +44107,35 @@ function estSwitchScene(tab) {
 function estOpenCombos() { estOpenScenes("combo"); } // 兼容旧入口
 
 /* 整套方案页签内容（模板可增删改，存 estimate_config.combos） */
+let _estComboKw = "";   // 方案库搜索词（只过滤显示，不改模板）
+function estComboCardsHtml(kw) {
+  const combos = estCombos();
+  const q = String(kw == null ? _estComboKw : kw).trim();
+  const hit = (c) => !q || String(c.n || "").includes(q) || estComboHits(c).some((x) => String(x.n || "").includes(q));
+  const cards = combos.map((c, i) => ({ c, i })).filter((x) => hit(x.c)).map(({ c, i }) => {
+    const items = estComboHits(c);
+    const dimTag = (x) => esc(x.n) + (x.dim === "area" ? "（按㎡）" : x.dim === "perim" ? "（按周长）" : "");
+    return `<button class="est-combo-card" onclick="estAddCombo(${i})">
+      <b>${esc(c.n)}</b><span>${items.length} 项 · ${items.map(dimTag).join(" / ")}</span>
+    </button>`;
+  }).join("");
+  return cards || `<div class="est-empty est-empty-compact">没有匹配的整套方案</div>`;
+}
+function estComboFilter(v) {
+  _estComboKw = String(v || "");
+  const box = document.getElementById("estComboList");
+  if (box) box.innerHTML = estComboCardsHtml(_estComboKw);
+  const inp = document.getElementById("estComboSearch");
+  if (inp) { inp.focus(); const n = inp.value.length; try { inp.setSelectionRange(n, n); } catch (_) {} }
+}
 function estCombosHtml() {
   if (!window.Estimate) return `<div class="est-empty">测算内核未加载</div>`;
-  const combos = estCombos();
   const adminBar = estCanManage()
     ? `<div class="est-pick-admin"><span>模板可增删改，保存后全员共享</span><button class="btn small outline" onclick="estOpenCfgHub('combo')">⚙️ 管理模板</button></div>`
     : "";
-  const html = adminBar + `<div class="est-cfg-tip">点一下整套展开进清单并自动关闭；要叠第二套请再点开本抽屉。各项数量/单价可改，也可写施工内容用「✨ 智能拆解」自动识别。</div>` +
-    combos.map((c, i) => {
-      const items = estComboHits(c);
-      const dimTag = (x) => esc(x.n) + (x.dim === "area" ? "（按㎡）" : x.dim === "perim" ? "（按周长）" : "");
-      return `<button class="est-combo-card" onclick="estAddCombo(${i})">
-        <b>${esc(c.n)}</b><span>${items.length} 项 · ${items.map(dimTag).join(" / ")}</span>
-      </button>`;
-    }).join("");
-  return html;
+  return adminBar + `<div class="est-cfg-tip">点一下整套展开进清单并自动关闭；要叠第二套请再点开本抽屉。各项数量/单价可改，也可写施工内容用「✨ 智能拆解」自动识别。</div>` +
+    `<div class="est-cat-searchbar"><input id="estComboSearch" class="input" placeholder="搜索方案名 / 施工项（如 门头、亮化、拆除、清洗）…" value="${esc(_estComboKw)}" oninput="estComboFilter(this.value)"/></div>` +
+    `<div id="estComboList">${estComboCardsHtml(_estComboKw)}</div>`;
 }
 function estAddCombo(i) {
   const c = estCombos()[i];
@@ -41541,7 +44179,7 @@ function estRenderComboManage() {
     </div>`;
   }).join("");
   estShowDrawer("配置管理 · 整套方案模板", estCfgHubTabs("combo") + `
-    <div class="est-cfg-tip">模板里的施工内容来自 142 项定额，可自由勾选并设默认数量。改动先存草稿，点下方「保存模板」后全员生效。</div>
+    <div class="est-cfg-tip">模板里的施工内容来自 ${(window.Estimate && Estimate.WORK_ITEMS ? Estimate.WORK_ITEMS.length : 213)} 项定额，可自由勾选并设默认数量。改动先存草稿，点下方「保存模板」后全员生效。</div>
     <div class="est-tpl-acts" style="margin-bottom:10px">
       <button class="btn primary small" onclick="estComboNew()">＋ 新建模板</button>
       <button class="btn small outline" onclick="estExportCombos()" title="导出 CSV，Excel/WPS 可直接编辑">📤 导出</button>
@@ -41830,6 +44468,7 @@ let _estCfgHubTab = "items";
    好处：非管理员的只读单价库页不渲染页签栏 → 自然看不到备份按钮，权限自动对齐，不用每个调用点单独传参。 */
 function estHubBackupHtml() {
   return `<span class="est-hub-backup">
+    <button class="btn small outline" onclick="estOpenPvHistory()" title="查看每次调价的版本号、改动人和改动内容，可回滚取值">🏷 价格版本 v${Number(estCfg().pv) || 0}</button>
     <button class="btn small outline" onclick="estExportAll()" title="一个文件备份施工项+方案模板+单价库+参数工时，换设备/迁移/误操作兜底">📤 备份全部</button>
     <label class="btn small outline est-import-label" title="恢复备份文件（覆盖当前全部测算配置）">📥 恢复<input type="file" accept=".json,application/json" onchange="estImportAll(this)" hidden/></label>
   </span>`;
@@ -41837,17 +44476,19 @@ function estHubBackupHtml() {
 function estCfgHubTabs(active) {
   const tab = (k, label) => `<button class="est-scene-tab${active === k ? " active" : ""}" onclick="estOpenCfgHub('${k}')">${label}</button>`;
   return `<div class="est-scene-tabs est-hub-tabs">
-    ${tab("params", "参数与单价")}${tab("items", "施工项·工时")}${tab("combo", "方案模板")}${tab("catalog", "单价库")}${tab("syn", "同义词")}
+    ${tab("book", "计价库")}${tab("params", "参数与单价")}${tab("items", "施工项·工时")}${tab("combo", "方案模板")}${tab("catalog", "单价库")}${tab("syn", "同义词")}
   </div>`;
 }
 function estOpenCfgHub(tab) {
-  if (!estCanManage()) { toast("无测算管理权限"); return; }
   const next = tab || _estCfgHubTab || "items";
+  // 计价库全员可查价（门店按协议价核算付给工程部的费用）；无管理权限者为只读
+  if (!estCanManage()) { toast("无测算管理权限"); return; }
   // 切页签会重绘抽屉：参数页的调价/勾选草稿会被丢掉，先让用户确认
   if (_estCfgDirty && next !== _estCfgHubTab
     && !confirm("参数/工艺有改动还没点「保存参数」，切换页签会丢掉这些改动。\n\n仍要切换吗？")) return;
   _estCfgHubTab = next;
-  if (_estCfgHubTab === "params") estOpenConfig();
+  if (_estCfgHubTab === "book") estOpenPriceBook();
+  else if (_estCfgHubTab === "params") estOpenConfig();
   else if (_estCfgHubTab === "combo") estOpenComboManage();
   else if (_estCfgHubTab === "catalog") estOpenPriceLib();
   else if (_estCfgHubTab === "syn") estOpenSynonyms();

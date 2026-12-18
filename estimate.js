@@ -19,7 +19,7 @@
   const AREA_UNITS = ['㎡', '平方米'];
   // 按「个」计价但用户只写了面积时，切到同类的按㎡项（2026-11-22）：
   // 「灯箱 12㎡」→ 门头灯箱安装 12㎡，而不是 12 个灯箱。
-  const AREA_TWIN = { i_lb: 'i_lightbox' };
+  const AREA_TWIN = { i_lb: 'i_lightbox', i_highpole: 'i_highpolem' };
   // 按「米」计价、只给了长×高时该怎么折（2026-11-22）：
   // 桁架搭一片背景墙，真实用料**不只是周长**——框架要立得住，后面必须有后斜撑（或 T 型底座后拉）。
   // 下面只放这类真有框架+支撑的项，别把灯条/方通也拖进来。
@@ -75,6 +75,17 @@ const CATALOG = [
     ['b_truss','桁架背景含搭建',100,'元/㎡','80–150 · 备查价'],
     // 桁架按延米租赁（2026-11-22）：背景板桁架通常租不买，人工走「桁架搭建」，架子本身按米租
     ['mat:trussrent','桁架租赁（含底座/横杆）',18,'元/米','15–25/米；买断约 60–90/米'],
+    // 2026-12-18 第 6 批：雕刻字材料 + 高炮/落地/墙面广告牌参考价（绑到施工项计入综合单价）
+    ['mat:pvcword','PVC/雪弗板雕刻字（不发光）',180,'元/㎡','含背板；按字/按㎡参考'],
+    ['mat:foam','泡沫字/苯板字（刷漆）',60,'元/㎡','临时/户外大字'],
+    ['mat:carvefilm','即时贴刻字膜（含转移膜）',25,'元/㎡','刻字/镂空贴字'],
+    ['mat:highpole','高炮广告牌钢结构（含立柱）',480,'元/㎡','单立柱/T型牌，含牌面骨架'],
+    ['mat:floorbill','落地广告牌（含立柱/基础）',380,'元/㎡',''],
+    ['mat:wallbill','墙面广告牌（铝板/镀锌板）',260,'元/㎡','3mm 铝板/镀锌板'],
+    // 2026-12-18 第 8 批：绷布/文化墙造型/导视索引牌参考价（按㎡自动补料或绑定到施工项）
+    ['mat:tensecloth','黑底布/绷布（遮光）',15,'元/㎡','桁架背景绷布/遮光布，含包边'],
+    ['mat:culturewall','文化墙造型板（UV/雪弗板）',160,'元/㎡','造型板/展板，立体字另计'],
+    ['mat:indexsign','亚克力/铝板索引牌',360,'元/㎡','总平图/楼层索引牌，含 UV 面层']
   ]},
   {cat:'④ 光源电气', desc:'发光字的灯与电源，多为隐形增项来源', rows:[
     ['calc:led','LED模组/光源',80,'元/㎡','60–120/㎡（模组）；贴片灯珠 0.5–3 元/颗'],
@@ -164,6 +175,23 @@ const CATALOG = [
     ['wm:latex','内墙乳胶漆',18,'元/㎡','底漆一遍+面漆两遍；12–25，品牌差异大'],
     ['wm:gypsum','石膏板（12mm）',26,'元/㎡','普通纸面石膏板；防潮板另计'],
     ['wm:keel','轻钢龙骨',32,'元/㎡','含竖向+横向龙骨、配件；隔墙口径']
+  ]},
+  // 2026-12-18 室内装修材料：识别到 ⑭ 组施工项后按面积/长度自动补料（名称与 EST_AUTO_MAT 精确同名）。
+  {cat:'⑬ 室内装修材料', desc:'元/㎡ 或 元/米，按装修施工项自动补（可改可删）', rows:[
+    ['im:canopy','雨棚/彩钢瓦',65,'元/㎡','彩钢瓦/阳光板/耐力板，含骨架配件；遮阳篷布另计'],
+    ['im:wallpaper','墙纸/墙布',45,'元/㎡','普通工程墙布 30–60；进口/刺绣另计'],
+    ['im:wallcloth','无缝壁布（含胶）',75,'元/㎡','无缝壁布/壁画布，含专用胶；仅参考，可绑定到墙布项'],
+    ['im:tile','墙地砖',85,'元/㎡','800×800 抛釉砖中位；含损耗'],
+    ['im:ceiling','石膏板吊顶（含龙骨）',55,'元/㎡','石膏板+轻钢龙骨+吊杆配件'],
+    ['im:aluceiling','铝扣板吊顶（含龙骨）',90,'元/㎡','0.6mm 铝扣板+龙骨；集成吊顶另计电器'],
+    ['im:floorlevel','地面找平砂浆',15,'元/㎡','水泥砂浆/自流平找平，按 2–3cm 厚'],
+    ['im:glasspartition','玻璃隔断（含框架）',220,'元/㎡','10–12mm 钢化玻璃+铝合金框架'],
+    ['im:cabinet','木工板/柜体（投影面积）',120,'元/㎡','免漆板/生态板现场制作，按投影面积'],
+    ['im:skirting','踢脚线',12,'元/米','PVC/木质/瓷砖踢脚线，含收边'],
+    ['im:cornice','石膏线/顶角线',8,'元/米','普通石膏线，含粘接'],
+    ['im:artpaint','艺术漆/硅藻泥',55,'元/㎡','肌理漆/硅藻泥，含底涂罩面'],
+    ['im:wallpanel','护墙板/木饰面',160,'元/㎡','竹木纤维/木饰面板，含基层'],
+    ['im:safetyfilm','玻璃防爆膜/隔热膜',45,'元/㎡','防爆膜 35–60；隔热膜 50–100']
   ]}
 ];
 const STORE_KEY='adQuotePrices_v1';
@@ -223,7 +251,12 @@ const WORK_GROUPS = [
     // 2026-11-22 补三种常见门头面层工艺（原来没识别时统一掉到铝塑板口径，人工/材料都不对）
     ['i_lvf','铝方通/格栅安装','米',0.10,1,1,'az','弹线定位→卡件固定→方通就位→调平'],
     ['i_stone','石材/瓷砖干挂','㎡',0.90,1,1,'az','放线→龙骨/挂件固定→板材就位→填缝打胶'],
-    ['i_coat','真石漆/涂料喷涂','㎡',0.30,1,1,'pg','基层清理→腻子找平→底漆→喷涂→罩面漆']
+    ['i_coat','真石漆/涂料喷涂','㎡',0.30,1,1,'pg','基层清理→腻子找平→底漆→喷涂→罩面漆'],
+    // 2026-12-18 定额库补全（第 4 批）：雨棚/遮阳篷（广告门头与临街店面高频）
+    ['i_canopy','雨棚/遮阳篷安装','㎡',0.45,1,0,'hg','量尺→骨架/支架固定→篷布/板材固定→收边打胶'],
+    // 2026-12-18 第 6 批（用户点名：雕刻字安装）：PVC/雪弗板中大字（含背板/涨塞，区别于 i_carve 小字贴装）、泡沫字按㎡
+    ['i_pvcword','PVC/雪弗板雕刻字安装（中大字）','字',0.55,1,0,'az','放样→背板/涨塞固定→调平→修边'],
+    ['i_foamword','泡沫字/苯板字雕刻安装','㎡',0.80,1,0,'az','放样→雕刻修边→刷漆→背板/钉固']
   ]},
   {g:'② 广告板 / 灯箱 / 标识', rows:[
     ['i_board','广告板安装','㎡',0.70,1,1,'az','四边固定+打胶收口'],
@@ -237,7 +270,16 @@ const WORK_GROUPS = [
     ['i_baseboard','灯箱底板安装','㎡',0.55,1,1,'az','下料→自攻钉/铆钉固定→拼缝处理'],
     ['i_uvboard','UV板/写真裱板安装','㎡',0.45,0,0,'az','背胶/双面胶裱贴'],
     ['i_kt','展板/KT板安装','㎡',0.25,0,0,'az','双面胶/钉固定'],
-    ['i_roofbig','楼顶大字安装','㎡',2.80,1,1,'gk','吊装就位→焊接/螺栓→接线']
+    ['i_roofbig','楼顶大字安装','㎡',2.80,1,1,'gk','吊装就位→焊接/螺栓→接线'],
+    // 2026-12-18 补全：灯箱维修/换灯条、LED 屏维修换模组（售后高频，按个/㎡）
+    ['i_lbrepair','灯箱维修/换灯条','个',1.00,1,0,'dg','开框→查线路→换灯条/电源→封回试灯'],
+    ['i_screenmaint','LED屏维修/模组更换','㎡',0.55,1,0,'dg','拆模组→换件→通电校色'],
+    // 2026-12-18 第 6 批（用户点名：广告牌安装）：高炮（按座/按㎡双口径）、落地、墙面、围挡广告牌
+    ['i_highpole','高炮广告牌（单立柱/T型牌）安装','座',160.00,1,0,'hg','基础验收→立柱/牌面吊装→焊接加固→面板/画面固定→防锈'],
+    ['i_highpolem','高炮广告牌安装（按㎡）','㎡',2.80,1,0,'hg','牌面组焊→面板/画面固定→防锈'],
+    ['i_floorbill','落地广告牌/立式牌安装（含基础）','个',6.00,1,0,'hg','挖坑/配重→立柱固定→面板安装→找正→防锈'],
+    ['i_wallbill','墙面广告牌安装（挂墙）','㎡',0.85,1,1,'az','放线→膨胀螺栓/化学锚栓→面板固定→打胶收口'],
+    ['i_fencead','围挡广告牌/围挡画面安装','㎡',0.25,0,0,'az','围挡面清理→画面张拉/绑扎→收边固定']
   ]},
   {g:'③ 钢结构 / 基层 / 焊接', rows:[
     ['i_steel','门头钢架焊接/加固','㎡',1.10,1,0,'hg','方管下料→点焊找平→满焊→防锈'],
@@ -261,7 +303,9 @@ const WORK_GROUPS = [
     // 0.35h/㎡×安装技工48≈17元/㎡人工，对齐三四线彩钢板围挡安装行情；材料走单价库另补。
     ['i_fence','工地围挡安装（彩钢板/冲孔）','㎡',0.35,0,0,'az','放线→立柱/配重→拼板固定→加固收口'],
     // 折边成型（2026-12-10）：立体门头内凹灯池/造型板要沿折线折弯，按米计（折弯机/手工折边+修边）。
-    ['i_fold','折边/折弯成型','米',0.30,1,0,'az','放样→折弯机成型→修边校平']
+    ['i_fold','折边/折弯成型','米',0.30,1,0,'az','放样→折弯机成型→修边校平'],
+    // 2026-12-18 补全：既有钢架补焊/加固（维修与改造常用，按处计）
+    ['i_steelweld','焊接补焊/加固','处',0.50,1,0,'hg','清理焊口→补焊→打磨→防锈']
   ]},
   {g:'④ 电气 / 光源 / 调试', rows:[
     ['i_ledmod','LED模组安装','㎡',0.55,1,0,'dg','贴装/打孔固定→串接'],
@@ -274,7 +318,14 @@ const WORK_GROUPS = [
     ['i_box','配电箱安装','个',3.00,0,0,'dg','挂装→分路接线→漏保整定'],
     ['i_earth','接地/漏保检测','项',2.00,0,0,'dg','接地电阻测试→漏保动作试验'],
     ['i_lightdebug','灯光调试','项',4.00,0,0,'dg','分组通电→调光→查暗点'],
-    ['i_audiodebug','音响调试','项',4.00,0,0,'dg','连线→分频→试音']
+    ['i_audiodebug','音响调试','项',4.00,0,0,'dg','连线→分频→试音'],
+    // 2026-12-18 补全：弱电/开关插座/感应/控制器/桥架/旧线拆除
+    ['i_network','网线/光纤敷设','米',0.05,1,0,'dg','穿管/走线→压接→测通'],
+    ['i_switch','开关/插座安装','个',0.30,1,0,'dg','底盒固定→接线→面板固定→试电'],
+    ['i_sensor','感应器/光控安装','个',0.50,1,0,'dg','定位→接线→调灵敏度'],
+    ['i_controller','LED控制器/编程','台',0.80,1,0,'dg','接线→写程序→联调'],
+    ['i_tray','桥架安装','米',0.15,1,0,'dg','支架固定→拼接→接地'],
+    ['i_oldwire','旧线/旧设备拆除','项',1.50,1,0,'dg','断电→拆线→清理']
   ]},
   {g:'⑤ 高空 / 幕墙 / 特殊作业', rows:[
     ['i_glass','玻璃幕墙字安装','㎡',2.00,1,1,'gk','挂件/结构胶固定→防坠双保险'],
@@ -284,10 +335,18 @@ const WORK_GROUPS = [
     ['i_roof','楼顶/屋面作业','㎡',0.80,1,0,'gk','屋面倒运→临边防护'],
     ['i_walldril','外墙打孔','个',0.30,1,1,'gk','吊绳/吊篮定位→水钻开孔'],
     ['i_safety','高空安全保障','项',6.00,1,0,'gk','生命线/安全网/专人监护'],
-    ['i_permit','占道/封路审批配合','项',6.00,0,0,'pg','报批→围挡→现场配合']
+    ['i_permit','占道/封路审批配合','项',6.00,0,0,'pg','报批→围挡→现场配合'],
+    // 2026-12-18 补全：吊车/叉车配合、高空拆除、高空焊接
+    ['i_crane','吊车配合','台班',8.00,0,0,'gk','进场→支腿→吊装配合'],
+    ['i_forklift','叉车配合','台班',8.00,0,0,'pg','进场→货叉→搬运配合'],
+    ['i_highremove','高空拆除','㎡',0.80,1,0,'gk','挂绳/吊篮→分段拆除→下放'],
+    ['i_highweld','高空焊接','处',0.80,1,0,'gk','挂点→组对→焊接→防锈']
   ]},
   {g:'⑥ 会场 / 活动布置', rows:[
     ['i_truss','桁架搭建','米',0.30,1,0,'az','拼节→升架→配重压脚'],
+    // 2026-12-18 第 8 批：桁架绷布（架+布一体，按㎡）与纯绷布（不含架，按㎡）
+    ['i_trusscloth','桁架绷布背景（含架体）','㎡',0.75,1,0,'az','桁架拼接→立架配重→整幅绷布→包边固定'],
+    ['i_tension','绷布/画面绷紧（不含架）','㎡',0.35,1,0,'az','整幅上架→绑扎/扎带绷紧→包边收口'],
     ['i_trussrm','桁架拆除','米',0.20,1,0,'az','落架→拆节→归堆'],
     ['i_stage','舞台/主席台搭建','㎡',0.50,0,0,'az','搭架→铺板→找平→围裙'],
     ['i_stagerm','舞台拆除','㎡',0.30,0,0,'az','拆板→落架'],
@@ -306,7 +365,13 @@ const WORK_GROUPS = [
     ['i_easel','指引牌/易拉宝摆放','个',0.10,0,0,'pg','展开→摆位'],
     ['i_camera','摄影摄像位搭建','项',1.50,0,0,'az','架位→走线→试机'],
     ['i_venueline','会场电源布线','项',4.00,0,0,'dg','引电→分路→压线槽→测电'],
-    ['i_venueout','会场撤场','项',4.00,0,0,'pg','拆撤→清运→复原']
+    ['i_venueout','会场撤场','项',4.00,0,0,'pg','拆撤→清运→复原'],
+    // 2026-12-18 补全：投影/讲台/签到/隔离带/空调
+    ['i_projector','投影幕布/投影仪安装','套',2.00,1,0,'dg','吊装支架→幕布/投影固定→调焦'],
+    ['i_podium','讲台/演讲台安装','个',0.60,0,0,'az','组装→摆位→铺台裙'],
+    ['i_checkin','签到台/签到系统搭建','套',1.20,0,0,'az','组台→摆件→设备调试'],
+    ['i_barrier','隔离带/一米线布置','米',0.05,0,0,'pg','立柱摆位→拉带→调整'],
+    ['i_aircon','空调/风扇安装','台',0.80,0,0,'dg','就位→接电→调试']
   ]},
   {g:'⑦ 拆除 / 清运 / 清洗 / 售后', rows:[
     ['i_remove','旧字/旧招牌拆除','㎡',0.50,0,1,'pg','断电→拆字→清底'],
@@ -318,7 +383,12 @@ const WORK_GROUPS = [
     ['i_repair','发光字维修上门','次',3.50,1,0,'dg','排查→换件→复测'],
     ['i_ledchange','更换LED模组','㎡',0.85,1,0,'dg','拆字面→换模组→封回'],
     ['i_waterproof','防水补漏','处',2.50,0,0,'az','找漏→清基→刷防水'],
-    ['i_glue','打胶密封','米',0.10,0,0,'az','清缝→贴纸→打胶压平']
+    ['i_glue','打胶密封','米',0.10,0,0,'az','清缝→贴纸→打胶压平'],
+    // 2026-12-18 补全：旧墙皮/吊顶/地砖/画面拆除（原统一走 i_remove 按旧招牌口径，偏贵且不分类）
+    ['i_wallremove','旧墙皮/腻子铲除','㎡',0.15,0,0,'pg','铲除→清理→装袋'],
+    ['i_ceilremove','吊顶拆除','㎡',0.25,0,0,'pg','断电→拆板→拆龙骨→清运'],
+    ['i_floorremove','旧地砖/地板拆除','㎡',0.30,0,0,'pg','切割→撬起→清运'],
+    ['i_picremove','旧画面/灯箱布拆除','㎡',0.10,1,0,'pg','拆画面→清框→装袋']
   ]},
   {g:'⑧ 运输 / 杂项 / 其他', rows:[
     ['i_transport','市内运输（装卸人工）','趟',1.50,0,0,'pg','装车→运输→卸车'],
@@ -338,6 +408,10 @@ const WORK_GROUPS = [
     ['i_deskcard','桌牌/台卡摆放（含分拣）','个',0.01,0,0,'pg','分拣→摆台'],
     ['i_posterrack','海报架/防风架安装摆放','个',0.25,0,0,'az','组装→压配重→摆位'],
     ['i_floorsign','楼层指示牌安装','个',0.50,0,0,'az','定位→涨塞→找平'],
+    // 2026-12-18 第 8 批（用户点名：导视系统）：总平面图/索引牌、楼栋/单元牌、停车场导视牌
+    ['i_indexsign','总平面图/索引牌安装','㎡',0.80,0,0,'az','定位→挂装/立柱→校平→收边'],
+    ['i_bldgsign','楼栋牌/单元牌安装','个',0.50,0,0,'az','定位→涨塞/结构胶→校平'],
+    ['i_parksign','停车场导视牌/车位牌安装','个',0.60,0,0,'az','支架/吊挂固定→调平'],
     ['i_trafficsign','交通标识牌/路牌安装','㎡',1.00,1,1,'az','立柱/挂装→校角度'],
     ['i_reflective','反光标牌安装','㎡',0.80,1,1,'az','打孔→固定→校平'],
     ['i_firesign','消防疏散标识安装','个',0.25,0,0,'az','定位→粘贴/涨塞'],
@@ -357,6 +431,8 @@ const WORK_GROUPS = [
     ['i_carsticker','车身贴/车贴安装','台',14.00,0,0,'az','清洗→分块裱贴→烤枪定型'],
     ['i_floorsticker','地贴安装','㎡',0.25,0,0,'az','清洁→裱贴→压边'],
     ['i_wallsticker','墙贴/文化墙安装','㎡',0.50,0,0,'az','找平→裱贴→收边'],
+    // 2026-12-18 第 8 批（用户点名：文化墙）：造型文化墙/党建墙/形象墙（含基层造型板，立体字另按字）
+    ['i_culturewall','文化墙造型安装（含基层/造型板）','㎡',0.90,0,0,'az','弹线→基层/造型板固定→收边→立体字另计'],
     ['i_static','静电贴/玻璃贴','㎡',0.20,0,0,'az','喷水→贴合→刮泡'],
     ['i_lbfilm','灯箱片更换','㎡',0.30,0,0,'az','开框→换片→复位'],
     ['i_printchange','喷绘/写真画面更换','㎡',0.25,1,1,'az','拆旧画面→清框→裱新画面'],
@@ -364,7 +440,11 @@ const WORK_GROUPS = [
     ['i_bannerhang2','条幅/横幅悬挂','条',0.35,1,0,'az','绑扎/挂杆→拉平'],
     ['i_flagcloth','旗帜安装','面',0.15,0,0,'pg','穿杆→绑扎'],
     ['i_acrylic','亚克力板/有机板安装','㎡',0.70,0,0,'az','定位→镜钉/结构胶'],
-    ['i_aluclad','铝塑板干挂','㎡',0.90,1,1,'az','开槽→挂件→打胶校平']
+    ['i_aluclad','铝塑板干挂','㎡',0.90,1,1,'az','开槽→挂件→打胶校平'],
+    // 2026-12-18 补全：玻璃防爆膜/隔热膜（与普通磨砂贴膜工艺不同，按㎡）
+    ['i_safetyfilm','玻璃防爆膜/隔热膜','㎡',0.50,0,0,'az','清洁→裁膜→贴膜→刮平'],
+    // 2026-12-18 第 6 批（用户点名：雕刻字安装）：即时贴刻字/镂空贴字（玻璃门/橱窗/墙面刻字，按㎡）
+    ['i_carvefilm','即时贴刻字/镂空贴字','㎡',0.45,0,0,'az','清洁→定位→贴字膜→刮平→撕转移膜']
   ]},
   {g:'⑪ 亮化 / 景观照明', rows:[
     ['i_buildlight','楼体亮化/轮廓灯','㎡',0.50,1,0,'dg','布线→装灯→分组通电'],
@@ -373,7 +453,11 @@ const WORK_GROUPS = [
     ['i_outline','轮廓灯/点光源安装','米',0.15,1,0,'dg','打孔固定→串接'],
     ['i_landscape','景观亮化/树木亮化','项',6.00,0,0,'dg','缠树/埋地→接线→调试'],
     ['i_neon','霓虹灯安装','米',0.35,1,0,'dg','弯管固定→接变压器'],
-    ['i_lightingtest','亮化调试','项',4.00,0,0,'dg','分段通电→调光→查故障']
+    ['i_lightingtest','亮化调试','项',4.00,0,0,'dg','分段通电→调光→查故障'],
+    // 2026-12-18 补全：投影灯/地埋灯/激光灯光秀
+    ['i_projlight','投影灯/图案灯安装','台',1.00,1,0,'dg','支架固定→接线→调图案'],
+    ['i_grouplight','地埋灯安装','台',0.80,0,0,'dg','开孔→埋箱→接线→调试'],
+    ['i_lasertlight','激光灯/灯光秀编程','项',6.00,0,0,'dg','装灯→编程→联调']
   ]},
   {g:'⑫ 脚手架 / 安全 / 检测', rows:[
     ['i_scaffold','脚手架搭拆（落地式）','㎡',0.22,0,0,'jz','立杆→横杆→铺板→连墙件'],
@@ -383,7 +467,10 @@ const WORK_GROUPS = [
     ['i_structcheck','结构验算/安全鉴定','项',10.00,0,0,'sj','建模→计算→出计算书'],
     ['i_loadtest','荷载检测','项',4.00,0,0,'sj','布点→加载→记录'],
     ['i_nightwork','夜间施工降效','项',1.50,0,0,'pg','照明布置→降效补偿'],
-    ['i_hotwork','动火作业监护','项',4.00,0,0,'pg','看火人全程监护→灭火器到位']
+    ['i_hotwork','动火作业监护','项',4.00,0,0,'pg','看火人全程监护→灭火器到位'],
+    // 2026-12-18 补全：安全通道/防护棚、临时用电接驳
+    ['i_safepassage','安全通道/防护棚搭设','㎡',0.30,1,0,'jz','立杆→顶棚→铺板→防护网'],
+    ['i_tempower','临时用电接驳','项',2.00,0,0,'dg','配电箱→电缆→接地→送电']
   ]},
   // 2026-11-25 补墙面基层/涂饰工序（用户场景：墙不平找平 / 隔轻钢龙骨石膏板 / 刮腻子 / 刷乳胶漆 / 之后装字）。
   // 原来只有 i_coat（门头真石漆配方），普通「墙面刷乳胶漆」识别为 0 项。工时按三四线行情：
@@ -394,6 +481,23 @@ const WORK_GROUPS = [
     ['i_putty','墙面刮腻子（两遍+打磨）','㎡',0.50,0,1,'pg','批刮两遍→干透→砂纸打磨→清灰'],
     ['i_latex','乳胶漆粉刷（滚/刷/喷）','㎡',0.30,0,1,'pg','底漆一遍→面漆两遍→修补收边'],
     ['i_drywall','轻钢龙骨石膏板隔墙/隔层','㎡',1.20,0,0,'az','弹线→龙骨固定→封板→接缝处理']
+  ]},
+  // 2026-12-18 第 4 批补全：室内装修 / 吊顶 / 地面 / 木作（门店、展厅、办公空间改造高频工序）。
+  // 工时按三四线行情（安装技工 48 元/时、普工 36 元/时）：墙布 0.35h≈17 元/㎡、
+  // 墙地砖 0.8h≈38 元/㎡、吊顶 0.8h≈38 元/㎡、柜体 1.5h≈72 元/㎡（投影面积）、
+  // 玻璃隔断 0.9h≈43 元/㎡、踢脚线 0.12h≈5.8 元/米。材料走单价库⑬按面积/长度自动补。
+  {g:'⑭ 室内装修 / 吊顶 / 地面 / 木作', rows:[
+    ['i_wallpaper','墙纸/墙布/壁布铺贴','㎡',0.35,0,0,'az','清基→刷胶→铺贴→修边'],
+    ['i_tile','墙地砖铺贴','㎡',0.80,0,0,'az','排砖→铺贴→填缝→清理'],
+    ['i_ceiling','石膏板/矿棉板吊顶','㎡',0.80,0,0,'az','弹线→吊杆→龙骨→封板→接缝'],
+    ['i_aluceiling','铝扣板/集成吊顶','㎡',0.55,0,0,'az','弹线→收边条→吊杆→扣板→收口'],
+    ['i_floorlevel','地面找平（水泥/自流平）','㎡',0.35,0,0,'pg','清理→找平→养护'],
+    ['i_glasspartition','玻璃隔断/办公隔断','㎡',0.90,0,0,'az','弹线→框架→玻璃固定→打胶'],
+    ['i_cabinet','木工/柜体制作安装','㎡',1.50,0,0,'az','下料→组装→安装→收边'],
+    ['i_skirting','踢脚线/收边条安装','米',0.12,0,0,'az','下料→固定→打胶'],
+    ['i_cornice','石膏线/顶角线安装','米',0.10,0,0,'az','弹线→粘接→修缝'],
+    ['i_artpaint','艺术漆/硅藻泥施工','㎡',0.45,0,0,'pg','基层→底涂→造型→罩面'],
+    ['i_wallpanel','护墙板/木饰面安装','㎡',0.60,0,0,'az','弹线→打底→装板→收口']
   ]}
 ];
 const WORK_ITEMS = WORK_GROUPS.flatMap(grp=>grp.rows.map(a=>({
@@ -465,7 +569,14 @@ const WORK_PARAM_LABELS = [
 ];
 
 const SMART_DICT = [
+  // 2026-12-18 第 5 批：带「门头/发光字/灯箱/钢架」前缀的细分词要先于泛词命中
+  {k:['门头清洗','清洗门头','招牌清洗','门头保洁'], id:'i_doorclean'},
+  {k:['门头面板','门头铝塑板','门头饰面'], id:'i_fascia'},
+  {k:['门头灯箱','绷布灯箱','卡布灯箱'], id:'i_lightbox'},
+  {k:['发光字维修','发光字更换','换发光字','修发光字','发光字不亮','换字'], id:'i_wordfix'},
   {k:['门头','招牌','店招','门牌招牌'], id:'i_door'},
+  // 2026-12-18 补全：雨棚/遮阳篷（门头与店面高频）
+  {k:['雨棚','雨篷','遮阳篷','遮阳棚','彩钢瓦','彩钢棚'], id:'i_canopy'},
   // 「不发光字」必须排在「发光字」前（位置 0 < 1 触发重叠过滤），否则「不发光字 8个」误归发光字
   {k:['不发光字','不发光雕刻字','不发光亚克力字'], id:'i_carve'},
   {k:['发光字','led字','LED字','灯字'], id:'i_led'},
@@ -476,23 +587,39 @@ const SMART_DICT = [
   {k:['背发光','背光字'], id:'i_halo'},
   {k:['钛金字','金属字'], id:'i_titan'},
   {k:['无边字'], id:'i_edge'},
-  {k:['亚克力字','水晶字','pvc字','PVC字'], id:'i_acrword'},
+  // 2026-12-18 第 6 批（用户点名：雕刻字安装）：PVC/雪弗板雕刻字先于「亚克力字」命中，避免「PVC字」被亚克力口径吞掉
+  {k:['pvc雕刻字','PVC雕刻字','pvc字','PVC字','雪弗板字','雪弗板雕刻字','雪弗字','pvc立体字','PVC立体字'], id:'i_pvcword'},
+  {k:['亚克力字','水晶字'], id:'i_acrword'},
   // 不发光字双因子（2026-11-25）：雕刻字/反光字/金属字按字基础 + 大字面积附加，
   // 词表顺序：具体材质词在前，「字」这种泛词不单列避免吞掉整句。
-  {k:['雕刻字','雕花字','雪弗板字','雪弗板雕刻字'], id:'i_carve'},
+  {k:['泡沫字','苯板字','泡沫雕刻字','泡沫大字','泡沫立体字'], id:'i_foamword'},
+  {k:['雕刻字','雕花字'], id:'i_carve'},
   {k:['反光字','反光标识字','反光膜字','晶彩格字'], id:'i_reflect'},
   {k:['钛金字','钛金不锈钢字','不锈钢字'], id:'i_titan'},
   {k:['不锈钢字','不锈钢包边字'], id:'i_ssword'},
+  // 2026-12-18 第 6 批（用户点名：广告牌安装）：高炮/落地/墙面/围挡广告牌要先于泛词「广告牌」命中
+  {k:['高炮广告牌','高炮牌','高炮','单立柱广告牌','单立柱','T型牌','T型广告牌'], id:'i_highpole'},
+  {k:['落地广告牌','立式广告牌','落地牌','立式牌','落地广告板'], id:'i_floorbill'},
+  {k:['墙面广告牌','挂墙广告牌','墙体广告牌','墙牌','墙面广告板'], id:'i_wallbill'},
+  {k:['围挡广告牌','围挡画面','围挡广告','围挡喷绘','围挡贴画面'], id:'i_fencead'},
   {k:['广告板','广告牌','广告展板','宣传栏','宣传栏组装','宣传橱窗','阅报栏'], id:'i_board'},
   {k:['围挡','工地围挡','彩钢围挡','冲孔围挡','装配式围挡','pvc围挡','PVC围挡'], id:'i_fence'},
   {k:['KT板','kt板','展板','写真','写真板','雪弗板'], id:'i_kt'},
   {k:['UV板','uv板','写真裱板','标识牌制作'], id:'i_uvboard'},
   // 灯箱布/透光布要先于「灯箱」命中：否则「灯箱布 12㎡」会被当成成品灯箱按个算
+  {k:['灯箱维修','修灯箱','换灯条','换灯管','灯箱换灯','灯箱不亮'], id:'i_lbrepair'},
   {k:['灯箱布','透光布','拉布灯箱布','软膜布'], id:'i_lightcloth'},
-  {k:['灯箱','吸塑灯箱','超薄灯箱'], id:'i_lb'},
+  // 2026-12-18 第 5 批：吸塑灯箱 / 灯箱底板 / 灯箱片 先于泛词「灯箱」
+  {k:['吸塑灯箱'], id:'i_suctionlb'},
+  {k:['灯箱底板','灯箱背板'], id:'i_baseboard'},
+  {k:['灯箱片更换','换灯箱片','灯箱片'], id:'i_lbfilm'},
+  {k:['灯箱','超薄灯箱'], id:'i_lb'},
   {k:['软膜'], id:'i_softfilm'},
-  {k:['标识牌','标牌','导视牌','指示牌','公示牌','公告栏'], id:'i_guide'},
-  {k:['导视系统','导视成套','标识系统','导视工程'], id:'i_guidesys'},
+  // 2026-12-18 第 8 批（用户点名：导视系统）：细分词先于泛词「导视牌/指示牌」命中
+  {k:['停车场导视牌','停车场指示牌','停车场导视','车位牌','车位号','车库导视','车库指示牌'], id:'i_parksign'},
+  {k:['标识牌','标牌','导视牌','指示牌','公示牌','公告栏','导向牌','导向标识','引导标识','指示标识'], id:'i_guide'},
+  {k:['总平面图','总平图','索引牌','楼层索引','楼层总索引','导览图','平面导视'], id:'i_indexsign'},
+  {k:['导视系统','导视成套','标识系统','导视工程','导向系统'], id:'i_guidesys'},
   {k:['指引牌','引导牌','水牌'], id:'i_easel'},
   {k:['机械挖坑','挖机','挖掘机','机械开挖','机械打坑'], id:'i_pitmach'},
   {k:['混凝土浇筑','浇筑混凝土','打混凝土','混凝土基础','浇筑基础','灌浆'], id:'i_pitcon'},
@@ -504,27 +631,62 @@ const SMART_DICT = [
   {k:['膨胀螺栓','膨胀螺丝','化学锚栓','涨塞','胀栓','打螺丝','上螺丝','拧螺丝','螺丝固定','装螺丝'], id:'i_bolt'},
   {k:['贴画面','裱画面','换画面','画面安装','画面裱贴','安画面','装画面','上画面'], id:'i_printchange'},
   {k:['地贴','地贴膜','地面贴','地贴纸'], id:'i_floorsticker'},
+  // 2026-12-18 第 8 批（用户点名：桁架绷布）：整词先于「桁架/绷布」命中，架+布一体按㎡
+  {k:['桁架绷布','绷布背景','桁架背景布','桁架绷画面','绷布架'], id:'i_trusscloth'},
+  // 2026-12-18 第 8 批（用户点名：绷布）：具体说法先于泛词「喷绘」命中，纯绷布走 i_tension
+  {k:['喷绘绷布','绷布画面','画面绷布','绷布'], id:'i_tension'},
   {k:['喷绘','喷绘布','画面更换','换画'], id:'i_banner'},
   {k:['灯条','漫反射灯条','灯箱灯条'], id:'i_lightbar'},
   {k:['背景墙','形象墙','logo墙','LOGO墙'], id:'i_bgt'},
   {k:['玻璃幕墙字','幕墙字'], id:'i_glass'},
+  // 2026-12-18 第 5 批：钢架除锈刷漆先于泛词「钢架」
+  {k:['钢架除锈','钢架刷漆','钢架油漆','刷防锈漆','防锈漆','除锈'], id:'i_paint'},
   {k:['钢结构','钢架','钢架结构','骨架'], id:'i_steel'},
+  {k:['补焊','焊补','焊接加固','加固焊接','补焊加固'], id:'i_steelweld'},
   {k:['楼顶大字','楼顶字'], id:'i_roofbig'},
   {k:['接线','调试','通电','led调试'], id:'i_wire'},
-  {k:['led模组','led灯','灯带安装'], id:'i_ledmod'},
+  // 2026-12-18 第 5 批：LED 灯带单独成项（原来「灯带安装」被归到按㎡的 LED 模组项）
+  {k:['led灯带','LED灯带','灯带安装','灯带'], id:'i_strip'},
+  {k:['led模组','led灯','led灯板','灯板'], id:'i_ledmod'},
   {k:['电源','变压器'], id:'i_power'},
+  // 2026-12-18 补全：弱电/开关插座/感应/控制器/桥架/旧线拆除
+  {k:['时控开关','定时开关','时控器'], id:'i_timer'},
+  {k:['网线','光纤','网络线','弱电线'], id:'i_network'},
+  {k:['开关面板','开关安装','装开关','插座','插座安装'], id:'i_switch'},
+  {k:['感应器','感应开关','人体感应','光控','雷达感应'], id:'i_sensor'},
+  {k:['控制器','灯带控制器','可编程控制器','LED控制器'], id:'i_controller'},
+  {k:['线管','线槽'], id:'i_conduit'},
+  {k:['桥架'], id:'i_tray'},
   {k:['打胶','密封胶','玻璃胶'], id:'i_glue'},
   {k:['拆除','拆旧','旧字','旧招牌','拆掉'], id:'i_remove'},
   {k:['垃圾清运','清运','建筑垃圾'], id:'i_trash'},
   {k:['桁架'], id:'i_truss'},
   {k:['舞台','主席台'], id:'i_stage'},
+  // 2026-12-18 补全：投影/讲台/签到/隔离带/空调
+  {k:['投影幕布','投影仪','投影幕','幕布','投影机'], id:'i_projector'},
+  {k:['讲台','演讲台','发言台'], id:'i_podium'},
+  {k:['签到墙','合影墙'], id:'i_signwall'},
+  {k:['签到台','签到系统','签到处'], id:'i_checkin'},
+  {k:['隔离带','一米线','警戒线','隔离栏'], id:'i_barrier'},
+  {k:['空调','风扇','冷风机'], id:'i_aircon'},
   {k:['展厅','展位','展台','展馆'], id:'i_booth'},
+  // 2026-12-18 第 8 批（用户点名：文化墙）：造型文化墙/党建墙/企业形象墙按㎡（立体字另按字）
+  {k:['文化墙','文化墙造型','党建文化墙','党建墙','企业形象墙','校园文化墙','形象墙造型'], id:'i_culturewall'},
   {k:['形象墙','企业墙','企业文化','企业标语','标语墙','LOGO墙'], id:'i_bgt'},
   {k:['地毯'], id:'i_carpet'},
   {k:['旗杆','旗帜杆'], id:'i_flag'},
+  // 2026-12-18 第 5 批：彩旗/串旗（旗帜杆先命中 i_flag，纯「旗帜」走旗布安装）
+  {k:['旗帜','彩旗','串旗'], id:'i_flagcloth'},
+  // 2026-12-18 第 5 批：调试类先于泛词「灯光/音响」命中
+  {k:['灯光调试','调灯','灯具调试'], id:'i_lightdebug'},
+  {k:['音响调试','调音','试音'], id:'i_audiodebug'},
+  {k:['音响架设','架音响','音响安装'], id:'i_audio'},
   {k:['灯光','音响','灯具'], id:'i_lamp'},
+  {k:['led屏维修','LED屏维修','屏体维修','模组更换','换模组','显示屏维修','大屏维修'], id:'i_screenmaint'},
   {k:['led屏','LED屏','显示屏','大屏','拼接屏'], id:'i_ledscreen'},
   {k:['横幅','条幅','喷绘横幅'], id:'i_bannerhang'},
+  // 2026-12-18 第 6 批：即时贴刻字/镂空贴字先于「墙贴」命中
+  {k:['即时贴刻字','刻字贴','玻璃刻字','墙贴刻字','橱窗刻字','镂空字','刻字膜','不干胶刻字','即时贴字','即时贴'], id:'i_carvefilm'},
   {k:['文化墙','墙贴','贴纸','无框画','装饰画','挂画','壁画'], id:'i_wallsticker'},
   // 2026-11-25 墙面基层/涂饰（用户场景：找平→石膏板隔层→刮腻子→乳胶漆→装字）：
   // 「乳胶漆/粉刷」只在门头语境走 i_coat 配方，普通墙面语句命中这里。
@@ -532,30 +694,119 @@ const SMART_DICT = [
   {k:['轻钢龙骨石膏板隔墙','轻钢龙骨石膏板隔层','石膏板隔墙','石膏板隔层','龙骨隔墙','轻钢龙骨隔墙','隔墙','隔层','轻钢龙骨石膏板','龙骨石膏板','隔一层'], id:'i_drywall'},
   {k:['墙面找平','墙体找平','找平','石膏找平','水泥找平'], id:'i_walllevel'},
   {k:['刮腻子','批腻子','打腻子','腻子粉','腻子'], id:'i_putty'},
+  {k:['墙皮铲除','铲墙皮','铲除墙皮','铲墙','旧墙皮'], id:'i_wallremove'},
   {k:['乳胶漆','墙漆','内墙漆','刷墙','粉刷','滚涂','刷漆'], id:'i_latex'},
+  // 2026-12-18 补全：室内装修 / 吊顶 / 地面 / 木作（⑭组）
+  {k:['墙纸','墙布','壁纸','壁布','无缝壁布','贴墙纸','贴墙布','贴壁布'], id:'i_wallpaper'},
+  {k:['瓷砖铺贴','贴瓷砖','铺瓷砖','地砖铺贴','贴地砖','铺地砖','墙砖铺贴','贴墙砖','铺墙砖','墙地砖'], id:'i_tile'},
+  {k:['格栅吊顶','铝格栅吊顶','铝扣板吊顶','集成吊顶','扣板吊顶','铝扣板'], id:'i_aluceiling'},
+  {k:['石膏板吊顶','矿棉板吊顶','吊顶'], id:'i_ceiling'},
+  {k:['地面找平','地坪找平','自流平'], id:'i_floorlevel'},
+  {k:['玻璃隔断','办公隔断','玻璃隔墙'], id:'i_glasspartition'},
+  {k:['木工','柜体','柜子','衣柜','橱柜','展示柜','吧台','收银台'], id:'i_cabinet'},
+  {k:['踢脚线','地脚线'], id:'i_skirting'},
+  {k:['石膏线','顶角线','阴角线'], id:'i_cornice'},
+  {k:['艺术漆','硅藻泥','肌理漆','艺术涂料'], id:'i_artpaint'},
+  {k:['护墙板','木饰面','饰面板'], id:'i_wallpanel'},
   {k:['玻璃贴','贴膜','磨砂贴'], id:'i_windowfilm'},
+  {k:['防爆膜','隔热膜','防晒膜','安全膜','玻璃防爆膜'], id:'i_safetyfilm'},
   {k:['车贴','车身贴'], id:'i_carsticker'},
-  {k:['亮化','投光灯','洗墙灯','轮廓灯','亮化工程','户外亮化','泛光','泛光照明','轮廓照明','楼体照明'], id:'i_buildlight'},
+  // 2026-12-18 第 5 批：亮化细分成 楼体亮化 / 投光灯 / 洗墙灯 / 轮廓灯 / 景观亮化 / 亮化调试
+  // （原来「投光灯/洗墙灯/轮廓灯」都被归到按㎡的楼体亮化，4 台投光灯会算成 4㎡）
+  {k:['景观亮化','树木亮化','景观照明','景观灯','树灯','草坪灯'], id:'i_landscape'},
+  {k:['投光灯','泛光灯','大功率射灯'], id:'i_flood'},
+  {k:['洗墙灯','线性洗墙灯','洗墙'], id:'i_wallwash'},
+  {k:['轮廓灯','点光源','线条灯'], id:'i_outline'},
+  {k:['亮化调试','灯光秀调试','亮化编程调试'], id:'i_lightingtest'},
+  {k:['霓虹灯','霓虹'], id:'i_neon'},
+  {k:['楼体亮化','建筑亮化','外墙亮化','亮化工程','户外亮化','泛光','泛光照明','轮廓照明','楼体照明','亮化'], id:'i_buildlight'},
+  // 2026-12-18 补全：投影灯/地埋灯/激光灯光秀
+  {k:['投影灯','图案灯','logo灯','LOGO灯','水纹灯'], id:'i_projlight'},
+  {k:['地埋灯','埋地灯','地脚灯'], id:'i_grouplight'},
+  {k:['激光灯','灯光秀','光束灯','激光秀'], id:'i_lasertlight'},
   {k:['吊篮'], id:'i_basket'},
   {k:['高空车','曲臂车'], id:'i_aerial'},
+  // 2026-12-18 补全：吊车/叉车配合、高空拆除/焊接
+  {k:['吊车','随车吊','汽车吊','吊车配合'], id:'i_crane'},
+  {k:['叉车','叉车配合'], id:'i_forklift'},
+  {k:['高空焊接','高空焊','高空补焊'], id:'i_highweld'},
   {k:['运输','运费','送货'], id:'i_transport'},
   {k:['搬运','上楼'], id:'i_carry'},
   {k:['测量','量尺'], id:'i_measure'},
   {k:['效果图','施工图','设计'], id:'i_drawing'},
+  {k:['会场撤场','活动撤场','撤展'], id:'i_venueout'},
   {k:['清理','撤场','保洁'], id:'i_clean'},
   {k:['防水','补漏'], id:'i_waterproof'},
   {k:['维修','维护'], id:'i_repair'},
   {k:['脚手架'], id:'i_scaffold'},
+  // 2026-12-18 补全：安全通道/防护棚、临时用电接驳
+  {k:['安全通道','防护棚','安全棚','防护通道'], id:'i_safepassage'},
+  {k:['临时用电','临电接驳','临电'], id:'i_tempower'},
+  // 2026-12-18 第 8 批：楼栋/单元牌先于「门牌/楼层牌」命中
+  {k:['楼栋牌','楼栋号','楼栋标识','单元牌','楼号牌','栋号牌'], id:'i_bldgsign'},
   {k:['门牌','楼层牌','科室牌','制度牌','规章制度牌'], id:'i_doorplate'},
   {k:['吊牌','吊挂牌','扎带固定','吊挂安装'], id:'i_hangsign'},
   {k:['桌牌','台卡','桌卡','席位卡','胸牌','胸卡','工作牌','参会牌'], id:'i_deskcard'},
   {k:['海报架','防风架','水牌架'], id:'i_posterrack'},
   {k:['精神堡垒','立牌'], id:'i_monument'},
-  {k:['易拉宝','展架','x展架'], id:'i_xstand'}
+  {k:['易拉宝','展架','x展架'], id:'i_xstand'},
+  // 2026-12-18 第 5 批补全：把第 3/4 批新增定额里还没接识别词的项全部接上（长词在前，避免被泛词抢）
+  {k:['铝方通','铝格栅','格栅','方通'], id:'i_lvf'},
+  {k:['石材干挂','干挂石材','瓷砖干挂','干挂瓷砖','石材幕墙','石材安装'], id:'i_stone'},
+  {k:['真石漆','外墙涂料','外墙漆','质感涂料','涂料喷涂'], id:'i_coat'},
+  {k:['铝板标识牌','铝板标牌','铝板牌'], id:'i_alusign'},
+  {k:['楼顶钢架焊接','楼顶钢架','屋顶钢架'], id:'i_roofsteel'},
+  {k:['背架制作','背架','挂件制作'], id:'i_backframe'},
+  {k:['立柱焊接','基座焊接','门柱焊接','立柱基座'], id:'i_postbase'},
+  {k:['人工挖土方','人工挖土'], id:'i_pitvol'},
+  {k:['土方开挖','土方工程','挖土方'], id:'i_pitmachvol'},
+  {k:['折弯成型','折边成型','折边','折弯'], id:'i_fold'},
+  {k:['电线电缆','电源线','电缆','电线','穿线','拉线'], id:'i_cable'},
+  {k:['配电箱','配电柜','电箱'], id:'i_box'},
+  {k:['接地检测','漏电保护','绝缘检测','接地','漏保'], id:'i_earth'},
+  {k:['蜘蛛人','高空吊装','绳索作业'], id:'i_spider'},
+  {k:['楼顶作业','屋面作业','屋顶作业','楼顶施工','屋面施工'], id:'i_roof'},
+  {k:['高空安全保障','高空安全','安全保障','安全防护','安全措施'], id:'i_safety'},
+  {k:['占道审批','占道','封路','施工审批'], id:'i_permit'},
+  {k:['升旗仪式','升旗保障','升旗'], id:'i_flagcer'},
+  {k:['桌椅摆放','摆桌椅','桌椅','座椅','会议桌'], id:'i_chair'},
+  {k:['花艺','绿植','鲜花','盆栽','植物'], id:'i_flower'},
+  {k:['充气拱门','拱门','气球','空飘'], id:'i_balloon'},
+  {k:['摄影摄像','摄影','摄像','机位'], id:'i_camera'},
+  {k:['会场电源布线','会场布线','会场接电'], id:'i_venueline'},
+  {k:['外墙清洗','清洗外墙','洗外墙','外墙保洁'], id:'i_wallclean'},
+  {k:['跨区运输','夜间运输','长途运输','外地运输'], id:'i_transport2'},
+  {k:['现场保护','成品保护','保护膜'], id:'i_protect'},
+  {k:['设备安装','辅件安装','配件安装'], id:'i_install'},
+  {k:['杂项人工','杂项','杂工','零星用工'], id:'i_other'},
+  {k:['待工','窝工','配合费','等工'], id:'i_wait'},
+  {k:['楼层指示牌','楼层导视'], id:'i_floorsign'},
+  {k:['交通标识牌','交通标志牌','交通牌','路牌','限速牌'], id:'i_trafficsign'},
+  {k:['反光标识牌','反光标牌','反光牌'], id:'i_reflective'},
+  {k:['消防疏散标识','消防标识','疏散指示','安全出口','消防牌'], id:'i_firesign'},
+  {k:['拉网展架','拉网架'], id:'i_meshstand'},
+  {k:['广告机'], id:'i_admachine'},
+  {k:['触摸一体机','触控一体机','会议平板'], id:'i_touch'},
+  {k:['道旗','灯杆旗','路灯旗','路旗'], id:'i_roadflag'},
+  {k:['注水刀旗','注水旗','刀旗','沙滩旗','羽毛旗'], id:'i_knifeflag'},
+  {k:['玻璃静电贴','静电贴'], id:'i_static'},
+  {k:['网格布','挂网'], id:'i_meshcloth'},
+  {k:['亚克力板','有机板','亚克力背板'], id:'i_acrylic'},
+  {k:['铝塑板干挂','干挂铝塑板'], id:'i_aluclad'},
+  {k:['铝塑板安装'], id:'i_fascia'},
+  {k:['门式脚手架','移动脚手架','门架'], id:'i_mobilescaffold'},
+  {k:['安全网','防护网','密目网','护栏'], id:'i_safetynet'},
+  {k:['生命线','安全绳','防坠器'], id:'i_lifeline'},
+  {k:['结构验算','安全鉴定','结构鉴定','结构检测'], id:'i_structcheck'},
+  {k:['荷载检测','承重检测','拉拔检测','荷载试验'], id:'i_loadtest'},
+  {k:['夜间施工','夜间加班','夜班'], id:'i_nightwork'},
+  {k:['动火作业','动火监护','动火','看火'], id:'i_hotwork'},
+  {k:['保温层','基层加固','保温板','墙面加固','保温'], id:'i_reinforce'},
+  {k:['封底','包边','封边','收边'], id:'i_seal'}
 ];
 // 按「字」计价、且需要双因子（字数基础 + 大字面积附加）的安装项。
 // 发光字 i_ledz/i_led 不在此列：它们走门头配方或按㎡，字数口径已单独处理（见 1247 行附近）。
-const WORD_BY_UNIT = { i_carve: 1, i_reflect: 1, i_titan: 1, i_ssword: 1, i_acrword: 1, i_resin: 1, i_mini: 1, i_halo: 1, i_edge: 1 };
+const WORD_BY_UNIT = { i_carve: 1, i_pvcword: 1, i_reflect: 1, i_titan: 1, i_ssword: 1, i_acrword: 1, i_resin: 1, i_mini: 1, i_halo: 1, i_edge: 1 };
 // 常用组合：一次加入整套（覆盖用户说的"一个项目包含很多施工内容"）
 const SCENE_COMBOS = [
   {n:'发光字门头整套', ids:['i_door','i_led','i_wire','i_steel','i_remove'], q:{i_door:1,i_led:1,i_wire:1,i_steel:1,i_remove:1}},
@@ -601,7 +852,131 @@ const SCENE_COMBOS = [
    m:{i_walllevel:'area',i_putty:'area',i_latex:'area'}},
   {n:'墙面基层+发光字整套', ids:['i_drywall','i_walllevel','i_putty','i_latex','i_led','i_wire'],
    q:{i_drywall:20,i_walllevel:20,i_putty:20,i_latex:20,i_led:6,i_wire:1},
-   m:{i_drywall:'area',i_walllevel:'area',i_putty:'area',i_latex:'area',i_led:'area'}, f:{i_led:0.3}}
+   m:{i_drywall:'area',i_walllevel:'area',i_putty:'area',i_latex:'area',i_led:'area'}, f:{i_led:0.3}},
+  // 2026-12-18 第 4 批补全：室内装修/雨棚/店面翻新三套（配合 ⑭ 组与新增定额项）
+  {n:'店铺室内装修整套', ids:['i_walllevel','i_putty','i_latex','i_ceiling','i_floorlevel','i_tile','i_skirting','i_cabinet','i_switch','i_network','i_clean'],
+   q:{i_walllevel:40,i_putty:40,i_latex:40,i_ceiling:30,i_floorlevel:30,i_tile:20,i_skirting:30,i_cabinet:8,i_switch:6,i_network:30,i_clean:1},
+   m:{i_walllevel:'area',i_putty:'area',i_latex:'area',i_ceiling:'area',i_floorlevel:'area',i_tile:'area'}},
+  {n:'门头雨棚整套', ids:['i_canopy','i_steel','i_fascia','i_wire','i_clean'],
+   q:{i_canopy:8,i_steel:8,i_fascia:8,i_wire:1,i_clean:1},
+   m:{i_canopy:'area',i_steel:'area',i_fascia:'area'}},
+  {n:'店面翻新整套', ids:['i_remove','i_wallremove','i_putty','i_latex','i_wallpaper','i_ceiling','i_tile','i_floorlevel','i_clean'],
+   q:{i_remove:20,i_wallremove:30,i_putty:30,i_latex:30,i_wallpaper:20,i_ceiling:20,i_tile:15,i_floorlevel:20,i_clean:1},
+   m:{i_remove:'area',i_wallremove:'area',i_putty:'area',i_latex:'area',i_wallpaper:'area',i_ceiling:'area',i_tile:'area',i_floorlevel:'area'}},
+  // 2026-12-18 第 6 批：结合实际广告安装施工补 20 套高频整套方案——
+  // 门头翻新 / 铝塑板门头 / 喷绘布门头 / 软膜灯箱门头 / 拉布灯箱门头 / 吸塑灯箱、
+  // 楼顶大字更换 / 楼体亮化改造 / 户外广告牌 / 宣传栏 / 交通标识、
+  // 开业庆典 / 招聘会布置 / 玻璃幕墙字 / 外墙刷字 / 门头清洗维修 / 灯箱画面更换 /
+  // 小区标识 / LED屏维修 / 活动门楼。
+  // 面积项标 m:'area'：写尺寸（如 6米*2米）自动按面积算量；不写尺寸走 q 默认量。
+  {n:'门头翻新整套', ids:['i_remove','i_steel','i_fascia','i_led','i_wire','i_trash','i_transport'],
+   q:{i_remove:12,i_steel:12,i_fascia:12,i_led:3.6,i_wire:1,i_trash:12,i_transport:1},
+   m:{i_remove:'area',i_steel:'area',i_fascia:'area',i_led:'area',i_trash:'area'}, f:{i_led:0.3}},
+  {n:'铝塑板门头整套', ids:['i_steel','i_fascia','i_seal','i_led','i_wire','i_transport'],
+   q:{i_steel:12,i_fascia:12,i_seal:3,i_led:3.6,i_wire:1,i_transport:1},
+   m:{i_steel:'area',i_fascia:'area',i_led:'area'}, f:{i_led:0.3}},
+  {n:'喷绘布门头整套', ids:['i_steel','i_banner','i_clean','i_transport'],
+   q:{i_steel:12,i_banner:12,i_clean:1,i_transport:1},
+   m:{i_steel:'area',i_banner:'area'}},
+  {n:'软膜灯箱门头整套', ids:['i_steel','i_softfilm','i_lightbar','i_power','i_wire'],
+   q:{i_steel:10,i_softfilm:10,i_lightbar:30,i_power:2,i_wire:1},
+   m:{i_steel:'area',i_softfilm:'area'}},
+  {n:'拉布灯箱门头整套', ids:['i_steel','i_lightcloth','i_lightbar','i_power','i_wire'],
+   q:{i_steel:10,i_lightcloth:10,i_lightbar:30,i_power:2,i_wire:1},
+   m:{i_steel:'area',i_lightcloth:'area'}},
+  {n:'吸塑灯箱整套', ids:['i_suctionlb','i_power','i_wire','i_transport'],
+   q:{i_suctionlb:2,i_power:2,i_wire:1,i_transport:1}},
+  {n:'楼顶大字更换整套', ids:['i_remove','i_roofbig','i_roofsteel','i_steelweld','i_aerial','i_wire','i_trash'],
+   q:{i_remove:1,i_roofbig:1,i_roofsteel:1,i_steelweld:2,i_aerial:1,i_wire:2,i_trash:1},
+   m:{i_remove:'area',i_roofbig:'area',i_roofsteel:'area'}},
+  {n:'楼体亮化改造整套', ids:['i_oldwire','i_flood','i_wallwash','i_outline','i_cable','i_box','i_timer','i_lightingtest','i_aerial','i_safety'],
+   q:{i_oldwire:1,i_flood:8,i_wallwash:40,i_outline:60,i_cable:100,i_box:1,i_timer:1,i_lightingtest:1,i_aerial:1,i_safety:1}},
+  {n:'户外广告牌整套', ids:['i_steel','i_board','i_printchange','i_paint','i_transport'],
+   q:{i_steel:20,i_board:20,i_printchange:20,i_paint:20,i_transport:1},
+   m:{i_steel:'area',i_board:'area',i_printchange:'area',i_paint:'area'}},
+  {n:'宣传栏整套', ids:['i_pitbase','i_pitcon','i_postbase','i_board','i_uvboard','i_transport'],
+   q:{i_pitbase:2,i_pitcon:2,i_postbase:2,i_board:3,i_uvboard:3,i_transport:1},
+   m:{i_board:'area',i_uvboard:'area'}},
+  {n:'交通标识整套', ids:['i_pitbase','i_pitcon','i_trafficsign','i_reflective','i_bolt','i_transport'],
+   q:{i_pitbase:4,i_pitcon:4,i_trafficsign:4,i_reflective:4,i_bolt:8,i_transport:1},
+   m:{i_trafficsign:'area',i_reflective:'area'}},
+  {n:'开业庆典整套', ids:['i_balloon','i_roadflag','i_carpet','i_truss','i_stage','i_audio','i_flower','i_chair','i_clean','i_venueout'],
+   q:{i_balloon:1,i_roadflag:10,i_carpet:40,i_truss:30,i_stage:30,i_audio:2,i_flower:1,i_chair:50,i_clean:1,i_venueout:1},
+   m:{i_carpet:'area',i_stage:'area'}},
+  {n:'招聘会布置整套', ids:['i_booth','i_meshstand','i_xstand','i_deskcard','i_bannerhang','i_chair','i_venueout'],
+   q:{i_booth:20,i_meshstand:4,i_xstand:6,i_deskcard:20,i_bannerhang:4,i_chair:30,i_venueout:1},
+   m:{i_booth:'area'}},
+  {n:'玻璃幕墙字整套', ids:['i_glass','i_spider','i_basket','i_safety','i_wire'],
+   q:{i_glass:10,i_spider:10,i_basket:1,i_safety:1,i_wire:1},
+   m:{i_glass:'area',i_spider:'area'}},
+  {n:'外墙刷字整套', ids:['i_walllevel','i_putty','i_coat','i_clean'],
+   q:{i_walllevel:50,i_putty:50,i_coat:50,i_clean:1},
+   m:{i_walllevel:'area',i_putty:'area',i_coat:'area'}},
+  {n:'门头清洗维修整套', ids:['i_doorclean','i_wordfix','i_ledchange','i_lbrepair','i_waterproof','i_repair'],
+   q:{i_doorclean:20,i_wordfix:2,i_ledchange:2,i_lbrepair:1,i_waterproof:1,i_repair:1},
+   m:{i_doorclean:'area',i_ledchange:'area'}},
+  {n:'灯箱画面更换整套', ids:['i_lbfilm','i_printchange','i_glue','i_clean'],
+   q:{i_lbfilm:10,i_printchange:10,i_glue:20,i_clean:1},
+   m:{i_lbfilm:'area',i_printchange:'area'}},
+  {n:'小区标识整套', ids:['i_doorplate','i_floorsign','i_guide','i_firesign','i_trafficsign','i_bolt'],
+   q:{i_doorplate:30,i_floorsign:10,i_guide:8,i_firesign:20,i_trafficsign:4,i_bolt:60}},
+  {n:'LED屏维修整套', ids:['i_screenmaint','i_ledchange','i_power','i_waterproof','i_repair'],
+   q:{i_screenmaint:5,i_ledchange:5,i_power:2,i_waterproof:1,i_repair:1},
+   m:{i_screenmaint:'area',i_ledchange:'area'}},
+  {n:'活动门楼整套', ids:['i_truss','i_banner','i_carpet','i_clean','i_trussrm'],
+   q:{i_truss:30,i_banner:20,i_carpet:20,i_clean:1,i_trussrm:30},
+   m:{i_banner:'area',i_carpet:'area'}},
+  // 2026-12-18 第 6 批（用户点名：广告牌、雕刻字安装）：雕刻字/刻字/泡沫字 + 高炮/落地/墙面/围挡广告牌
+  {n:'雕刻字安装整套', ids:['i_carve','i_wordarea','i_clean','i_repair'],
+   q:{i_carve:10,i_wordarea:2,i_clean:1,i_repair:1}},
+  {n:'PVC雕刻字整套', ids:['i_pvcword','i_wordarea','i_clean','i_repair'],
+   q:{i_pvcword:10,i_wordarea:2,i_clean:1,i_repair:1}},
+  {n:'即时贴刻字整套', ids:['i_carvefilm','i_clean','i_repair'],
+   q:{i_carvefilm:5,i_clean:1,i_repair:1},
+   m:{i_carvefilm:'area'}},
+  {n:'泡沫字整套', ids:['i_foamword','i_clean','i_repair'],
+   q:{i_foamword:10,i_clean:1,i_repair:1},
+   m:{i_foamword:'area'}},
+  {n:'高炮广告牌整套', ids:['i_highpole','i_steel','i_printchange','i_paint','i_aerial','i_safety','i_transport'],
+   q:{i_highpole:1,i_steel:120,i_printchange:120,i_paint:120,i_aerial:1,i_safety:1,i_transport:1},
+   m:{i_steel:'area',i_printchange:'area',i_paint:'area'}},
+  {n:'落地广告牌整套', ids:['i_floorbill','i_pitbase','i_pitcon','i_board','i_printchange','i_paint','i_transport'],
+   q:{i_floorbill:1,i_pitbase:2,i_pitcon:2,i_board:6,i_printchange:6,i_paint:6,i_transport:1},
+   m:{i_board:'area',i_printchange:'area',i_paint:'area'}},
+  {n:'墙面广告牌整套', ids:['i_wallbill','i_board','i_printchange','i_paint','i_bolt','i_clean'],
+   q:{i_wallbill:10,i_board:10,i_printchange:10,i_paint:10,i_bolt:20,i_clean:1},
+   m:{i_wallbill:'area',i_board:'area',i_printchange:'area',i_paint:'area'}},
+  {n:'围挡广告牌整套', ids:['i_fence','i_fencead','i_clean','i_transport'],
+   q:{i_fence:30,i_fencead:30,i_clean:1,i_transport:1},
+   m:{i_fence:'area',i_fencead:'area'}},
+  // 2026-12-18 第 8 批（用户点名：壁布、桁架、绷布、文化墙、导视系统）
+  {n:'桁架绷布背景整套', ids:['i_trusscloth','i_trussrm','i_transport','i_clean'],
+   q:{i_trusscloth:20,i_trussrm:14,i_transport:1,i_clean:1},
+   m:{i_trusscloth:'area',i_trussrm:'perim'}},
+  {n:'壁布铺贴整套', ids:['i_walllevel','i_putty','i_wallpaper','i_clean','i_transport'],
+   q:{i_walllevel:20,i_putty:20,i_wallpaper:20,i_clean:1,i_transport:1},
+   m:{i_walllevel:'area',i_putty:'area',i_wallpaper:'area'}},
+  {n:'党建文化墙整套', ids:['i_walllevel','i_putty','i_latex','i_culturewall','i_pvcword','i_strip','i_clean'],
+   q:{i_walllevel:20,i_putty:20,i_latex:20,i_culturewall:20,i_pvcword:12,i_strip:12,i_clean:1},
+   m:{i_walllevel:'area',i_putty:'area',i_latex:'area',i_culturewall:'area'}},
+  {n:'企业形象墙整套', ids:['i_walllevel','i_putty','i_latex','i_culturewall','i_pvcword','i_clean','i_transport'],
+   q:{i_walllevel:20,i_putty:20,i_latex:20,i_culturewall:20,i_pvcword:10,i_clean:1,i_transport:1},
+   m:{i_walllevel:'area',i_putty:'area',i_latex:'area',i_culturewall:'area'}},
+  {n:'校园文化墙整套', ids:['i_walllevel','i_putty','i_latex','i_culturewall','i_pvcword','i_clean'],
+   q:{i_walllevel:20,i_putty:20,i_latex:20,i_culturewall:20,i_pvcword:12,i_clean:1},
+   m:{i_walllevel:'area',i_putty:'area',i_latex:'area',i_culturewall:'area'}},
+  {n:'医院导视整套', ids:['i_indexsign','i_floorsign','i_doorplate','i_hangsign','i_firesign','i_alusign','i_bolt','i_clean','i_transport'],
+   q:{i_indexsign:4,i_floorsign:12,i_doorplate:40,i_hangsign:20,i_firesign:30,i_alusign:6,i_bolt:80,i_clean:1,i_transport:1},
+   m:{i_indexsign:'area',i_alusign:'area'}},
+  {n:'学校导视整套', ids:['i_indexsign','i_bldgsign','i_floorsign','i_doorplate','i_firesign','i_trafficsign','i_bolt','i_clean'],
+   q:{i_indexsign:4,i_bldgsign:6,i_floorsign:10,i_doorplate:30,i_firesign:20,i_trafficsign:4,i_bolt:60,i_clean:1},
+   m:{i_indexsign:'area',i_trafficsign:'area'}},
+  {n:'写字楼导视整套', ids:['i_indexsign','i_floorsign','i_doorplate','i_hangsign','i_firesign','i_alusign','i_bolt','i_clean','i_transport'],
+   q:{i_indexsign:4,i_floorsign:16,i_doorplate:50,i_hangsign:24,i_firesign:30,i_alusign:8,i_bolt:90,i_clean:1,i_transport:1},
+   m:{i_indexsign:'area',i_alusign:'area'}},
+  {n:'园区导视整套', ids:['i_monument','i_indexsign','i_bldgsign','i_guide','i_trafficsign','i_firesign','i_pitbase','i_pitcon','i_bolt','i_clean','i_transport'],
+   q:{i_monument:1,i_indexsign:2,i_bldgsign:6,i_guide:8,i_trafficsign:4,i_firesign:10,i_pitbase:8,i_pitcon:8,i_bolt:40,i_clean:1,i_transport:1},
+   m:{i_indexsign:'area',i_trafficsign:'area'}}
 ];
 
 /* ===== 专项测算：脚手架 / 土建基础 / 精神堡垒 =====
@@ -1144,7 +1519,7 @@ const EXTRA_MIN_DEPTH = 0.1;
       if (m) return CN_DIGIT[m[1]] * 10 + (m[2] ? CN_DIGIT[m[2]] : 0);
       return null;
     };
-    t = String(t || '').replace(/([一二两三四五六七八九十]+)\s*(个|块|张|面|根|套|幅|条|件|处|片|只|支|台|组|米|㎡)/g,
+    t = String(t || '').replace(/([一二两三四五六七八九十]+)\s*(个|块|张|面|根|套|幅|条|件|处|片|只|支|台|组|座|米|㎡)/g,
       (all, num, unit) => { const v = cnQtyVal(num); return v != null ? v + unit : all; });
     // 口语尺寸「1米2  2米4」→「1.2×2.4米」：入口先归一化，后面分段/isSizeTok 才能把它当一个尺寸词
     t = normalizeSpokenSize(t);
@@ -1157,12 +1532,12 @@ const EXTRA_MIN_DEPTH = 0.1;
     const raw = t.split(/[，,、；;。：:\n\r]+/).map(s => s.trim()).filter(Boolean);
     let globalQty = null;
     {
-      const qa = t.match(/(\d+(?:\.\d+)?)\s*(?:个|块|张|面|根|套|幅|条|件|处|片|只|支|台|组)/g) || [];
+      const qa = t.match(/(\d+(?:\.\d+)?)\s*(?:个|块|张|面|根|套|幅|条|件|处|片|只|支|台|组|座)/g) || [];
       if (qa.length === 1) { const n = parseFloat(qa[0]); if (n > 0) globalQty = n; }
     }
     const segs = [];
     raw.forEach((part, pi) => {
-      const re = /(\d+(?:\.\d+)?)\s*(个|块|张|面|根|套|幅|条|件|处|片|只|支|台|组)/g;
+      const re = /(\d+(?:\.\d+)?)\s*(个|块|张|面|根|套|幅|条|件|处|片|只|支|台|组|座)/g;
       const cuts = []; let m;
       while ((m = re.exec(part)) !== null) cuts.push({ i: m.index, len: m[0].length });
       if (cuts.length <= 1) {
@@ -1204,7 +1579,7 @@ const EXTRA_MIN_DEPTH = 0.1;
       if (!seg) return;
       if (pi !== lastPart) { lastPart = pi; lastAreaQty = null; }
       let qty = null, fromGlobal = false;
-      const qm = seg.match(/(\d+(?:\.\d+)?)\s*(?:个|块|张|面|根|套|幅|条|件|处|片|只|支|台|组)/);
+      const qm = seg.match(/(\d+(?:\.\d+)?)\s*(?:个|块|张|面|根|套|幅|条|件|处|片|只|支|台|组|座)/);
       if (qm) { qty = parseFloat(qm[1]); }
       else if (globalQty) { qty = globalQty; fromGlobal = true; }
       // 「门头招牌 6×2米 发光字5个60厘米」里的 5 是字的个数，不是 5 个门头。
@@ -1217,7 +1592,30 @@ const EXTRA_MIN_DEPTH = 0.1;
       const HOLISTIC = { i_door: 1, i_board: 1, i_lb: 1, i_lightbox: 1, i_stage: 1, i_bgt: 1, i_softfilm: 1, i_suctionlb: 1 };
       // 拆除优先（2026-11-22）：「门头拆除」「招牌拆旧」原来会被词典里的「门头/招牌」抢成
       // 「整体安装」，把拆一套算成做一套。纯拆除（无安装/新装/制作）一律走 i_remove。
-      if (isRemoveOnly(seg)) matches = [{ r: { id: 'i_remove' }, hit: '拆除', idx: 0 }];
+      // 2026-12-18：吊顶/地砖/墙皮/画面/高空/旧线等有专门拆除项，先命中专门项再走通用 i_remove，
+      // 避免「吊顶拆除」按旧招牌口径（0.5h/㎡）多算工时。
+      const RM_SPECIFIC = [
+        [/吊顶拆除|拆吊顶|拆除吊顶/, 'i_ceilremove'],
+        [/地砖拆除|地板拆除|拆地砖|拆地板|撬地砖|撬地板|拆除地砖|拆除地板/, 'i_floorremove'],
+        [/墙皮铲除|铲墙皮|铲除墙皮|拆墙皮|铲墙|墙面铲除/, 'i_wallremove'],
+        [/画面拆除|拆画面|灯箱布拆除|拆灯箱布|旧画面拆除|拆除画面/, 'i_picremove'],
+        [/灯箱拆除|拆灯箱|旧灯箱拆除/, 'i_lbremove'],
+        [/高炮拆除|拆高炮|高炮广告牌拆除|单立柱拆除/, 'i_highremove'],
+        [/广告板拆除|广告牌拆除|拆广告牌|拆广告板/, 'i_boardremove'],
+        [/钢架拆除|拆钢架|拆除钢架/, 'i_steelremove'],
+        [/桁架拆除|拆桁架|拆除桁架/, 'i_trussrm'],
+        [/舞台拆除|拆舞台|拆除舞台/, 'i_stagerm'],
+        [/高空拆除|高空拆/, 'i_highremove'],
+        [/旧线拆除|旧设备拆除|拆旧线|拆旧设备|拆除旧线/, 'i_oldwire'],
+      ];
+      let rmSpec = null;
+      if (isRemoveOnly(seg)) {
+        for (let ri = 0; ri < RM_SPECIFIC.length; ri++) {
+          if (RM_SPECIFIC[ri][0].test(seg)) { rmSpec = RM_SPECIFIC[ri][1]; break; }
+        }
+      }
+      if (rmSpec) matches = [{ r: { id: rmSpec }, hit: '拆除', idx: 0 }];
+      else if (isRemoveOnly(seg)) matches = [{ r: { id: 'i_remove' }, hit: '拆除', idx: 0 }];
       else {
         // 一段里可能说了两件事（「搭桁架 绷喷绘布」「钢架+喷绘布」），原来 break 在第一个命中
         // 后面的全丢。改成把本段所有命中都取出来：长词优先（「灯箱布」不能输给同位置的「灯箱」），
@@ -1252,6 +1650,8 @@ const EXTRA_MIN_DEPTH = 0.1;
           // 同一段里同一 id 命中多个同义词（「挖坑栽立柱」= 挖坑 + 栽立柱）只保留一个，
           // 否则同一件事出两条、数量翻倍。不同段（逗号切开）的同 id 仍各自产出，不受影响。
           if (picked.some((p) => p.r.id === h.r.id)) return;
+          // 「钢架除锈刷漆」已命中防锈刷漆（i_paint），不要再把「刷漆」算成内墙乳胶漆
+          if (h.r.id === 'i_latex' && picked.some((p) => p.r.id === 'i_paint')) return;
           picked.push(h);
         });
         matches = picked;
@@ -1260,6 +1660,15 @@ const EXTRA_MIN_DEPTH = 0.1;
         // 只有明确并列的两件不同物品（搭桁架 绷喷绘布）才都保留。
         const hol = matches.filter((m) => HOLISTIC[m.r.id]);
         if (hol.length && matches.length > 1) matches = [hol[0]];
+        // 2026-12-18：「吊顶拆除后新装吊顶」这类拆旧+新装同句，把通用 i_remove 换成对应的专门拆除项
+        if (matches.some((m) => m.r && m.r.id === 'i_remove')) {
+          for (let ri = 0; ri < RM_SPECIFIC.length; ri++) {
+            if (RM_SPECIFIC[ri][0].test(seg)) {
+              matches = matches.map((m) => (m.r && m.r.id === 'i_remove') ? { ...m, r: { id: RM_SPECIFIC[ri][1] } } : m);
+              break;
+            }
+          }
+        }
       }
       if (!matches.length) return;
       // 一句两件只写了一个数量词（「喷绘布 2张 桁架」）→ 数量只给紧挨在它前面的那项
@@ -1341,7 +1750,7 @@ const EXTRA_MIN_DEPTH = 0.1;
           // 只写了面积/尺寸，但该项按「个/套/台…」计价（2026-11-22 修）：
           // 原来直接把平方米数当个数（「灯箱 12㎡」→ 12 个灯箱，报价翻十几倍）。
           // 有按㎡的同类项就切过去（灯箱→门头灯箱安装），否则按 1 个估并写明需核对数量。
-          const fam = /^(个|套|台|组|面|只|副|件|条|幅)$/.test(it.u || '');
+          const fam = /^(个|套|台|组|面|只|副|件|条|幅|座)$/.test(it.u || '');
           const twin = fam ? AREA_TWIN[it.id] : null;
           const tw = twin ? getWorkItem(twin) : null;
           if (tw) {
@@ -2100,6 +2509,84 @@ const EXTRA_MIN_DEPTH = 0.1;
   }
 
   // ============ 单项解析（万能录入，三种计价模式） ============
+  // ============ 协议价阶梯（2026-12-18）============
+  // 协议价条目格式（兼容旧的单一价 {p,u}）：
+  //   { u:'㎡', mode:'flat'|'graduated', tiers:[{min:1,p:120},{min:2,p:110},{min:6,p:100}] }
+  // 阶梯按「起量」定义：每档从 min 起，到下一档 min 之前；最后一档到无穷。
+  // flat = 全量按档（默认：数量落在哪一档，全部数量都按该档单价）
+  // graduated = 分段累进（像阶梯电费：逐段按各自单价累加）
+  function normAgreement(a) {
+    if (!a || typeof a !== 'object') return null;
+    const tiers = [];
+    if (Array.isArray(a.tiers)) {
+      a.tiers.forEach((t) => {
+        const min = Number(t && t.min), p = Number(t && t.p);
+        if (min > 0 && p > 0) tiers.push({ min: Math.round(min * 1000) / 1000, p: Math.round(p * 100) / 100 });
+      });
+    } else if (Number(a.p) > 0) {
+      tiers.push({ min: 1, p: Math.round(Number(a.p) * 100) / 100 });
+    }
+    if (!tiers.length) return null;
+    tiers.sort((x, y) => x.min - y.min);
+    const uniq = [];
+    tiers.forEach((t) => {
+      const last = uniq[uniq.length - 1];
+      if (last && last.min === t.min) uniq[uniq.length - 1] = t; else uniq.push(t);
+    });
+    return { u: String(a.u || ''), mode: a.mode === 'graduated' ? 'graduated' : 'flat', tiers: uniq };
+  }
+  // 档位适用数量范围文案，如「1㎡」「2-5㎡」「6㎡起」「不限量」
+  function tierRangeLabel(tiers, i, unit) {
+    const cur = tiers[i], next = tiers[i + 1], u = unit || '';
+    const fmt = (n) => String(Math.round(n * 100) / 100);
+    if (!next) return cur.min <= 1 ? '不限量' : `${fmt(cur.min)}${u}起`;
+    const isInt = (n) => Math.abs(n - Math.round(n)) < 1e-9;
+    const hi = (isInt(cur.min) && isInt(next.min)) ? next.min - 1 : Math.round((next.min - 0.001) * 1000) / 1000;
+    if (hi <= cur.min) return `${fmt(cur.min)}${u}`;
+    return `${fmt(cur.min)}-${fmt(hi)}${u}`;
+  }
+  // 按数量 q 计算协议价金额：返回 {fee, unit, p, u, mode, tiers, tier, tierText, label, isTiered} 或 null
+  function agreementCalc(a, q, unit) {
+    const n = normAgreement(a);
+    if (!n) return null;
+    if (n.u && unit && n.u !== unit) return null; // 单位不一致不生效
+    const qty = Number(q) || 0;
+    if (!(qty > 0)) return null;
+    const tiers = n.tiers, u = n.u || unit || '';
+    const isTiered = tiers.length > 1;
+    let fee = 0, tier = tiers[0], label = '';
+    if (qty < tiers[0].min) {
+      // 数量低于第一档起量：按第一档单价
+      fee = qty * tiers[0].p;
+      tier = tiers[0];
+      label = isTiered
+        ? `协议价阶梯（${n.mode === 'graduated' ? '分段累进' : '全量按档'}）${qty}${u} 未达起量，按首档 ${tiers[0].p}元/${u}`
+        : `协议价 ${tiers[0].p}元/${u}`;
+    } else if (n.mode === 'graduated' && isTiered) {
+      const parts = [];
+      let left = qty;
+      tiers.forEach((t, i) => {
+        const next = tiers[i + 1];
+        const cap = next ? next.min - t.min : Infinity;
+        const take = Math.max(0, Math.min(left, cap));
+        if (take > 0) { fee += take * t.p; parts.push(`${Math.round(take * 1000) / 1000}×${t.p}`); left -= take; }
+      });
+      fee = Math.round(fee * 1e6) / 1e6;
+      for (let i = tiers.length - 1; i >= 0; i--) { if (qty >= tiers[i].min) { tier = tiers[i]; break; } }
+      label = `协议价阶梯（分段累进）${qty}${u} = ${parts.join(' + ')} = ${Math.round(fee * 100) / 100} 元`;
+    } else {
+      for (let i = tiers.length - 1; i >= 0; i--) { if (qty >= tiers[i].min) { tier = tiers[i]; break; } }
+      fee = qty * tier.p;
+      const ti = tiers.indexOf(tier);
+      label = isTiered
+        ? `协议价阶梯（全量按档）${qty}${u} 落 ${tierRangeLabel(tiers, ti, u)} 档 ${tier.p}元/${u}`
+        : `协议价 ${tier.p}元/${u}`;
+    }
+    const unitFee = fee / qty;
+    return { fee, unit: unitFee, p: tier.p, u, mode: n.mode, tiers, tier,
+      tierText: tierRangeLabel(tiers, tiers.indexOf(tier), u), label, isTiered };
+  }
+
   function resolveItem(w, ctx) {
     const p = ctx.params || WORK_PARAM_DEFAULT;
     const WH = ctx.WH || {};
@@ -2173,7 +2660,20 @@ const EXTRA_MIN_DEPTH = 0.1;
     const baseRate = tradeRate(it, p);
     const isHighWork = (lineHigh || (ctx.height && ctx.height !== 'low')) && it.hf;
     const rate = isHighWork ? Math.max(baseRate, Number(p.rateHigh) || baseRate) : baseRate;
-    const fee = hours * rate;
+    // 协议价优先（2026-12-18）：门店与工程部按施工项约定的结算单价（ctx.agreement.prices[id] = {p,u} 或阶梯价）。
+    // 有协议价 → 按协议价（单一价 = 数量×单价；阶梯价按数量落档）计价，不再乘系数；工时照常算（只用于工期/人数建议，不参与金额）。
+    // 单位必须与定额项一致才生效，防止「按个」的协议价套到「按㎡」的工程量上。
+    const apRaw = (ctx.agreement && ctx.agreement.prices && ctx.agreement.prices[w.id]) || null;
+    const derivedFee = hours * rate;
+    const apCalc = apRaw ? agreementCalc(apRaw, parseFloat(w.q) || 0, it.u) : null;
+    if (apCalc) {
+      return { n: it.n, u: it.u, q: w.q, hours, fee: apCalc.fee, derivedFee,
+        note: `${apCalc.label}${apRaw.scope ? '（' + apRaw.scope + '）' : ''} · 定额人工约 ${Math.round(derivedFee)} 元`,
+        isCustom: false, it,
+        ap: { p: Math.round(apCalc.unit * 100) / 100, u: it.u, mode: apCalc.mode, tiers: apCalc.tiers,
+          tierP: apCalc.p, tierText: apCalc.tierText, isTiered: apCalc.isTiered, label: apCalc.label } };
+    }
+    const fee = derivedFee;
     const note = `标准 ${getH(it, WH)} 工时/${it.u}` + (WH[w.id] != null ? ' · 已校准' : '') + (coef !== 1 ? ` × 系数 ${coef.toFixed(2)}` : '')
       + (hm !== 1 ? ` × 本单 ${hm}` : '') + (lineHigh ? ' · 按高空' : '')
       + ` · ${TRADES[tradeKeyOf(it)].n} ${rate}元/时`;
@@ -2268,6 +2768,11 @@ const EXTRA_MIN_DEPTH = 0.1;
       roundTrip, billableKm,
       matFee, auxRatio, auxFee, matTotal, construction, floor, floorTarget, grand,
       total: construction, crew, compare, compareBase,
+      // 结算口径（2026-12-18）：行金额不取整，仅合计取整到分；价格版本与协议价随结果落到项目快照
+      rounding: 'total',
+      priceVersion: Number(ctx.priceVersion) || 0,
+      agreementStoreId: (ctx.agreement && ctx.agreement.storeId) || '',
+      agreementCount: rows.filter((x) => x && x.ap).length,
       params: { height: ctx.height || 'low', wall: ctx.wall || 'flat', quote: ctx.quote || 0,
         rate: { normal: p.rateNormal, high: p.rateHigh }, WP: p }
     };
@@ -2320,7 +2825,13 @@ const EXTRA_MIN_DEPTH = 0.1;
       synonyms: {},             // 词 → 定额项 id（管理员绑定，优先于内置 SMART_DICT，全员共享）
       expInfo: { company: '', customer: '', no: '' },
       door: { depth: 0.2, gap: 0.6, thick: 0, shape: 'rect', lampGap: 0.2, lvfGap: 0.12, coveDepth: 0.1, coveWidth: 0.15, extras: {} }, // extras: 新装默认勾选的门头工艺；coveDepth/coveWidth=灯池折边进深/槽宽
-      doorEx: []               // 自定义门头工艺（内置工艺的隐藏 id 另存 doorExHide）
+      doorEx: [],              // 自定义门头工艺（内置工艺的隐藏 id 另存 doorExHide）
+      // 价格版本（2026-12-18）：pv 每次保存有实质改动 +1；pvLog 记录改动摘要与可回滚字段
+      pv: 0, pvAt: '', pvBy: '', pvByName: '', pvLog: [],
+      // 协议价：按门店设置的结算单价 { "*": {itemId:{p,u,at,by,byName}}, "<storeId>": {...} }，"*" 为全部门店默认
+      agreement: {},
+      // 施工项绑定的材料价目行 {itemId: catalogRowId}，用于计价卡展示综合单价
+      itemMat: {}
     };
   }
 
@@ -2336,7 +2847,8 @@ const EXTRA_MIN_DEPTH = 0.1;
     parseSize, parseDims, parsePitVolume, parseWordArea, parseDoorThickness, parseDoorClearance, normalizeSpokenSize, parseSpec, extractArea, extractQty, splitItems,
     trussUsage, TRUSS_SECTION,
     matchDoorRecipe, expandDoorRecipe, expandDoorMulti, tryDoorRecipe, isDoorText, isRemoveOnly, isNoDigOnly,
-    resolveItem, calcCrew, calculate, quoteText, defaultConfig
+    resolveItem, calcCrew, calculate, quoteText, defaultConfig,
+    normAgreement, tierRangeLabel, agreementCalc
   };
   global.Estimate = API;
   if (typeof module !== 'undefined' && module.exports) module.exports = API;

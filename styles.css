@@ -2527,6 +2527,23 @@ select.input {
   flex-shrink: 0;
 }
 /* 时长标签 */
+/* 卡片时间行的提前/延后直观标志（2026-12-18）：⚡ 提前=琥珀、⏩ 延后=蓝，胶囊小标不抢主时间视觉 */
+.resched-dir {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+.resched-dir--early { background: #fff7ed; color: #c2410c; border: 1px solid #fb923c; }
+.resched-dir--late  { background: #eff6ff; color: #1d4ed8; border: 1px solid #93c5fd; }
+
 .card-highlight__duration {
   display: inline-flex;
   align-items: center;
@@ -2758,6 +2775,30 @@ select.input {
 .wc-items-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
 .wc-items-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .wc-items-list { display: flex; flex-direction: column; gap: 6px; }
+
+/* 粘贴导入施工明细（2026-12-18）：解析预览表 + 勾选导入 */
+.wc-paste-intro { font-size: 12px; color: var(--muted); line-height: 1.6; margin-bottom: 8px; }
+.wc-paste-intro b { color: var(--text); }
+#wcPasteText { width: 100%; font-size: 12.5px; line-height: 1.5; resize: vertical; }
+.wc-paste-actions { display: flex; align-items: center; gap: 8px; margin: 8px 0 4px; flex-wrap: wrap; }
+.wc-paste-hint { font-size: 11px; color: var(--muted); }
+.wc-paste-tip { font-size: 11.5px; color: #92400e; background: #fffbeb; border: 1px solid #fde68a; border-radius: 6px; padding: 6px 8px; margin-bottom: 6px; }
+.wc-paste-table { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; max-height: 300px; overflow-y: auto; }
+.wc-paste-head, .wc-paste-row {
+  display: grid; grid-template-columns: 26px minmax(0,1fr) 70px 56px minmax(120px,32%) 88px;
+  gap: 6px; align-items: center; padding: 6px 8px; font-size: 12px;
+}
+.wc-paste-head { background: #f1f5f9; font-weight: 600; color: var(--muted); position: sticky; top: 0; }
+.wc-paste-row { border-top: 1px solid var(--border); cursor: pointer; background: #fff; }
+.wc-paste-row:hover { background: #f8fafc; }
+.wc-paste-row.is-unknown { background: #fffaf5; }
+.wc-paste-n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wc-paste-src { font-size: 11px; color: #059669; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wc-paste-src.is-unknown { color: #d97706; }
+.wc-paste-row b { text-align: right; font-variant-numeric: tabular-nums; }
+.wc-paste-total { margin-top: 8px; font-size: 13px; display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.wc-paste-total b { color: #16a34a; font-size: 16px; }
+.wc-paste-tiptail { font-size: 11px; color: var(--muted); }
 .wc-item-row {
   display: grid; grid-template-columns: minmax(0,1fr) clamp(96px,24%,132px) clamp(60px,14%,80px) 26px; gap: 6px; align-items: center;
   padding: 7px 8px; border: 1px solid var(--border); border-radius: 8px; background: #fbfcfe; min-width: 0;
@@ -2936,6 +2977,47 @@ select.input {
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
+/* 预约结算行（2026-12-18 v3）：从绿色工程金额条里独立出来的一整行，
+   明确标注「预约结算 · 状态 + 应付口径 + 金额 + 明细入口」。
+   旧版把裸金额混进工程金额条，三个金额并列看不出口径；新版独立成行，各归其位。
+   点开看明细；虚线下划提示可点。只按 bookingAdj 展示，不碰工程金额/工费/分成池。 */
+.card-booking-amt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: -4px 0 10px;
+  padding: 5px 12px;
+  font-size: 12px;
+  color: #92400e;
+  background: #fffbeb;
+  border: 1px dashed #fcd34d;
+  border-radius: 8px;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+.card-booking-amt:hover { background: #fef3c7; border-color: #f59e0b; }
+.card-booking-amt.is-pending { color: #64748b; background: #f8fafc; border-color: #cbd5e1; } /* 待批更冷静：灰色，不抢工程金额视觉 */
+.card-booking-amt.is-pending:hover { background: #f1f5f9; border-color: #94a3b8; }
+.card-booking-amt__label { font-weight: 600; white-space: nowrap; }
+.card-booking-amt__val { display: inline-flex; align-items: baseline; gap: 4px; white-space: nowrap; }
+.card-booking-amt__val b { font-size: 14px; font-weight: 800; }
+.card-booking-amt__val em { font-style: normal; font-size: 11px; opacity: 0.7; margin-left: 2px; }
+.card-booking-amt i {
+  font-style: normal;
+  font-size: 9px;
+  font-weight: 500;
+  color: #b45309;
+  background: #fef3c7;
+  border-radius: 3px;
+  padding: 0 3px;
+  line-height: 1.5;
+}
+/* 按项计件未认领：弱化口径，避免 ¥0 被误读成「白干」 */
+.card-contract__pool.is-pending { color: #94a3b8; }
+.card-contract__pool.is-pending i { color: #94a3b8; }
+.card-contract__pool.is-pending b { color: #94a3b8; font-size: 12px; }
 /* 「未填金额」：金额还是 0 时不再显示 ¥0（会被误读成"这单 0 块钱"），
    改显示弱化的琥珀色提示，与详情页红色「未填」同义但更轻。 */
 .card-contract__unfilled {
@@ -3074,43 +3156,15 @@ select.input {
   .card-contract__pool b { font-size: 13px; }
 }
 
-.card-progress {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-bottom: 4px;
-}
-.card-progress__bar-wrap {
-  flex: 1;
-  height: 6px;
-  background: #e2e8f0;
-  border-radius: 3px;
-  overflow: hidden;
-}
-.card-progress__bar {
-  height: 100%;
-  border-radius: 3px;
-  transition: width 0.4s ease;
-}
-.card-progress__pct {
-  font-weight: 700;
-  font-size: 13px;
-  color: #64748b;
-  min-width: 34px;
-  text-align: right;
-}
-
-/* 施工中进度条流动光效：半透明白色斜纹向右平移循环，表示「活跃进行中」。
-   仅 .is-active（状态=施工中 WORKING）时启用；已暂停/预约/完工等保持静止。 */
+/* 卡片施工进度条已下线（2026-12-18）：进度由施工人员「开始/暂停/完工」驱动，
+   时间估算百分比与真实进度脱节。以下仅保留进度跟踪页（schedule-progress）共用的流动光效。 */
 @keyframes ggStripeMove {
   from { background-position: 0 0; }
   to   { background-position: 14px 0; }
 }
-.card-progress__bar.is-active,
 .schedule-progress-bar.is-active {
   position: relative;
 }
-.card-progress__bar.is-active::after,
 .schedule-progress-bar.is-active::after {
   content: "";
   position: absolute;
@@ -3182,15 +3236,55 @@ select.input {
 }
 
 /* 状态徽章配色由 app.js 的 STATUS_COLOR 运行时注入（.badge.<状态>），改色只改一处 */
+/* 施工中状态胶囊：跑马灯 v2（2026-12-18）——匀速不顿挫。
+   上一版动画 conic 角度变量，逐帧重绘渐变不走 GPU 合成，帧率不稳会「一闯一闯」。
+   本版改用 transform 旋转驱动（GPU 合成层，恒定流畅）：
+   ::after = 大尺寸 conic 彗星光板匀速旋转，由 overflow:hidden + 圆角裁剪成贴边光环；
+   ::before = background:inherit 的内衬盖住中心，只露出外沿 ~2px 光带（贴着胶囊边跑）。
+   不再依赖 @property / mask-composite，兼容性更好。 */
+.badge-spin {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate; /* 关键：创建层叠上下文，负 z-index 的光板/内衬才会画在胶囊背景之上、文字之下 */
+}
+.badge-spin::after {
+  content: "";
+  position: absolute;
+  inset: -200%;
+  background: conic-gradient(from 0deg,
+    rgba(234, 88, 12, 0) 0deg,
+    rgba(234, 88, 12, 0) 295deg,
+    rgba(249, 115, 22, 0.25) 318deg,
+    rgba(249, 115, 22, 0.9) 348deg,
+    rgba(255, 196, 90, 1) 357deg,
+    rgba(234, 88, 12, 0) 360deg);
+  animation: badgeMarquee 1.6s linear infinite;
+  pointer-events: none;
+  z-index: -2;
+  will-change: transform;
+}
+.badge-spin::before {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  border-radius: inherit;
+  background: inherit;
+  pointer-events: none;
+  z-index: -1;
+}
+@keyframes badgeMarquee {
+  to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .badge-spin::after { animation: none; content: none; }
+}
 .badge.overdue { background: #fef2f2; color: #dc2626; border: 1px solid #fca5a5; animation: pulse 1.5s infinite; }
 .badge.rework { background: #faf5ff; color: #7e22ce; border: 1px solid #d8b4fe; }
 .badge.modified { background: #faf5ff; color: #7c3aed; border: 1px solid #ddd6fe; }
 .badge.crossday { background: #eef2ff; color: #4338ca; border: 1px solid #c7d2fe; }
-.badge.forgotten { background: #fff7ed; color: #c2410c; border: 1px solid #fb923c; animation: pulseAmber 1.5s infinite; }
+.badge.forgotten { background: #fff7ed; color: #c2410c; border: 1px solid #fb923c; } /* 2026-12-18：跨夜未完工徽标已下线，样式保留兜底 */
 .badge.warn { background: #fffbeb; color: #b45309; border: 1px solid #fcd34d; animation: pulseAmber 1.5s infinite; }
 /* 虚假施工：连续施工>24h 工时数据失真——solid 红 + 白字 + 红光晕脉冲（比 overdue 更醒目） */
-.badge.fake-working { background: #dc2626; color: #fff; border: 1.5px solid #7f1d1d; font-weight: 700; letter-spacing: 0.02em; animation: pulseFake 1.2s infinite; }
-@keyframes pulseFake { 0%, 100% { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.55); } 50% { box-shadow: 0 0 0 6px rgba(220, 38, 38, 0); } }
 /* 历程摘要：暂停次数+时长 / 延期次数（信息性，不闪烁） */
 .badge.history-pause { background: #fffbeb; color: #b45309; border: 1px solid #fde68a; opacity: 0.88; }
 .badge.history-delay { background: #fef2f2; color: #dc2626; border: 1px solid #fecaca; opacity: 0.88; }
@@ -4139,6 +4233,16 @@ textarea.input { resize: vertical; min-height: 50px; }
   position: relative;   /* 「次日」浮标定位基准 */
 }
 .appt-time-end-wrap .input { flex: 1 1 0; min-width: 0; width: 100%; }
+/* 预约日期选今天/明天时的加急费用实时提示（2026-12-18）：跟在日期时间行下方 */
+.booking-fee-hint {
+  margin-top: 6px;
+  padding: 6px 9px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+.booking-fee-hint.is-rush { background: #fef2f2; color: #991b1b; border: 1px solid #fecaca; }
+.booking-fee-hint.is-rush b { font-weight: 700; }
 /* 「次日」提示改为**绝对定位角标**，完全零布局占用。
    2026-10-25（三修）：
      ① 原先是 flex 兄弟节点（flex-shrink:0），显示时挤掉结束 select 26px
@@ -5662,12 +5766,7 @@ textarea.input { resize: vertical; min-height: 50px; }
   background: #fff5f5;
   animation: overdueTaskPulse 1.6s ease-in-out infinite;
 }
-/* 安排列表里「施工中跨夜/超时」的忘点完工任务项高亮 */
-.worker-assign-task.forgotten-task {
-  border-left: 3px solid #c2410c;
-  border-color: #fed7aa;
-  background: #fffaf0;
-}
+/* 安排列表里「施工中跨夜/超时」的忘点完工任务项高亮（2026-12-18 已下线，样式保留兜底） */
 .worker-assign-task.repair-task {
   border-left: 3px solid #f59e0b;
   border-color: #fde68a;
@@ -6598,6 +6697,20 @@ body.modal-open {
 }
 .reschedule-info__change > span:last-child { min-width: 0; }
 .reschedule-info__reason { color: #64748b; font-size: 12px; }
+/* 改期费用影响条：涨红跌绿（沿用国内习惯），只展示不改金额链 */
+.reschedule-info__fee {
+  margin-top: 10px;
+  padding: 9px 12px;
+  border-radius: 12px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  border: 1px solid transparent;
+}
+.reschedule-info__fee b { font-weight: 700; font-variant-numeric: tabular-nums; }
+.reschedule-info__fee.is-up { background: #fef2f2; color: #991b1b; border-color: #fecaca; }
+.reschedule-info__fee.is-down { background: #f0fdf4; color: #166534; border-color: #bbf7d0; }
+.reschedule-info__fee.is-flat { background: #f8fafc; color: #64748b; border-color: #e2e8f0; }
+.reschedule-info__fee-note { display: inline-block; margin-left: 6px; font-size: 11px; color: #b45309; }
 @media (max-width: 420px) {
   .modal:has(.reschedule-info) {
     max-width: 92vw;
@@ -9789,9 +9902,7 @@ table.data.project-hours-diff thead th {
   .card-hours__item { padding: 6px 8px; }
   .card-hours__label { font-size: 10px; }
   .card-hours__val { font-size: 12px; }
-  .card-progress { gap: 6px; }
   .card-content__chip { font-size: 11px; padding: 3px 8px; }
-  .card-progress__pct { font-size: 13px; min-width: 32px; }
   .card-timeline { padding: 6px 8px; font-size: 11px; }
 
   /* 移动端卡片左侧色条稍宽一点，更明显 */
@@ -16360,6 +16471,9 @@ table.data.project-hours-diff thead th {
 .est-face-map-svg { display: block; width: 100%; height: auto; }
 .est-face-map-warn { font-size: 10.5px; line-height: 1.5; color: var(--muted); margin-top: 4px; border-top: 1px dashed var(--border); padding-top: 4px; }
 .est-face-map-warn b { font-weight: 700; }
+/* faces 模式疑似转角/多招牌拼接的形态提示（纯展示，阈值触发才出现） */
+.est-face-split-hint { font-size: 10.5px; line-height: 1.6; color: var(--muted); margin: -4px 0 10px; padding: 7px 9px; border-radius: 7px; background: var(--hover, #fff7ed); border-left: 3px solid #ea580c; }
+.est-face-split-hint strong { color: var(--text); font-weight: 700; }
 #estMdArea .est-md-head, #estMdArea .est-md-row { grid-template-columns: 90px 1fr 20px 54px 30px; }
 .est-md-note { font-size: 11px; line-height: 1.6; color: var(--muted); margin: 8px 0 0; }
 /* 立体箱体三边录入：图示整幅在上（大图卡片），三输入框横排在下，共用边只填一次 */
@@ -16402,6 +16516,94 @@ table.data.project-hours-diff thead th {
 .est-dist-row input[type=number] { width: 58px; height: 26px; flex-shrink: 0; text-align: right; font-size: 12px; padding: 2px 6px; }
 .est-dist-row b { color: #0369a1; }
 .est-dist-row .est-tip { font-size: 11px; color: var(--muted); }
+/* 协议价门店选择行（2026-12-18）：测算器里切换门店，有协议价的施工项按该门店协议价计价 */
+.est-store-row { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; margin-top: 6px; font-size: 12px; color: var(--text); }
+.est-store-row label { font-weight: 600; flex-shrink: 0; }
+.est-store-row select { width: auto; max-width: 200px; height: 26px; font-size: 12px; padding: 2px 6px; flex: 0 1 auto; }
+.est-store-row .est-tip { font-size: 11px; color: var(--muted); }
+/* 常用施工项里带协议价的项：橙色标注，与折算人工价区分（不靠颜色单独区分，文字也写「协议」） */
+.est-pick-chip.is-agreement span { color: #c2410c; font-weight: 600; }
+
+/* ===== 统一计价库：施工项计价卡（2026-12-18）===== */
+.est-pb-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0 4px; font-size: 12px; }
+.est-pb-bar label { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; flex-shrink: 0; }
+.est-pb-bar select { width: auto; max-width: 190px; height: 28px; font-size: 12px; padding: 2px 6px; }
+.est-pb-bar input { flex: 1 1 160px; height: 28px; font-size: 12px; }
+.est-pb-pv { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.est-pb-group { margin-bottom: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--card, #fff); }
+.est-pb-group > summary { cursor: pointer; padding: 8px 10px; font-weight: 600; font-size: 13px; list-style: none; display: flex; justify-content: space-between; gap: 8px; }
+.est-pb-group > summary::-webkit-details-marker { display: none; }
+.est-pb-group > summary span { font-weight: 400; font-size: 12px; color: var(--muted); }
+.est-pb-card { padding: 8px 10px; border-top: 1px solid var(--border); }
+.est-pb-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; line-height: 1.6; }
+.est-pb-row--head { font-size: 13px; }
+.est-pb-row--head b { font-weight: 600; }
+.est-pb-unit { color: var(--muted); font-size: 12px; }
+.est-pb-tag { font-style: normal; font-size: 11px; padding: 0 5px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); background: var(--hover, #f8fafc); }
+.est-pb-tag.is-cal { border-color: #bbf7d0; color: #15803d; background: #f0fdf4; }
+.est-pb-row--parts { color: var(--muted); }
+.est-pb-row--parts b { color: var(--text); font-weight: 600; }
+.est-pb-mat { padding-left: 8px; border-left: 1px solid var(--border); }
+.est-pb-linkbox { flex-basis: 100%; }
+.est-pb-linkbox select { width: 100%; font-size: 12px; height: 28px; }
+.est-pb-link { background: none; border: none; padding: 0; color: #0369a1; font-size: 12px; cursor: pointer; text-decoration: underline dashed; }
+.est-pb-comp { margin-left: auto; font-weight: 600; color: var(--text); }
+.est-pb-comp em { font-style: normal; font-weight: 400; font-size: 11px; color: var(--muted); }
+.est-pb-row--ap { margin-top: 4px; padding: 6px 8px; border-radius: 6px; background: #fff7ed; border: 1px solid #fed7aa; }
+.est-pb-ap-lb { font-weight: 600; color: #9a3412; }
+.est-pb-ap { font-size: 14px; color: #c2410c; }
+.est-pb-ap.is-own { text-decoration: underline dotted; }
+.est-pb-ap-src, .est-pb-ap-none { font-size: 11px; color: var(--muted); }
+.est-pb-ap-edit { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.est-pb-ap-inp { width: 96px; height: 26px; font-size: 12px; padding: 2px 6px; text-align: right; }
+.est-pb-ap-edit .btn { padding: 2px 8px; font-size: 12px; }
+/* 阶梯协议价（2026-12-18）：卡片上的档位胶囊 + 内联编辑器 */
+.est-pb-tiers { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.est-tier-chip { font-style: normal; font-size: 11px; padding: 1px 6px; border-radius: 999px; background: #fff; border: 1px solid #fdba74; color: #9a3412; white-space: nowrap; }
+.est-tier-chip b { font-weight: 600; color: #c2410c; }
+.est-tier-chip.is-grad { border-style: dashed; }
+.est-pb-tag.is-grad { border-color: #c7d2fe; color: #4338ca; background: #eef2ff; }
+.est-tier-editor { display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
+.est-tier-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.est-tier-hint { font-size: 11px; color: var(--muted); }
+.est-tier-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.est-tier-idx { width: 18px; height: 18px; border-radius: 50%; background: #ffedd5; color: #9a3412; font-size: 11px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+.est-tier-inp { width: 86px; height: 26px; font-size: 12px; padding: 2px 6px; text-align: right; }
+.est-tier-unit { font-size: 11px; color: var(--muted); }
+.est-tier-range { font-size: 11px; color: #9a3412; background: #fff; border: 1px dashed #fdba74; border-radius: 999px; padding: 0 6px; white-space: nowrap; }
+.est-tier-foot { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.est-tier-mode { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; color: var(--muted); }
+.est-tier-mode select { width: auto; max-width: 260px; height: 26px; font-size: 11px; padding: 2px 4px; }
+.est-tier-btns { margin-left: auto; display: inline-flex; gap: 6px; flex-wrap: wrap; }
+.est-tier-btns .btn, .est-tier-foot .btn { padding: 2px 8px; font-size: 12px; }
+.est-tier-preview { font-size: 11.5px; line-height: 1.6; color: #475569; background: #fff; border-radius: 6px; padding: 5px 8px; border: 1px solid #fde68a; }
+/* 价格版本历史 */
+.est-pv-item { border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; background: var(--card, #fff); }
+.est-pv-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; }
+.est-pv-head span { color: var(--muted); }
+.est-pv-head em { font-style: normal; color: #0369a1; }
+.est-pv-head .btn { margin-left: auto; padding: 2px 8px; font-size: 12px; }
+.est-pv-changes { margin: 6px 0 0; padding-left: 18px; font-size: 12px; line-height: 1.7; color: var(--muted); max-height: 180px; overflow-y: auto; }
+.est-pv-changes s { color: #94a3b8; }
+.est-pv-changes b { color: var(--text); font-weight: 600; }
+
+/* ===== 结算单（2026-12-18）===== */
+.settle-meta { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 13px; margin-bottom: 10px; }
+.settle-meta span { color: var(--muted); }
+.settle-meta b { font-weight: 600; }
+.settle-status { display: inline-block; padding: 0 8px; border-radius: 999px; font-size: 12px; border: 1px solid var(--border); }
+.settle-status.is-pending { background: #fff7ed; border-color: #fdba74; color: #c2410c; }
+.settle-status.is-locked { background: #f0fdf4; border-color: #86efac; color: #15803d; }
+.settle-status.is-rejected { background: #fef2f2; border-color: #fca5a5; color: #b91c1c; }
+.settle-status.is-void { background: #f8fafc; color: var(--muted); }
+.settle-table-wrap { overflow-x: auto; }
+.settle-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.settle-table th, .settle-table td { padding: 6px 8px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; }
+.settle-table th { background: var(--hover, #f8fafc); color: var(--muted); font-weight: 600; white-space: nowrap; }
+.settle-table .num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.settle-total { display: flex; align-items: baseline; justify-content: flex-end; gap: 10px; margin-top: 10px; font-size: 14px; }
+.settle-total b { font-size: 20px; font-weight: 700; color: #15803d; }
+.settle-total em { font-style: normal; font-size: 11px; color: var(--muted); }
 .est-empty, .est-result-empty {
   padding: 14px; text-align: center; color: var(--muted); font-size: 12px;
   background: #f8fafc; border: 1px dashed var(--border); border-radius: 8px;
@@ -17191,3 +17393,43 @@ body.cq-printing #cqPrintRoot {
   .est-work-row.is-hours .est-work-ops { grid-area: 1 / 2; }
   .est-work-row.is-hours .est-work-q { grid-area: 2 / 1 / 3 / 3; flex-wrap: wrap; }
 }
+
+/* ===== 计价体系补全（2026-12-18）：多材料绑定 / 单价库类型与引用 / 覆盖检查 ===== */
+.est-pb-mat { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.est-pb-matrow { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.est-pb-src { font-style: normal; font-size: 10.5px; padding: 0 4px; border-radius: 4px; border: 1px solid var(--border); color: #475569; background: #f8fafc; }
+.est-pb-src--bound { border-color: #bfdbfe; color: #1d4ed8; background: #eff6ff; }
+.est-pb-src--auto { border-color: #bbf7d0; color: #15803d; background: #f0fdf4; }
+.est-pb-src--same { border-color: #fde68a; color: #b45309; background: #fffbeb; }
+.est-pb-matwarn { font-style: normal; font-size: 11px; color: #b45309; margin-left: 2px; }
+.est-pb-matnone { font-size: 11.5px; color: var(--muted); }
+.est-pb-matedit-row { display: grid; grid-template-columns: minmax(0, 1fr) 64px auto; gap: 6px; align-items: center; margin-bottom: 5px; }
+.est-pb-matedit-row select { width: 100%; font-size: 12px; height: 28px; }
+.est-pb-matq { height: 28px; font-size: 12px; padding: 2px 6px; text-align: right; }
+.est-pb-matedit-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+.est-pb-matedit-tip { font-size: 11px; color: var(--muted); }
+.est-cat-searchbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0 4px; }
+.est-cat-searchbar input { flex: 1 1 200px; height: 28px; font-size: 12px; }
+.est-cat-kinds { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; font-size: 11px; color: var(--muted); }
+.est-cat-kinds em { font-style: normal; margin-left: 4px; }
+.est-cat-kind { font-style: normal; font-size: 10.5px; padding: 0 5px; border-radius: 999px; border: 1px solid var(--border); color: #475569; background: #f8fafc; white-space: nowrap; }
+.est-cat-kind--calc { border-color: #c7d2fe; color: #4338ca; background: #eef2ff; }
+.est-cat-kind--recipe { border-color: #fbcfe8; color: #be185d; background: #fdf2f8; }
+.est-cat-kind--auto { border-color: #bbf7d0; color: #15803d; background: #f0fdf4; }
+.est-cat-kind--ref { border-color: #e2e8f0; color: #64748b; background: #f8fafc; }
+.est-price-name { display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap; min-width: 0; }
+.est-price-note { font-style: normal; font-size: 10.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 150px; }
+.est-price-ref { font-style: normal; font-size: 10.5px; color: #0369a1; }
+.est-cat-row .est-cat-rnote { grid-column: 1 / -1; font-size: 11px; padding: 3px 7px; border: 1px solid #e2e8f0; border-radius: 6px; background: #fffbeb; min-width: 0; }
+.est-item-row .est-item-m-inp { grid-column: 1 / -1; text-align: left !important; font-size: 11.5px; padding: 4px 8px !important; margin-top: -1px; color: #475569; background: #f8fafc !important; }
+.est-cov-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 6px; margin: 8px 0 10px; }
+.est-cov-card { border: 1px solid var(--border); border-radius: 8px; padding: 8px; text-align: center; background: var(--card, #fff); }
+.est-cov-card b { display: block; font-size: 18px; color: var(--primary); line-height: 1.2; }
+.est-cov-card span { font-size: 11px; color: var(--muted); }
+.est-cov-sec { margin: 10px 0; }
+.est-cov-sec h4 { font-size: 12.5px; margin: 0 0 5px; display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; }
+.est-cov-sec h4 span { font-weight: 400; font-size: 11px; color: var(--muted); }
+.est-cov-list { display: flex; flex-wrap: wrap; gap: 4px; }
+.est-cov-chip { font-size: 11px; padding: 2px 6px; border: 1px solid var(--border); border-radius: 6px; background: #f8fafc; color: var(--text); }
+.est-cov-chip em { font-style: normal; font-size: 10.5px; color: var(--muted); margin-left: 3px; }
+.est-item-bi-n .est-item-matb { border-color: #bbf7d0; color: #15803d; background: #f0fdf4; }

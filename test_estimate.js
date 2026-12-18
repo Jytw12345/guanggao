@@ -322,7 +322,7 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
   ck('L', '旧默认 30 元/时首次迁移到 36', cfgOld.params.rateNormal === 36, String(cfgOld.params.rateNormal));
   const cfgNew = gc.normalizeEstimateConfig({ v: 2, params: { rateNormal: 30 } });
   ck('L', '用户自己设的 30 元/时能存住（v2 不再迁）', cfgNew.params.rateNormal === 30, String(cfgNew.params.rateNormal));
-  ck('L', '迁移后配置带版本号 v=7', cfgOld.v === 7, String(cfgOld.v));
+  ck('L', '迁移后配置带版本号 v=11', cfgOld.v === 11, String(cfgOld.v));
   // 真实函数验证：0.7 工时 × 安装技工 48 = 34；改成 1.4 应立即变 67，且标记为已校准；
   // 把安装技工单价改成 60，同一行应立刻变 42（0.7×60），不用重渲染。
   const rows = [];
@@ -993,7 +993,7 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     return helpSrc.slice(i, helpSrc.indexOf('<div class="section" id="review">', i));
   })();
   ck('AA', '有 #estimate 章节且目录里可跳转', estSec.length > 4000 && /<li><a href="#estimate">施工费测算<\/a><\/li>/.test(helpSrc));
-  ck('AA', '说明书版本号已升到 v3.83', helpSrc.includes("使用说明书 v3.83"));
+  ck('AA', '说明书版本号已升到 v4.01', helpSrc.includes("使用说明书 v4.01"));
   ck('AA', '小节覆盖三步 / 明细 / 门头 / 填入 / 参数 / 反推 / 常见问题',
     ['三步出报价', '施工项清单的三种行', '门头：配方与工艺增项', '一键填入工程金额', '参数与单价（管理员）', '反推工时', '常见问题'].every((k) => estSec.includes(k)));
   ck('AA', '写明「测算不改金额链」与包工包料扣项', estSec.includes('测算不改金额链') && estSec.includes('材料费（测算）'));
@@ -1011,8 +1011,8 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
   // 起因 2026-11-22：说明书在 iframe 里一滚到底、回不去目录/系统；用户又问
   // 「自定义施工项是不是只能显示在自定义区，不能加进内置定额项」。
   console.log('\n=== AB. 帮助页导航 / 施工项存入定额库 ===');
-  ck('AB', '说明书版本升到 v3.83（顶部与页脚一致）',
-    helpSrc.includes("使用说明书 v3.83") && helpSrc.includes("文档版本：v3.83"));
+  ck('AB', '说明书版本升到 v4.01（顶部与页脚一致）',
+    helpSrc.includes("使用说明书 v4.01") && helpSrc.includes("文档版本：v4.01"));
   ck('AB', 'sticky 导航条：章节下拉 / 目录 / 上下节 / 顶部 / 返回系统',
     /\.help-nav \{[^}]*position: sticky/.test(helpSrc)
     && ['id="helpJump"', 'helpGoToc()', 'helpStep(-1)', 'helpStep(1)', 'helpGoTop()', 'helpBack()'].every((k) => helpSrc.includes(k)));
@@ -1119,7 +1119,7 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
   ck('AD', '运行时：默认单价库接管 catP 后 10 种配方材料价一分不变', diffAll.length === 0, JSON.stringify(diffAll));
   ck('AD', '老快照 v:3 迁移：e_power/e_wire/a_glue 改名对齐 + 补⑪组',
     appSrc.includes('if (ver < 3 && row.id === "e_power")') && appSrc.includes('⑪ 门头配方材料')
-      && (appSrc.match(/v: 7,/) || []).length === 1);
+      && (appSrc.match(/v: 10,/) || []).length === 1);
 
   // ---------- AE. 未识别词全员云端上报（本机 + 云端合并，管理端绑定） ----------
   // 起因 2026-11-23：用户问「所有人使用时未识别词能否收集起来」——原来只存本机 localStorage，
@@ -1336,17 +1336,18 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
   // 老快照迁移（v:3 → v:4）：只补缺的，不改同名
   const aiOldCfg = { v: 3, combos: [{ n: '发光字门头整套', ids: ['i_door'], q: { i_door: 9 } }] };
   const aiMigrated = gc.normalizeEstimateConfig(aiOldCfg);
-  ck('AI', 'v3 老快照补齐内核模板（含原 1 套=23，v 升到 7）',
-    aiMigrated.combos.length === 23 && aiMigrated.v === 7,
+  ck('AI', 'v3 老快照补齐内核模板（含原 1 套=63，v 升到 11）',
+    aiMigrated.combos.length === 63 && aiMigrated.v === 11,
     String(aiMigrated.combos.length) + '/' + aiMigrated.v);
   ck('AI', '迁移不动用户改过的同名模板',
     aiMigrated.combos.find((c) => c.n === '发光字门头整套').q.i_door === 9);
   const aiEmpty = gc.normalizeEstimateConfig({ v: 3, combos: [] });
   ck('AI', '用户主动删光的空数组不被塞回模板', aiEmpty.combos.length === 0, String(aiEmpty.combos.length));
   const aiV4 = gc.normalizeEstimateConfig({ v: 4, combos: [{ n: '发光字门头整套', ids: [], q: {} }] });
-  ck('AI', 'v4 配置用户后续删剩 1 套不再被补回旧模板（v7 只补新增的 6 套）',
-    aiV4.combos.length === 7 && aiV4.v === 7
-    && aiV4.combos.some((c) => c.n === '工地大门整套') && aiV4.combos.some((c) => c.n === '工地围挡整套'),
+  ck('AI', 'v4 配置用户后续删剩 1 套不再被补回旧模板（v11 只补新增的 46 套）',
+    aiV4.combos.length === 47 && aiV4.v === 11
+    && aiV4.combos.some((c) => c.n === '工地大门整套') && aiV4.combos.some((c) => c.n === '工地围挡整套')
+    && aiV4.combos.some((c) => c.n === '店铺室内装修整套'),
     String(aiV4.combos.length) + '/' + aiV4.v + '/' + aiV4.combos.map((c) => c.n).join(','));
 
   // ---- AJ. 工地大门整套（2026-11-23 用户反馈「这种场景方案没有」）----
@@ -1373,14 +1374,14 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     { n: '发光字门头整套', ids: ['i_door'], q: { i_door: 3 } },
     { n: '车身贴整套', ids: ['i_carsticker'], q: {} }
   ] });
-  ck('AJ', 'v4 老快照只补新增六套、保留用户已有模板',
-    gateOldV4.combos.length === 8 && gateOldV4.v === 7
+  ck('AJ', 'v4 老快照只补新增四十六套、保留用户已有模板',
+    gateOldV4.combos.length === 48 && gateOldV4.v === 11
     && gateOldV4.combos.find((c) => c.n === '发光字门头整套').q.i_door === 3,
     String(gateOldV4.combos.length) + '/' + gateOldV4.v);
   const gateEmpty = gc.normalizeEstimateConfig({ v: 4, combos: [] });
   ck('AJ', '用户删光的空数组不被塞回工地大门', gateEmpty.combos.length === 0, String(gateEmpty.combos.length));
-  ck('AJ', 'v5 配置只补 v6+v7 新增五套（旧的不复活）',
-    gc.normalizeEstimateConfig({ v: 5, combos: [{ n: '工地大门整套', ids: [], q: {} }] }).combos.length === 6,
+  ck('AJ', 'v5 配置只补 v6..v11 新增四十五套（旧的不复活）',
+    gc.normalizeEstimateConfig({ v: 5, combos: [{ n: '工地大门整套', ids: [], q: {} }] }).combos.length === 46,
     String(gc.normalizeEstimateConfig({ v: 5, combos: [{ n: '工地大门整套', ids: [], q: {} }] }).combos.length));
 
   // ---- AK. 内置库八类场景补齐（2026-11-23 用户列举：宣传物料/企业文化/导视/围挡/发光字/装饰/展厅/亮化）----
@@ -1418,14 +1419,14 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     hh.filter((h) => h.dim === 'area').length === 5 && hh.some((h) => h.id === 'i_booth' && Math.abs(h.q - 100) < 0.01),
     JSON.stringify(hh.map((h) => [h.id, h.q, h.dim])));
   ck('AK', '导视/发光字方案未被重复新建（已完善的不动，墙面基层+发光字整套为 2026-11-25 新增）',
-    (E.SCENE_COMBOS || []).filter((c) => /导视|发光字/.test(c.n)).length === 5,
+    (E.SCENE_COMBOS || []).filter((c) => /导视|发光字/.test(c.n)).length === 9,
     String((E.SCENE_COMBOS || []).filter((c) => /导视|发光字/.test(c.n)).map((c) => c.n)));
   const akV5 = gc.normalizeEstimateConfig({ v: 5, combos: [{ n: '工地大门整套', ids: ['i_door'], q: { i_door: 2 } }] });
-  ck('AK', 'v5 老快照按名字白名单补五套且不动用户改过的',
-    akV5.combos.length === 6 && akV5.v === 7 && akV5.combos.find((c) => c.n === '工地大门整套').q.i_door === 2,
+  ck('AK', 'v5 老快照按名字白名单补四十五套且不动用户改过的',
+    akV5.combos.length === 46 && akV5.v === 11 && akV5.combos.find((c) => c.n === '工地大门整套').q.i_door === 2,
     String(akV5.combos.length) + '/' + akV5.v);
-  ck('AK', 'v6 配置只补 v7 两套/空数组都不再被塞回新模板',
-    gc.normalizeEstimateConfig({ v: 6, combos: [{ n: '宣传物料整套', ids: [], q: {} }] }).combos.length === 3
+  ck('AK', 'v6 配置只补 v7..v11 四十二套/空数组都不再被塞回新模板',
+    gc.normalizeEstimateConfig({ v: 6, combos: [{ n: '宣传物料整套', ids: [], q: {} }] }).combos.length === 43
     && gc.normalizeEstimateConfig({ v: 5, combos: [] }).combos.length === 0);
 
   // ---- AL. 单价库精确同名兜底（2026-11-23：输入文字调用单价库参考价）----
@@ -1489,7 +1490,7 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
   ck('AM', '门头配方路径不受中文数字规范化影响',
     specQ('门头 6×2米 铝塑板', 'i_door') === 12, String(specQ('门头 6×2米 铝塑板', 'i_door')));
   ck('AM', '「面」单位项（道旗/旗帜）白名单本就覆盖、不被改动影响',
-    estSrc.includes("const fam = /^(个|套|台|组|面|只|副|件|条|幅)$/"));
+    estSrc.includes("const fam = /^(个|套|台|组|面|只|副|件|条|幅|座)$/"));
 
   // ---- AN. 项目卡片施工内容摘要：多条不再撑高卡片（2026-11-23 用户截图反馈）----
   const cssSrc2 = fs.readFileSync(path.join(ROOT, 'styles.css'), 'utf8');
@@ -2179,12 +2180,13 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       && !!AUTO.i_walllevel && !!AUTO.i_putty && !!AUTO.i_latex
       && ['墙面找平石膏/砂浆', '内墙腻子粉', '内墙乳胶漆', '石膏板（12mm）', '轻钢龙骨']
         .every((n) => n in catPrice));
-    ck('BF', 'v6 老配置一次性迁移到 v7 并补两套墙面方案',
+    ck('BF', 'v6 老配置一次性迁移到 v11 并补齐后续各批方案',
       (() => {
         const m = gc.normalizeEstimateConfig({ v: 6, combos: [{ n: '宣传物料整套', ids: [], q: {} }] });
-        return m.v === 7 && m.combos.length === 3
+        return m.v === 11 && m.combos.length === 43
           && m.combos.some((c) => c.n === '墙面基层涂饰整套')
-          && m.combos.some((c) => c.n === '墙面基层+发光字整套');
+          && m.combos.some((c) => c.n === '墙面基层+发光字整套')
+          && m.combos.some((c) => c.n === '店铺室内装修整套');
       })());
 
     // ===== BG：不发光字双因子工费（字数基础 + 大字面积附加，2026-11-25）=====
@@ -3347,12 +3349,12 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
   {
     const fnPath = path.join(ROOT, 'supabase/functions/estimate-ai/index.ts');
     const aiSrc = fs.readFileSync(fnPath, 'utf8');
-    ck('CA', '三种搜索源共用一个配置判定，webConfigured 与真实请求同口径',
+    ck('CC', '三种搜索源共用一个配置判定，webConfigured 与真实请求同口径',
       aiSrc.includes('const SEARCH_PROVIDERS = ["tavily", "serper", "bocha"]')
       && aiSrc.includes('function searchConfigured(): boolean')
       && aiSrc.includes('webConfigured = searchConfigured()')
       && aiSrc.includes('api.bochaai.com/v1/web-search'));
-    ck('CA', '说明书推荐 bocha 并给出 secrets set + deploy 命令',
+    ck('CC', '说明书推荐 bocha 并给出 secrets set + deploy 命令',
       helpSrc.includes('REVIEW_SEARCH_PROVIDER')
       && helpSrc.includes('bocha')
       && helpSrc.includes('supabase secrets set REVIEW_SEARCH_PROVIDER=bocha')
@@ -3385,7 +3387,7 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     vm.runInContext(webSrc, caCtx);
     const refs = await vm.runInContext('reviewWebRefs("门头招牌", [])', caCtx);
     const sent = calls[0] ? JSON.parse(calls[0].opt.body) : {};
-    ck('CA', '运行时：bocha 走国内接口并解析 data.webPages.value，报告拿到行情摘要',
+    ck('CC', '运行时：bocha 走国内接口并解析 data.webPages.value，报告拿到行情摘要',
       calls.length === 1 && calls[0].url === 'https://api.bochaai.com/v1/web-search'
       && calls[0].opt.headers.Authorization === 'Bearer bk_test'
       && sent.count === 3 && sent.freshness === 'oneYear'
@@ -3393,7 +3395,7 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       JSON.stringify({ calls: calls.map((c) => ({ url: c.url, headers: c.opt.headers, body: sent })), refs }));
     env.REVIEW_SEARCH_PROVIDER = 'unknown';
     const refs2 = await vm.runInContext('reviewWebRefs("门头", [])', caCtx);
-    ck('CA', '运行时：未知 provider 不发请求、不假称联网',
+    ck('CC', '运行时：未知 provider 不发请求、不假称联网',
       calls.length === 1 && refs2.length === 0, JSON.stringify(refs2));
   }
 
@@ -3813,6 +3815,7 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       getWorker: (id) => ({ id, name: ({ w1: '张', w2: '李', w3: '王' })[id] || id }),
       getCommissionPool: (p) => p._pool || 750,
       splitCentsByWeights: split,
+      isPieceMode: () => false, // 按项计件模式（2026-12-16）：本组测老包活链，强制走老路径
     };
     vm.createContext(c);
     vm.runInContext(src, c);
@@ -4471,6 +4474,7 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
         estCfg: () => ({ door: {}, synonyms: {}, params: {} }),
         estMdFaceHint: () => ({ a: '宽', b: '高', tipA: '', tipB: '' }),
         estMdSideSem: () => '宽',
+        estFaceSplitHint: () => '',
       };
       vm.createContext(smokeCtx);
       const uiSrc = [
@@ -4827,9 +4831,9 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     // 8) estCubeDims 读输入框最新值（未写回 _estUI 也能取到）
     ck('CP8', 'estCubeDims 优先读输入框 estBoxW/H/D 的最新值',
       /g\("estBoxW"\)/.test(appSrc) && /g\("estBoxH"\)/.test(appSrc) && /getElementById\("estBoxD"\)/.test(appSrc));
-    // 9) 说明书同步：写了按真实比例、版本升到 v3.83
-    ck('CP8', '说明书说明图示按真实长方体比例绘制且版本升 v3.83',
-      helpSrc.includes('真实比例画') && helpSrc.includes('6×2×0.6') && helpSrc.includes('使用说明书 v3.83'));
+    // 9) 说明书同步：写了按真实比例、版本升到 v4.01
+    ck('CP8', '说明书说明图示按真实长方体比例绘制且版本升 v4.01',
+      helpSrc.includes('真实比例画') && helpSrc.includes('6×2×0.6') && helpSrc.includes('使用说明书 v4.01'));
     // 10) 标注带底签胶囊、沿棱外法线外移（不再从画布中心外推、不再压线）
     const cubeFn = appSrc.slice(appSrc.indexOf('function estCubeSvg(yaw, pitch, dims)'), appSrc.indexOf('/* 立体图当前三边'));
     ck('CP8', '棱标注加白底胶囊 rect + 沿棱外法线外移（不压线不叠字）',
@@ -4920,6 +4924,1308 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     ck('CP9', '初始渲染与重绘都走 estCubeRender（box 长方体路径不变）',
       appSrc.includes('estCubeRender(cubeYaw, cubePitch)')
       && /const svg = estCubeRender\(yaw, pitch\)/.test(appSrc));
+  }
+
+  console.log('\n=== CP11. faces 疑似转角/多招牌拼接轻提示（纯展示不改算料） ===');
+  {
+    const a11 = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+    const hintFn = a11.slice(a11.indexOf('function estFaceSplitHint()'), a11.indexOf('/* 只重绘逐面尺寸对照图'));
+    const redrawFn = a11.slice(a11.indexOf('/* 只重绘逐面尺寸对照图'), a11.indexOf('/* 发光字字数/字高'));
+    // 1) 阈值：某面进深 > 宽×0.5，或最大/最小 > 2 —— 满足任一才提示
+    ck('CP11', '提示判据用 estCubeIrregularDims 反推值，两个阈值分支都在',
+      hintFn.includes('estCubeIrregularDims()') && /mx > w \* 0\.5/.test(hintFn) && /mx \/ mn > 2/.test(hintFn));
+    // 真跑：注入 fakeDims 控制反推结果
+    const c11 = { console, Math, Number, Array };
+    c11.estCubeIrregularDims = () => c11.__dims;
+    vm.createContext(c11);
+    vm.runInContext(hintFn, c11);
+    // 正常门头：宽6、各面进深0.6（一致）→ 不提示
+    c11.__dims = { w: 6, h: 2, dTop: 0.6, dBottom: 0.6, dLeft: 0.6, dRight: 0.6 };
+    ck('CP11', '进深一致（正常单块门头）不提示，不打扰高频路径', c11.estFaceSplitHint() === '');
+    // 阈值①：进深超过宽的一半（宽5、某面进深3 > 2.5），但最大/最小=3/0.6=5 也超阈值②，任一满足
+    c11.__dims = { w: 5, h: 2, dTop: 0.6, dBottom: 0.6, dLeft: 3, dRight: 0.6 };
+    const h1 = c11.estFaceSplitHint();
+    ck('CP11', '左进深3/宽5 触发提示，文案含转角拼接+建议拆分项目+图示仅供参考',
+      h1.includes('est-face-split-hint') && h1.includes('转角拼接') && h1.includes('分别录入') && h1.includes('算料始终以逐面表'));
+    // 阈值②单触发：进深都未超宽一半，但最大/最小>2（宽10、进深 0.5 与 1.5，1.5<5 不触发①，3>2 触发②）
+    c11.__dims = { w: 10, h: 2, dTop: 0.5, dBottom: 1.5, dLeft: 0.5, dRight: 0.5 };
+    ck('CP11', '仅比例>2 也触发（进深未超宽一半）', c11.estFaceSplitHint().includes('相差超过一倍'));
+    // 缺宽/缺进深：安全返回空，不误报
+    c11.__dims = { w: 0, h: 0, dTop: 0, dBottom: 0, dLeft: 0, dRight: 0 };
+    ck('CP11', '宽或进深缺失时不提示（不误报）', c11.estFaceSplitHint() === '');
+    // 2) 纯展示：函数体不写 faces、不碰金额字段
+    ck('CP11', '提示函数只读不写（无 doorFaces 赋值、无金额/laborFee 字段）',
+      !/doorFaces\s*=/.test(hintFn) && !/laborFee|projectAmount|costTotal/.test(hintFn));
+    // 3) 挂载与重绘：模板插入 host，estFaceMapRedraw 同步重绘
+    ck('CP11', 'faces tab 挂 #estFaceSplitHost 并初始渲染 estFaceSplitHint()',
+      a11.includes('id="estFaceSplitHost">${estFaceSplitHint()}'));
+    ck('CP11', 'estFaceMapRedraw 同步重绘提示 host（随每行改动刷新）',
+      redrawFn.includes('estFaceSplitHint') && /getElementById\("estFaceSplitHint"\)/.test(redrawFn));
+    // 4) CSS：警示条样式在
+    const css11 = fs.readFileSync(path.join(ROOT, 'styles.css'), 'utf8');
+    ck('CP11', 'CSS 形态提示样式（橙色左边框警示条）在',
+      /\.est-face-split-hint \{[^}]*border-left: 3px solid/.test(css11));
+  }
+
+  console.log('\n=== CC. 卡片施工进度条下线（进度由开始/暂停/完工驱动） ===');
+  {
+    const a = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+    const cssCa = fs.readFileSync(path.join(ROOT, 'styles.css'), 'utf8');
+    ck('CC', '项目卡片不再渲染施工进度条（模板与 cardStatusProgress 死代码一并移除）',
+      !a.includes('card-progress') && !a.includes('function cardStatusProgress'));
+    ck('CC', '卡片保留开工/完工时间节点与「施工管理」入口',
+      a.includes('card-timeline') && a.includes('🔧 施工管理'));
+    ck('CC', '施工管理状态操作保留：开始施工/暂停施工/完成安装按钮仍在',
+      a.includes('🚀 开始施工') && a.includes('⏸️ 暂停施工') && a.includes('✅ 完成安装'));
+    ck('CC', 'CSS 清掉卡片进度条样式，进度跟踪页流动光效保留',
+      !cssCa.includes('.card-progress') && /\.schedule-progress-bar\.is-active::after/.test(cssCa)
+      && /@keyframes ggStripeMove/.test(cssCa));
+    ck('CC', '施工中胶囊带跑马灯光点（badge-spin 挂徽章 + transform 旋转驱动 GPU 合成 + 内衬盖心露贴边光带）',
+      a.includes('badge-spin') && /p\.status === STATUS\.WORKING \? " badge-spin"/.test(a)
+      && /@keyframes badgeMarquee \{\s*to \{ transform: rotate\(360deg\); \}/.test(cssCa)
+      && /\.badge-spin::after/.test(cssCa) && /\.badge-spin::before/.test(cssCa)
+      && /background: inherit/.test(cssCa) && !/@property --bsa/.test(cssCa));
+  }
+
+  console.log('\n=== CD. 「虚假施工」警示徽标下线（保留连续施工/跨夜未完工与快捷登记按钮） ===');
+  {
+    const a = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+    const cssCd = fs.readFileSync(path.join(ROOT, 'styles.css'), 'utf8');
+    ck('CD', '不再向用户展示「虚假施工」文案（卡片/关注列表/日程标签/状态摘要）',
+      !a.includes('虚假施工</span>') && !a.includes('🚨 虚假施工'));
+    ck('CD', 'fake-working 徽标样式与脉冲动画一并移除',
+      !cssCd.includes('fake-working') && !cssCd.includes('pulseFake'));
+    ck('CD', '较温和的「连续施工 / 跨夜未完工」卡片提示也已下线（2026-12-18）',
+      !a.includes('⚠️ 连续施工') && !a.includes('🌙 跨夜未完工'));
+    ck('CD', '「未登记 · 点击登记」快捷补登入口保留（isFakeWorking 仅驱动此按钮）',
+      a.includes('function isFakeWorking') && a.includes('未登记 · 点击登记'));
+  }
+
+  console.log('\n=== CE. 「跨夜未完工/连续施工」提示全面下线（保留加班超时徽标与忘点完工弹窗兜底） ===');
+  {
+    const a = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+    const cssCe = fs.readFileSync(path.join(ROOT, 'styles.css'), 'utf8');
+    ck('CE', '卡片不再渲染连续施工/跨夜未完工徽标与时长文案',
+      !a.includes('🌙 跨夜未完工') && !a.includes('⚠️ 连续施工') && !a.includes('workElapsedText'));
+    ck('CE', '卡片红色高亮不再由连续施工驱动，加班施工/施工超时徽标保留',
+      !a.includes('workingTooLong') && a.includes('🌙 加班施工') && a.includes('⏰ 施工超时'));
+    ck('CE', '员工关注列表/日程标签/日程页横幅不再出现忘点完工类提示',
+      !a.includes('forgottenTag') && !a.includes('forgotten-task') && !a.includes('<strong>超时提醒</strong>'));
+    ck('CE', '列表置顶排序不再对连续施工加权',
+      !/attentionLevel = \(p\) => \{\s*const f = getForgottenCompleteInfo/.test(a));
+    ck('CE', '功能性兜底保留：进入施工管理的忘点完工确认弹窗、快捷补登按钮',
+      a.includes('confirmDialog(msg, "疑似忘点完工")') && a.includes('未登记 · 点击登记'));
+    ck('CE', '死代码已清：getCurrentSessionDurationText 移除',
+      !a.includes('function getCurrentSessionDurationText'));
+    ck('CE', 'CSS：forgotten 徽标脉冲动画移除、forgotten-task 高亮样式移除',
+      !cssCe.includes('.worker-assign-task.forgotten-task') && !/\.badge\.forgotten \{[^}]*pulseAmber/.test(cssCe));
+  }
+
+  console.log('\n=== CF. 改期双向确认（门店↔工程部互确认，总经理豁免） ===');
+  {
+    const a = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+    const sch = fs.readFileSync(path.join(ROOT, 'supabase_schema.sql'), 'utf8');
+    const mig = fs.readFileSync(path.join(ROOT, 'supabase_rbac_migration.sql'), 'utf8');
+    ck('CF', '字段链路：mapProject/projectToRow 支持 reschedule_request 双向映射',
+      a.includes('rescheduleRequest: (r.reschedule_request') && a.includes('reschedule_request: p.rescheduleRequest'));
+    ck('CF', '三条改期入口均接入双向确认（快速修改/整单编辑/时间线拖动）',
+      (a.match(/改期双向确认（2026-12-18）/g) || []).length >= 3);
+    ck('CF', '申请模式下时间类字段不落库仅挂申请对象；总经理豁免直接生效',
+      a.includes('payload.rescheduleRequest = buildRescheduleRequest')
+      && /_resNeedsApproval = _resTimeChanged && !isManager\(\)/.test(a));
+    ck('CF', '卡片挂「待确认改期」徽标 + 申请弹窗 + 同意/拒绝/撤回动作齐全',
+      a.includes('📅 待确认改期') && a.includes('function showRescheduleRequestModal')
+      && a.includes('function resolveRescheduleRequest') && a.includes('function withdrawRescheduleRequest'));
+    ck('CF', 'SQL：reschedule_request 列在 schema 与迁移脚本中均有（幂等）',
+      sch.includes('reschedule_request jsonb') && mig.includes('add column if not exists reschedule_request jsonb'));
+    ck('CF', '待确认期间三条入口均禁止再次改期',
+      (a.match(/已有一笔改期申请待对方确认/g) || []).length >= 3);
+    ck('CF', '改期申请会向对方侧店长发站内通知',
+      a.includes('function dispatchRescheduleNotice') && (a.match(/dispatchRescheduleNotice\(/g) || []).length >= 5);
+  }
+
+  console.log('\n=== CG. 卡片时间行提前/延后直观标志（⚡加急档 / ⚡提前 / ⏩延后） ===');
+  {
+    const a = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+    const css = fs.readFileSync(path.join(ROOT, 'styles.css'), 'utf8');
+    ck('CG', '加急档标志：rush1/sameday 显示 ⚡，完工/验收/审核/取消不显示，点击看预约结算明细',
+      a.includes('function bookingRushChipHtml')
+      && a.includes('"⚡ 当天特急"') && a.includes('"⚡ 提前1天"')
+      && /bookingRushChipHtml[\s\S]*?STATUS\.DONE, STATUS\.ACCEPTED, STATUS\.REVIEWED, STATUS\.CANCELLED/.test(a)
+      && /bookingRushChipHtml[\s\S]*?showBookingFeeDetail/.test(a));
+    ck('CG', '延后/提前方向标志：⏩ 延后+时长 / ⚡ 提前+时长，基于 originalAppointmentTime 方向判断',
+      a.includes('function rescheduleDirectionChipHtml')
+      && a.includes('⏩ 延后') && a.includes('⚡ 提前')
+      && /rescheduleDirectionChipHtml[\s\S]*?isProjectTimeModified\(p\)/.test(a)
+      && /rescheduleDirectionChipHtml[\s\S]*?fmtDurationFromMs/.test(a));
+    ck('CG', '提前方向已达加急档时不重复显示 ⚡（去重逻辑）',
+      /rescheduleDirectionChipHtml[\s\S]*?加急档标志已覆盖/.test(a));
+    ck('CG', '两标志接线到卡片时间行 extras（在时长标签之前）',
+      a.includes('${bookingRushChipHtml(p)}') && a.includes('${rescheduleDirectionChipHtml(p)}')
+      && a.indexOf('bookingRushChipHtml(p)}') < a.indexOf('durationLabel}'));
+    ck('CG', 'CSS：⚡ 琥珀 / ⏩ 蓝色胶囊小标样式在',
+      /\.resched-dir--early\s*\{[^}]*#fff7ed/.test(css) && /\.resched-dir--late\s*\{[^}]*#eff6ff/.test(css));
+  }
+
+  console.log('\n=== CH. 包工/包工包料显示区分下线（费用按工程量计，字段保留兼容） ===');
+  {
+    const a = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+    ck('CH', '卡片绿色金额条不再显示 💰 包工标签，扣项统一叫「扣项」',
+      !a.includes('card-contract__tag') && !a.includes('? "材料" : "扣项"')
+      && a.includes('<i>扣项</i>'));
+    ck('CH', '三处包活方式单选组均已移除（编辑表单/快捷金额弹窗/维修计费表单）',
+      !/type="radio"[^>]*name="contractType"/.test(a)
+      && !/type="radio"[^>]*name="qcType"/.test(a)
+      && !/type="radio"[^>]*name="\$\{prefix\}ContractType"/.test(a));
+    ck('CH', '详情页金额链/信息格里不再显示包活方式标签',
+      !a.includes('money-chain__tag') && !a.includes('包活方式</div>'));
+    ck('CH', '快捷金额弹窗保存时保留项目原 contractType（不区分口径）',
+      /费用已按工程量计算，不再区分包活方式：保留项目原值/.test(a)
+      && /const newType = \(_sp && _sp\.contractType\) \|\| "包工";/.test(a));
+    ck('CH', '维修/返工计费统一按「包工」口径落库，扣项标题统一「成本扣项」',
+      /2026-12-18：不再区分包活方式，计费统一按「包工」口径落库/.test(a)
+      && !a.includes('材料费与成本扣项（多行）'));
+    ck('CH', 'Excel 项目导出不再含「包活方式」列',
+      !a.includes('"包活方式"'));
+  }
+
+  console.log('\n=== CI. 施工明细批量粘贴导入（Excel 粘贴 → 匹配定额 → 测算同源算 fee） ===');
+  {
+    const a = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+    const css = fs.readFileSync(path.join(ROOT, 'styles.css'), 'utf8');
+    ck('CI', '粘贴导入模块齐全（解析行/匹配项/算fee/预览/落库/弹窗）',
+      a.includes('function wcPasteParseRow') && a.includes('function wcPasteMatchItem')
+      && a.includes('function wcPasteRowFee') && a.includes('function wcPasteImportPreview')
+      && a.includes('function wcPasteImportApply') && a.includes('function wcPasteImportOpen'));
+    ck('CI', 'fee 与「施工费测算」同源：定额项/自定义项都走 Estimate.calculate',
+      /wcPasteRowFee[\s\S]*?Estimate\.calculate\(\[\{ id: row\.match\.hit\.id, q: row\.q \}\]/.test(a)
+      && /wcPasteRowFee[\s\S]*?mode: "hours"/.test(a)
+      && a.includes('"未匹配·普工参考"'));
+    ck('CI', '导入写回双通道：明细 items（同名合并）+ 测算快照 rows（同名覆盖/新行追加）',
+      /wcPasteImportApply[\s\S]*?wcMergeSameItems\(\[\.\.\.\(window\._wcFormItems/.test(a)
+      && /wcPasteImportApply[\s\S]*?rows: merged/.test(a)
+      && /el\.value = JSON\.stringify\(ce\)/.test(a));
+    ck('CI', '快照重建金额链完整（labor/construction/grand/totalHours/材料辅材）',
+      /wcPasteImportApply[\s\S]*?construction: labor/.test(a)
+      && /wcPasteImportApply[\s\S]*?grand: Math\.round\(\(labor \+ matTotal\) \* 100\) \/ 100/.test(a));
+    ck('CI', '入口接线：明细区「📋 粘贴导入」按钮 + 预览勾选 + 弹窗确认',
+      a.includes('onclick="wcPasteImportOpen()"') && a.includes('data-pi=')
+      && /onConfirm: wcPasteImportApply/.test(a));
+    ck('CI', 'CSS：粘贴导入预览表样式在',
+      /\.wc-paste-row \{/.test(css) && /\.wc-paste-total/.test(css));
+  }
+
+  console.log('\n=== BZ. 预约结算规则（加急/延期/免单/到场，独立记账不进分成） ===');
+  {
+    const a = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+    const coreSrc = a.slice(a.indexOf('const BOOKING_LEVELS'), a.indexOf('/* 预约结算展示块'));
+    const bc = { console, Math, Number, Array, getLaborFee: (p) => Number(p && p.laborFee) || 0, esc: (s) => String(s == null ? "" : s) };
+    vm.createContext(bc);
+    // const 是词法作用域，不挂 context，手动导出
+    vm.runInContext(coreSrc + '\nthis.__calc = bookingFeeCalc; this.__rate = bookingDelayRate; this.__levels = BOOKING_LEVELS; this.__lvlForDate = bookingLevelForDate; this.__dayDiff = bookingDayDiff; this.__resched = bookingRescheduleDiff; this.__cardChip = bookingCardChip; this.__cardPayable = bookingCardPayable;', bc);
+    const calc = bc.__calc, rate = bc.__rate, levels = bc.__levels, lvlForDate = bc.__lvlForDate, dayDiff = bc.__dayDiff, resched = bc.__resched, cardChip = bc.__cardChip, cardPayable = bc.__cardPayable;
+    const near = (x, y) => Math.abs(x - y) < 0.005;
+    // 1) 加急档位费率：提前2天基准0、提前1天10%、当天20%
+    ck('BZ', '档位费率定义正确（standard0/rush1 10%/sameday20%）',
+      levels.standard.rate === 0 && levels.rush1.rate === 0.10 && levels.sameday.rate === 0.20);
+    ck('BZ', '预约审批状态兼容与边界规范化',
+      vm.runInContext('bookingAdjNormalize({level:"rush1", approved:true, onsiteHours:99, hourlyRate:20000}).approvalStatus', bc) === 'approved'
+      && vm.runInContext('bookingAdjNormalize({level:"rush1"}).approvalStatus', bc) === 'pending'
+      && vm.runInContext('bookingAdjNormalize({level:"rush1", approvalStatus:"rejected"}).approved', bc) === false);
+    ck('BZ', '标准预约不加价', near(calc({ amount: 1000, level: 'standard' }).total, 1000));
+    // 2) 加急必须工程部同意才计加价
+    ck('BZ', '加急未同意不计加价（防门店单方加价）',
+      near(calc({ amount: 1000, level: 'rush1', approved: false }).total, 1000)
+      && near(calc({ amount: 1000, level: 'sameday', approved: false }).total, 1000));
+    ck('BZ', '加急已同意：提前1天+10%、当天+20%',
+      near(calc({ amount: 1000, level: 'rush1', approved: true }).total, 1100)
+      && near(calc({ amount: 1000, level: 'sameday', approved: true }).total, 1200));
+    // 3) 延期优惠：1天10%、2天20%，封顶20%
+    ck('BZ', '延期费率 1天10%/2天20%/≥2封顶20%',
+      rate(1) === 0.10 && rate(2) === 0.20 && rate(3) === 0.20 && rate(0) === 0);
+    ck('BZ', '工程部延期1天−10%、2天−20%',
+      near(calc({ amount: 1000, delayDays: 1 }).total, 900) && near(calc({ amount: 1000, delayDays: 2 }).total, 800));
+    // 4) 爽约免单：施工费全免（应付0），但到场工时费仍保留
+    const wv = calc({ amount: 1000, level: 'sameday', approved: true, waived: true });
+    ck('BZ', '爽约免单施工费归零', wv.waived === true && near(wv.total, 0));
+    ck('BZ', '免单时到场工时费仍计（客户原因另算）',
+      near(calc({ amount: 1000, waived: true, onsiteHours: 2, hourlyRate: 80 }).total, 160));
+    // 5) 到场客户原因按出场工时×工价
+    ck('BZ', '到场2h×80=160 加到施工费', near(calc({ amount: 1000, onsiteHours: 2, hourlyRate: 80 }).total, 1160));
+    // 6) 加急与延期可叠加且下限0（防负数）
+    ck('BZ', '加急+10%与延期−10%叠加后回基准，且应付不为负',
+      near(calc({ amount: 1000, level: 'rush1', approved: true, delayDays: 1 }).total, 1000)
+      && calc({ amount: 100, delayDays: 2 }).total >= 0);
+    // 7) 纯展示不碰金额链：内核不写 laborFee/projectAmount/costDeductions
+    ck('BZ', '结算内核只读不写金额字段（无 laborFee=/projectAmount= 赋值）',
+      !/laborFee\s*=/.test(coreSrc) && !/projectAmount\s*=/.test(coreSrc) && !/costDeductions/.test(coreSrc));
+    // 8) 数据映射：mapProject 读 booking_adj、projectToRow 写 booking_adj
+    ck('BZ', 'mapProject 读 booking_adj / projectToRow 写 booking_adj',
+      /bookingAdj:.*r\.booking_adj/.test(a) && /booking_adj: p\.bookingAdj/.test(a));
+    // 9) 权限：worker 默认无延期权、店长保留
+    const workerBlk = a.slice(a.indexOf('  worker: {'), a.indexOf('  worker: {') + 400);
+    ck('BZ', '施工人默认无 project_delay（工程部不能随意延期）', /project_delay: false/.test(workerBlk));
+    // 10) SQL：老库/新库都有 booking_adj 列，且 role_permissions 显式关 worker 延期
+    const sch = fs.readFileSync(path.join(ROOT, 'supabase_schema.sql'), 'utf8');
+    const mig = fs.readFileSync(path.join(ROOT, 'supabase_rbac_migration.sql'), 'utf8');
+    ck('BZ', 'schema 与 migration 都加 booking_adj 列（幂等）',
+      /booking_adj jsonb/.test(sch) && /add column if not exists booking_adj jsonb/.test(mig));
+    ck('BZ', 'migration 显式关 worker 延期、开店长延期',
+      /"project_delay": false/.test(mig) && /"project_delay": true/.test(mig));
+    // 11) 交互接线：详情挂结算块、延期勾选框、加急同意确认
+    ck('BZ', '详情挂预约结算块 + 设置弹窗 + 明确审批状态',
+      a.includes('${bookingSettleBlockHtml(p)}') && a.includes('function openBookingAdjForm(id)')
+      && a.includes('id="baApproval"') && /bookingAdj: next/.test(a));
+    // 12) 自动判定加急档（2026-12-18）：当天+20%/明天+10%/后天标准/过去不误判
+    ck('BZ', 'bookingDayDiff 自然日差正确（跨月/过去为负）',
+      dayDiff('2026-12-18', '2026-12-18') === 0 && dayDiff('2026-12-19', '2026-12-18') === 1
+      && dayDiff('2026-12-20', '2026-12-18') === 2 && dayDiff('2026-12-17', '2026-12-18') === -1
+      && dayDiff('2027-01-01', '2026-12-31') === 1 && dayDiff('bad', '2026-12-18') === null);
+    ck('BZ', 'bookingLevelForDate 当天sameday/明天rush1/后天及以后standard/过去standard',
+      lvlForDate('2026-12-18', '2026-12-18') === 'sameday'
+      && lvlForDate('2026-12-19', '2026-12-18') === 'rush1'
+      && lvlForDate('2026-12-20', '2026-12-18') === 'standard'
+      && lvlForDate('2026-12-25', '2026-12-18') === 'standard'
+      && lvlForDate('2026-12-17', '2026-12-18') === 'standard');
+    // 13) 新建默认 +2 天 + 表单实时提示 + 卡片费用标记接线
+    ck('BZ', '新建默认预约日期+2天（编辑沿用原值）',
+      a.includes('const startDate = p.appointmentTime ? new Date(p.appointmentTime)')
+      && a.includes('d.setDate(d.getDate() + 2); return d; })();'));
+    ck('BZ', '表单选日期实时提示 + 新建写入 bookingAdj.level（approved 默认false）',
+      a.includes('id="pBookingFeeHint"') && a.includes('function updateBookingFeeHint()')
+      && a.includes('updateBookingFeeHint();')
+      && /if \(!id\) payload\.payMode = PAY_MODE_PIECE;/.test(a)
+      && a.includes('payload.bookingAdj = { ...((_ex && _ex.bookingAdj) || {}), level: _level, approved: false };'));
+    ck('BZ', '卡片预约结算行接线（独立行 + 点开明细 + 阻止冒泡）',
+      a.includes('function bookingCardChip(p)') && a.includes('${bookingCardChip(p)}')
+      && a.includes('card-booking-amt__label') && a.includes('showBookingFeeDetail(')
+      && /event\)/.test(a) && a.includes('stopPropagation'));
+    ck('BZ', '预约金额移出绿色金额条（card-contract 不再内嵌 bookingCardChip）',
+      /\$\{cardSettlementChip\(p\)\}\s*\n\s*<\/div>\s*\n\s*\$\{bookingCardChip\(p\)\}/.test(a));
+    ck('BZ', '按项计件未认领显示「待认领」而非 ¥0（防白干误读）',
+      a.includes('if (!(total > 0)) return `<span class="card-contract__pool is-pending"><i>按项计件</i><b>待认领</b></span>`'));
+    // 13b) 卡片显示【变动后应付金额】（真跑 bookingCardChip / bookingCardPayable）
+    const chipObj = (adj) => ({ id: 'p1', laborFee: 1000, bookingAdj: adj });
+    const chipUp = cardChip(chipObj({ level: 'rush1', approved: true }));       // 加急已同意 → 1100
+    const chipPending = cardChip(chipObj({ level: 'rush1', approved: false })); // 待同意 → 潜在 1100 + 待角标
+    const chipSame = cardChip(chipObj({ level: 'sameday', approved: true }));   // 当天 → 1200
+    const chipDelay = cardChip(chipObj({ level: 'standard', delayDays: 1 }));   // 延期 → 900
+    const chipWaive = cardChip(chipObj({ level: 'standard', waived: true }));   // 免单 → 0
+    const chipStd = cardChip(chipObj({ level: 'standard' }));                   // 标准 → 不显示
+    ck('BZ', '加急已同意：预约行显示应付 ¥1,100 且口径明确（非增量、非待批）',
+      chipUp.includes('¥1,100') && !chipUp.includes('+¥') && !chipUp.includes('is-pending')
+      && chipUp.includes('预约结算') && chipUp.includes('应付施工费')
+      && cardPayable(chipObj({ level: 'rush1', approved: true })).amount === 1100);
+    ck('BZ', '待审批：显示「同意后应付 ¥1,100」+ 待角标（讲清未计入、非¥0）',
+      chipPending.includes('¥1,100') && chipPending.includes('<i>待</i>') && chipPending.includes('is-pending')
+      && chipPending.includes('同意后应付') && chipPending.includes('待工程部审批')
+      && cardPayable(chipObj({ level: 'rush1', approved: false })).pending === true);
+    ck('BZ', '当天特急：变动后应付 ¥1,200',
+      chipSame.includes('¥1,200') && cardPayable(chipObj({ level: 'sameday', approved: true })).amount === 1200);
+    ck('BZ', '延期1天：折扣后应付 ¥900（绿色弱化，非纯绿标）',
+      chipDelay.includes('¥900') && cardPayable(chipObj({ level: 'standard', delayDays: 1 })).amount === 900);
+    ck('BZ', '爽约免单：应付 ¥0',
+      chipWaive.includes('¥0') && cardPayable(chipObj({ level: 'standard', waived: true })).amount === 0);
+    ck('BZ', '标准预约无变动：不显示金额小标',
+      chipStd === '' && cardPayable(chipObj({ level: 'standard' })).hasChange === false);
+    ck('BZ', '点开明细弹窗 showBookingFeeDetail 展示基准/加急/应付 + 独立记账说明',
+      a.includes('function showBookingFeeDetail(id, ev)') && a.includes('showKVModal("预约费用明细"')
+      && a.includes('工程部同意后应付') && a.includes('不进工程金额'));
+    const cssBz = fs.readFileSync(path.join(ROOT, 'styles.css'), 'utf8');
+    ck('BZ', 'CSS 预约结算行（虚线可点/待批更冷静）+ 待认领 + 表单提示样式在',
+      /\.card-booking-amt \{[^}]*dashed/.test(cssBz)
+      && /\.card-booking-amt__label/.test(cssBz)
+      && /\.card-booking-amt\.is-pending/.test(cssBz)
+      && /\.card-contract__pool\.is-pending/.test(cssBz)
+      && /\.booking-fee-hint\.is-rush/.test(cssBz));
+    // 14) 改期路径接线（2026-12-18）：快速改期表单提示 + 保存重判档位 + 改期信息弹窗费用影响
+    ck('BZ', 'bookingRescheduleDiff 纯函数：标准→加急+10%、→特急+20%、反向−10%、同档0',
+      resched('2026-12-21', '2026-12-19', '2026-12-18').deltaRate === 0.1
+      && resched('2026-12-21', '2026-12-18', '2026-12-18').deltaRate === 0.2
+      && resched('2026-12-19', '2026-12-21', '2026-12-18').deltaRate === -0.1
+      && resched('2026-12-21', '2026-12-20', '2026-12-18').deltaRate === 0);
+    const quickFormSrc = a.slice(a.indexOf('function quickEditProjectTimeForm'), a.indexOf('async function saveQuickEditProjectTime'));
+    ck('BZ', '快速改期表单也有 pBookingFeeHint，打开即 updateBookingFeeHint',
+      quickFormSrc.includes('id="pBookingFeeHint"')
+      && a.includes('refreshSegTargetMark(); updateBookingFeeHint();'));
+    ck('BZ', '快速改期保存：日期真变更时重判 bookingAdj.level 并重置 approved（保留其它字段）',
+      a.includes('payload.bookingAdj = { ...(p.bookingAdj || {}), level: bookingLevelForDate(_newDate), approved: false };')
+      && /_oldDate !== _newDate/.test(a));
+    const reschedFnSrc = a.slice(a.indexOf('function showRescheduleInfo'), a.indexOf('/* 通用键值信息弹窗'));
+    ck('BZ', '改期信息弹窗显示费用影响（原档→现档、上浮比例、待同意）',
+      reschedFnSrc.includes('bookingRescheduleDiff(dateKey(new Date(_origRaw)), dateKey(new Date(_curRaw)))')
+      && reschedFnSrc.includes('reschedule-info__fee')
+      && reschedFnSrc.includes('施工费${up ? "上浮" : "下降"}')
+      && reschedFnSrc.includes('需工程部同意后计入'));
+    ck('BZ', 'CSS 改期费用影响条 涨红跌绿',
+      /\.reschedule-info__fee\.is-up \{[^}]*#fef2f2/.test(cssBz)
+      && /\.reschedule-info__fee\.is-down \{[^}]*#f0fdf4/.test(cssBz));
+    const helpBz = fs.readFileSync(path.join(ROOT, 'help.html'), 'utf8');
+    ck('BZ', '说明书 v4.01 讲清默认+2天/自动判定/卡片显示/改期上浮',
+      helpBz.includes('使用说明书 v4.01') && helpBz.includes('新建预约默认日期为提前2天')
+      && helpBz.includes('自动判为提前1天') && helpBz.includes('卡片费用小标')
+      && helpBz.includes('变动后的应付施工费') && helpBz.includes('点一下弹出费用明细')
+      && helpBz.includes('改期后的上浮') && helpBz.includes('费用影响'));
+    // 15) 工程部专属权限（2026-12-18）：工程部=109门店，收窄加急同意/延期折扣/免单/到场工时
+    ck('BZ', '工程部门店ID 精确匹配 109广告工程部（不硬编码角色）',
+      /const ENGINEERING_STORE_ID\s*=\s*"mrhtvlu34t4rq"/.test(a)
+      && /const isEngineeringDept\s*=\s*\(\)\s*=>\s*isManager\(\)\s*\|\|\s*myStore\(\)\s*===\s*ENGINEERING_STORE_ID/.test(a));
+    // 真跑 isEngineeringDept：总经理恒有 / 109门店任意角色有 / 其它门店店长无 / 施工人无
+    const engSrc = a.slice(a.indexOf('const myRole ='), a.indexOf('/* 权限点(capability)'));
+    const ec = { console, ROLE: { MANAGER: "manager", STORE: "store_manager", WORKER: "worker" } };
+    vm.createContext(ec);
+    vm.runInContext(engSrc + '\nthis.__isEng = isEngineeringDept; this.__cp = (r,s) => { currentProfile = { role: r, storeId: s }; };', ec);
+    ec.__cp('manager', null);       ck('BZ', '总经理恒有预约结算设置权（含本地单机role=manager/storeId=null）', ec.__isEng() === true);
+    ec.__cp('worker', 'mrhtvlu34t4rq'); ck('BZ', '109工程部内任意角色（含施工人）可设预约结算（按门店ID不按角色）', ec.__isEng() === true);
+    ec.__cp('store_manager', '105zhongde'); ck('BZ', '其它门店店长不可设预约结算（门店是客户方，防单方加价）', ec.__isEng() === false);
+    ec.__cp('worker', '106beihu');   ck('BZ', '其它门店施工人不可设预约结算', ec.__isEng() === false);
+    ck('BZ', 'perm.setBookingSettle 用 isEngineeringDept 且与 delayProject 分离',
+      /setBookingSettle:\s*\(p\)\s*=>\s*!isReviewed\(p\)\s*&&\s*isEngineeringDept\(\)/.test(a)
+      && /delayProject:\s*\(p\)\s*=>\s*!isReviewed\(p\)\s*&&\s*can\(CAP\.PROJECT_DELAY\)/.test(a));
+    // 三处费用入口改用工程部权限；改期(时间)权限仍保留给店长
+    const settleBlockSrc = a.slice(a.indexOf('function bookingSettleBlockHtml'), a.indexOf('/* 打开预约结算设置弹窗'));
+    const openFormSrc = a.slice(a.indexOf('function openBookingAdjForm'), a.indexOf('/* 分成池 = 工费'));
+    const delayFnSrc = a.slice(a.indexOf('function delayProject(id)'), a.indexOf('/* 延期项目自动转正'));
+    ck('BZ', '预约结算块设置按钮：canEdit 改用 setBookingSettle（非店长通用延期权）',
+      settleBlockSrc.includes('perm.setBookingSettle && perm.setBookingSettle(p)')
+      && !settleBlockSrc.includes('perm.delayProject'));
+    ck('BZ', '打开结算弹窗守卫改用 setBookingSettle + 提示改为「只有109广告工程部」',
+      openFormSrc.includes('if (!perm.setBookingSettle(p))') && openFormSrc.includes('只有109广告工程部可设置预约结算'));
+    ck('BZ', '延期弹窗「工程部原因」勾选框仅工程部可见 + 保存二次守卫（非工程部绕过UI也不写折扣）',
+      /isEngineeringDept\(\)\s*\?\s*`<div class="form-row">[\s\S]{0,400}id="delayByDept"/.test(delayFnSrc)
+      && /byDept[\s\S]{0,120}isEngineeringDept\(\)/.test(delayFnSrc));
+    ck('BZ', '门店店长仍保留改预约时间权限 delayProject（时间改期不受影响）',
+      a.includes('onclick="delayProject(') && /perm\.delayProject\(p\)/.test(a));
+    ck('BZ', '说明书 v4.01 讲清工程部=109门店、门店不能单方加急/折扣',
+      helpBz.includes('使用说明书 v4.01') && helpBz.includes('109广告工程部')
+      && helpBz.includes('不能单方给自己加急或打折') && helpBz.includes('该勾选框也只对工程部显示'));
+  }
+
+  console.log('\n=== PC. 按项计件结算（取消分成池，工费全额按认领项分） ===');
+  {
+    const a = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+    // 真跑内核：splitCentsByWeights + 按项计件内核（含 isPieceMode / pieceBillableRows / resolvePieceAlloc）。
+    // 起点取 splitCentsByWeights 之后、PAY_MODE_LABOR 之前没有依赖，但 resolvePieceAlloc 用到前者，故两段拼接。
+    const splitFnSrc = a.slice(a.indexOf('function splitCentsByWeights'), a.indexOf('const PAY_MODE_LABOR'));
+    const pieceFnSrc = a.slice(a.indexOf('const PAY_MODE_LABOR'), a.indexOf('/* 工人是否在本项目有施工证据'));
+    const coreSrc = splitFnSrc + '\n' + pieceFnSrc;
+    const pc = { console, Math, Number, Array, String, Object,
+      costEstimateObject: (ce) => ce,
+      getLaborFee: (p) => Number(p.laborFee) || 0,
+      getWorker: (id) => ({ id, name: ({ w1: '张', w2: '李', w3: '王' })[id] || id }),
+    };
+    vm.createContext(pc);
+    vm.runInContext(coreSrc, pc);
+    const calc = (p) => { pc.__p = p; return vm.runInContext('resolvePieceAlloc(__p)', pc); };
+    const near = (x, y) => Math.abs(x - y) < 0.005;
+    const ROWS = [
+      { id: 'a', n: '铝塑板', fee: 600, isMat: false, q: 10, u: '㎡' },
+      { id: 'b', n: '发光字', fee: 400, isMat: false, q: 5, u: '个' },
+      { id: 'm', n: '铝板材料', fee: 1000, isMat: true, q: 10, u: '㎡' },
+    ];
+    const P = (claims, fee) => ({ payMode: 'piece', laborFee: fee == null ? 1000 : fee, costEstimate: { rows: ROWS }, itemClaims: claims });
+
+    // 1) 模式常量与判定
+    ck('PC', '默认包活 labor / 计件 piece 常量正确，isPieceMode 只认 piece',
+      vm.runInContext('PAY_MODE_LABOR', pc) === 'labor' && vm.runInContext('PAY_MODE_PIECE', pc) === 'piece'
+      && vm.runInContext('isPieceMode({payMode:"piece"})', pc) === true
+      && vm.runInContext('isPieceMode({payMode:"labor"})', pc) === false
+      && vm.runInContext('isPieceMode({})', pc) === false);
+    // 2) 材料项排除
+    ck('PC', 'pieceBillableRows 排除材料项与 fee<=0 项',
+      vm.runInContext('pieceBillableRows(__p)', (pc.__p = P([]), pc)).length === 2);
+    // 3) 单人干一项：独得该项工钱
+    const r1 = calc(P([{ itemId: 'a', workerId: 'w1', qty: 10 }]));
+    ck('PC', '单人干铝塑板：独得 ¥600，发光字未认领不计',
+      r1.items.length === 1 && near(r1.items[0].amount, 600) && r1.unclaimed.length === 1 && r1.unclaimed[0].n === '发光字'
+      && near(r1.total, 600), JSON.stringify(r1.items));
+    // 4) 同项两人 6:4 分
+    const r2 = calc(P([{ itemId: 'a', workerId: 'w1', qty: 6 }, { itemId: 'a', workerId: 'w2', qty: 4 }]));
+    ck('PC', '同项两人 6:4：¥360/¥240，占比 60%/40%',
+      near(r2.items.find((i) => i.workerId === 'w1').amount, 360)
+      && near(r2.items.find((i) => i.workerId === 'w2').amount, 240)
+      && near(r2.items.find((i) => i.workerId === 'w1').ratio, 60));
+    // 5) 三项/多人：各领各项，合计=认领项工钱
+    const r3 = calc(P([{ itemId: 'a', workerId: 'w1', qty: 10 }, { itemId: 'b', workerId: 'w2', qty: 5 }]));
+    ck('PC', '两项各一人：¥600/¥400，合计¥1000，无未认领',
+      near(r3.total, 1000) && near(r3.items.find((i) => i.workerId === 'w1').amount, 600)
+      && near(r3.items.find((i) => i.workerId === 'w2').amount, 400) && r3.unclaimed.length === 0);
+    // 6) 尾差精确：600÷3 整除 / 100÷3 到分不超
+    const ROWS3 = [{ id: 'x', n: '零工', fee: 100, isMat: false }];
+    const r4 = calc({ payMode: 'piece', laborFee: 100, costEstimate: { rows: ROWS3 },
+      itemClaims: [{ itemId: 'x', workerId: 'w1', qty: 1 }, { itemId: 'x', workerId: 'w2', qty: 1 }, { itemId: 'x', workerId: 'w3', qty: 1 }] });
+    const sum4 = Math.round(r4.items.reduce((s, i) => s + i.amount, 0) * 100);
+    ck('PC', '100÷3 三人：合计精确=100分，尾差补齐不超分',
+      sum4 === 10000 && r4.items.every((i) => i.amount >= 0), 'sumCents=' + sum4);
+    // 7) 总盘封顶：认领项工钱 > 工费时按工费封顶
+    const r5 = calc(P([{ itemId: 'a', workerId: 'w1', qty: 10 }, { itemId: 'b', workerId: 'w1', qty: 5 }], 500));
+    ck('PC', '工费总盘¥500 < 认领项¥1000：实分封顶¥500', near(r5.total, 500));
+    // 8) 无人认领不摊派
+    const r6 = calc(P([]));
+    ck('PC', '无人认领：实分0，全部项进未认领', r6.total === 0 && r6.items.length === 0 && r6.unclaimed.length === 2);
+    // 9) 无效认领（材料项/删除项）被忽略
+    const r7 = calc(P([{ itemId: 'm', workerId: 'w1', qty: 10 }, { itemId: 'gone', workerId: 'w1', qty: 1 }]));
+    ck('PC', '认领材料项/已删除项被忽略', r7.items.length === 0 && r7.total === 0);
+    // 10) 重复认领同人同项：数量累加
+    const r8 = calc(P([{ itemId: 'a', workerId: 'w1', qty: 3 }, { itemId: 'a', workerId: 'w1', qty: 7 }]));
+    ck('PC', '同人同项重复填写：数量累加(3+7=10)独得¥600',
+      near(r8.total, 600) && near(r8.items[0].qtyTotal, 10));
+    // 11) 纯展示/计算：不写任何金额字段，不碰分成池函数
+    ck('PC', '内核只读：无 projectAmount/laborFee/costDeductions 赋值、不调 getCommissionPool',
+      !/projectAmount\s*=/.test(coreSrc) && !/laborFee\s*=/.test(coreSrc)
+      && !/costDeductions/.test(coreSrc) && !/getCommissionPool/.test(coreSrc));
+    // 12) 数据映射：mapProject 读 pay_mode/item_claims，projectToRow 写回
+    ck('PC', 'mapProject 读 pay_mode/item_claims，projectToRow 写回',
+      /payMode: r\.pay_mode/.test(a) && /itemClaims:.*r\.item_claims/.test(a)
+      && /pay_mode: p\.payMode/.test(a) && /item_claims:.*p\.itemClaims/.test(a));
+    // 13) 结算落库接线：resolveCommissionAlloc / commissionDaily 同源走 piece
+    ck('PC', 'resolveCommissionAlloc 与 resolveCommissionDailyAlloc 都加 piece 分支',
+      /function resolveCommissionAlloc\(p\)[\s\S]{0,300}if \(isPieceMode\(p\)\)/.test(a)
+      && /function resolveCommissionDailyAlloc\(p\)[\s\S]{0,120}if \(isPieceMode\(p\)\) return null/.test(a));
+    // 14) 模式切换/认领界面接线
+    ck('PC', '详情按 payMode 分流 + 认领弹窗 + 卡片标签随模式变',
+      a.includes('function renderSettlementPanel(p)') && a.includes('function openItemClaimForm(id)')
+      && a.includes('function switchPayMode(id, mode)') && a.includes('function cardSettlementChip(p)')
+      && a.includes('${renderSettlementPanel(p)}'));
+    // 14b) 老包活面板必须有「切到按项计件」入口（原 bug：只有切回来的按钮，切不过去）
+    ck('PC', '共用切换条两向可切：老包活面板含切到 piece 入口、计件面板复用',
+      a.includes('function payModeSwitcherHtml(p, canEdit)')
+      && /switchPayMode\('\$\{p\.id\}','piece'\)/.test(a)
+      && /\$\{payModeSwitcherHtml\(p, canEditCommission\)\}/.test(a)
+      && /\$\{isDetail \? payModeSwitcherHtml\(p, canEdit\) : ""\}/.test(a)
+      && a.includes('const switcher = payModeSwitcherHtml(p, canEdit)'));
+    // 14c) A档收口：新项目默认按项计件、隐藏工时制入口、老项目映射默认值不动
+    ck('PC', 'A档：新项目默认 piece（仅新建注入）、工时制入口隐藏、老项目映射兜底仍 labor',
+      /if \(!id\) payload\.payMode = PAY_MODE_PIECE;/.test(a)
+      && /payMode: r\.pay_mode \|\| PAY_MODE_LABOR/.test(a)
+      && /pay_mode: p\.payMode \|\| PAY_MODE_LABOR/.test(a)
+      && (a.match(/style="display:none;" title="工时制已停用/g) || []).length === 2
+      && a.split(/\r?\n/).filter((l) => l.includes('value="hours"')).length === 2
+      && a.split(/\r?\n/).filter((l) => l.includes('value="hours"')).every((l) => l.includes("display:none;")));
+    // 15) 权限：施工人本人可认领、店长复核；默认包活不提示
+    ck('PC', 'canClaimItems 判本人派工或店长复核，不改权限项/SQL role_permissions',
+      /function canClaimItems\(p\)/.test(a) && /assignedWorkerIds[\s\S]{0,120}myId/.test(a)
+      && !/item_claim/.test(a.slice(a.indexOf('const CAP_GROUPS'), a.indexOf('const DEFAULT_ROLE_PERMS'))));
+    // 16) SQL：新库/老库都加 pay_mode + item_claims 列（幂等）
+    const sch = fs.readFileSync(path.join(ROOT, 'supabase_schema.sql'), 'utf8');
+    const mig = fs.readFileSync(path.join(ROOT, 'supabase_rbac_migration.sql'), 'utf8');
+    ck('PC', 'schema 与 migration 都加 pay_mode/item_claims 列',
+      /pay_mode text default 'labor'/.test(sch) && /item_claims jsonb/.test(sch)
+      && /add column if not exists pay_mode/.test(mig) && /add column if not exists item_claims/.test(mig));
+    ck('PC', '预约结算与计件模式均有数据库触发器保护',
+      sch.includes('guard_project_sensitive_fields') && mig.includes('guard_project_sensitive_fields')
+      && sch.includes("mrhtvlu34t4rq") && mig.includes("mrhtvlu34t4rq"));
+    ck('PC', '预约结算数据库服务端边界校验',
+      /预约结算字段越界或格式不合法/.test(sch) && /预约结算字段越界或格式不合法/.test(mig)
+      && /approvalStatus/.test(sch) && /approvalStatus/.test(mig));
+    ck('PC', '并发更新请求精确返回 count，patchProject 成功显式返回 true',
+      /update\(row, \{ count: "exact" \}\)\.eq\("id", id\)\.eq\("version", project\.version\)/.test(a)
+      && /return true;[\s\S]{0,30}\} else \{/.test(a.slice(a.indexOf('async patchProject'), a.indexOf('/* ---- 提前分配安装人员'))));
+    ck('PC', '计件认领保存失败时回滚本地状态且不报成功',
+      /async function persistPiecePatch[\s\S]{0,900}保存失败，已恢复原数据[\s\S]{0,250}return false/.test(a));
+    ck('PC', '计件输入带原始数量上限并校验多人合计不超工程数量',
+      a.includes('max=') && a.includes('超过工程数量'));
+    // 17) 说明书升 v4.01 并讲清按项计件
+    const helpSrc = fs.readFileSync(path.join(ROOT, 'help.html'), 'utf8');
+    ck('PC', '说明书 v4.01 讲清按项计件（工费全额/逐项认领/同项按数量分/店长复核）',
+      helpSrc.includes('使用说明书 v4.01') && helpSrc.includes('按项计件')
+      && helpSrc.includes('工钱总盘 = 工费全额') && helpSrc.includes('按各自填的数量占比分该项工钱')
+      && helpSrc.includes('新建项目默认就是按项计件') && helpSrc.includes('按出勤工时分配已停用'));
+  }
+
+  /* ===== CJ. 统一计价库：协议价 / 价格版本 / 结算单（2026-12-18）===== */
+  console.log('\n=== PB. 统一计价库：协议价优先 / 价格版本 / 结算单 ===');
+  {
+    const fs = require('fs'), path = require('path'), vm = require('vm');
+    const ROOT = __dirname;
+    const a = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+    const css = fs.readFileSync(path.join(ROOT, 'styles.css'), 'utf8');
+    const sch = fs.readFileSync(path.join(ROOT, 'supabase_schema.sql'), 'utf8');
+    const mig = fs.readFileSync(path.join(ROOT, 'supabase_rbac_migration.sql'), 'utf8');
+    const near = (x, y, eps) => Math.abs(x - y) <= (eps == null ? 1e-6 : eps);
+    const sliceFn = (name) => {
+      const i = a.indexOf('\nfunction ' + name + '(');
+      if (i < 0) throw new Error('未找到函数 ' + name);
+      const j = a.indexOf('\n}\n', i);
+      return a.slice(i + 1, j + 3);
+    };
+
+    // ---- 内核：协议价优先 ----
+    const base = E.calculate([{ id: 'i_door', q: 10 }], {});
+    ck('PB', '无协议价：按定额 工时×工种单价（10㎡ 门头 = 10×2.4×48 = 1152）',
+      near(base.rows[0].fee, 1152) && !base.rows[0].ap);
+    const apR = E.calculate([{ id: 'i_door', q: 10 }], { priceVersion: 7, agreement: { storeId: 'S1', prices: { i_door: { p: 100, u: '㎡' } } } });
+    ck('PB', '有协议价：金额 = 数量 × 协议价（10 × 100 = 1000），行带 ap',
+      near(apR.rows[0].fee, 1000) && apR.rows[0].ap && apR.rows[0].ap.p === 100 && apR.rows[0].ap.u === '㎡');
+    ck('PB', '协议价只改金额，工时照常计算（用于工期/人数建议）',
+      near(apR.totalHours, base.totalHours) && apR.totalHours > 0);
+    ck('PB', '协议价单位与定额项不一致时不生效（防「按个」套到「按㎡」）',
+      near(E.calculate([{ id: 'i_door', q: 10 }], { agreement: { prices: { i_door: { p: 1, u: '个' } } } }).rows[0].fee, 1152));
+    ck('PB', '协议价不乘高度/墙面系数', (() => {
+      const r = E.calculate([{ id: 'i_door', q: 10 }], { height: 'high', wall: 'glass', agreement: { prices: { i_door: { p: 100 } } } });
+      return near(r.rows[0].fee, 1000);
+    })());
+    ck('PB', '结果带价格版本 / 协议价门店 / 协议价项数，舍入口径 = 仅合计',
+      apR.priceVersion === 7 && apR.agreementStoreId === 'S1' && apR.agreementCount === 1 && apR.rounding === 'total'
+      && base.priceVersion === 0 && base.rounding === 'total');
+    ck('PB', '行金额不取整、仅合计取整到分', (() => {
+      const r = E.calculate([{ id: 'i_lvf', q: 0.333 }], {});
+      return r.rows[0].fee !== Math.round(r.rows[0].fee * 100) / 100 && r.grand === Math.round(r.grand * 100) / 100;
+    })());
+
+    // ---- app.js 纯函数：协议价查询 / 计价卡 / 版本比对 ----
+    const testCfg = {
+      params: { ...E.WORK_PARAM_DEFAULT }, WH: { i_door: 2 },
+      agreement: { '*': { i_door: { p: 90, u: '㎡' }, i_lvf: { p: 8, u: '米' } }, S1: { i_door: { p: 80, u: '㎡' } } },
+      itemMat: { i_door: 'mat:alc' }, catalog: [{ cat: '材料', rows: [{ id: 'mat:alc', n: '铝塑板门头', p: 650, u: '元/㎡' }, { id: 'x1', n: '结构胶', p: 25, u: '元/支' }] }],
+    };
+    const ctxS = {
+      console, Estimate: E, window: { Estimate: E }, EST_CFG_SECTION_LABELS: { catalog: '单价库', customItems: '自定义施工项' },
+      currentProfile: { id: 'u1', name: '张店长' }, currentUser: { id: 'u1' },
+      getStore: (id) => ({ S1: { id: 'S1', name: '一店' } })[id],
+      myStore: () => 'S1', ENGINEERING_STORE_ID: 'mrhtvlu34t4rq', isManager: () => false,
+      fmtDateTime: (t) => String(t || ''), fmtEstMoney: (n) => '¥' + Number(n || 0).toFixed(2),
+      _estBookStore: '', estCfg: () => testCfg,
+      estCatalog: () => testCfg.catalog,
+    };
+    ctxS.globalThis = ctxS;
+    vm.createContext(ctxS);
+    ['estAgreementNorm', 'estAgreementKey', 'estAgreementText', 'estAgreementFor', 'estAgreementCtx', 'estCatalogRowForItem', 'estItemMatList', 'estItemMatKey', 'estItemCardData', 'estCfgDiff', 'estApplyPath',
+      'costEstimateOf', 'settlementPartySide', 'buildSettlementSheet'].forEach((n) => vm.runInContext(sliceFn(n), ctxS));
+    vm.runInContext('const settlementRound2 = (v) => Math.round((Number(v) || 0) * 100) / 100; const SETTLEMENT_SIDES = ["store", "engineering"];', ctxS);
+    const run = (code) => vm.runInContext(code, ctxS);
+    ck('PB', '协议价查询：门店专属价优先，其次全部门店默认，都没有返回 null',
+      run('estAgreementFor("i_door","S1").p') === 80 && run('estAgreementFor("i_door","S2").p') === 90
+      && run('estAgreementFor("i_lvf","S1").p') === 8 && run('estAgreementFor("i_fascia","S1")') === null);
+    ck('PB', '协议价上下文：默认价打底、门店价覆盖',
+      run('estAgreementCtx("S1").prices.i_door.p') === 80 && run('estAgreementCtx("S1").prices.i_lvf.p') === 8
+      && run('estAgreementCtx("").prices.i_door.p') === 90);
+    ck('PB', '计价卡：人工取校准工时，绑定材料且单位一致时合成综合单价',
+      (() => { const d = run('estItemCardData(Estimate.WORK_ITEMS.find(x=>x.id==="i_door"),"S1")');
+        return d.calibrated && d.h === 2 && near(d.labor, 96) && d.matFits && near(d.comprehensive, 746) && d.ap.p === 80 && d.storeOwn; })());
+    ck('PB', '计价卡：材料单位与施工项不一致时不计入综合单价',
+      (() => { const d = run('estItemCardData(Estimate.WORK_ITEMS.find(x=>x.id==="i_lvf"),"S1")');
+        return !d.matFits && near(d.comprehensive, d.labor); })());
+    ck('PB', '价格版本比对：工种单价 / 定额工时 / 协议价逐项记录旧值，可按路径回滚',
+      (() => {
+        const next = JSON.parse(JSON.stringify(testCfg)); next.params.rateAz = 50; next.WH.i_door = 3; next.agreement.S1.i_door.p = 85;
+        const d = run('estCfgDiff')(testCfg, next);
+        const paths = d.changes.map((x) => x.path);
+        const ok = paths.includes('params.rateAz') && paths.includes('WH.i_door') && paths.includes('agreement.S1.i_door') && paths.includes('agreement.*.i_door') === false;
+        const back = JSON.parse(JSON.stringify(next));
+        paths.forEach((p) => run('estApplyPath')(back, p, d.restorable[p]));
+        return ok && back.params.rateAz === testCfg.params.rateAz && back.WH.i_door === 2 && back.agreement.S1.i_door.p === 80;
+      })());
+    ck('PB', '价格版本比对：无实质改动时不产生记录', run('estCfgDiff')(testCfg, JSON.parse(JSON.stringify(testCfg))).changes.length === 0);
+    ck('PB', '协议价删除也能回滚（旧值恢复）',
+      (() => { const c = JSON.parse(JSON.stringify(testCfg)); delete c.agreement.S1.i_door;
+        run('estApplyPath')(c, 'agreement.S1.i_door', { p: 80, u: '㎡' }); return c.agreement.S1.i_door.p === 80; })());
+
+    // ---- 结算单 ----
+    const mkP = (ce) => ({ id: 'P1', name: '一楼门头', storeId: 'S1', costEstimate: ce });
+    const ce1 = { at: '2026-12-18T01:00:00Z', pv: 7, grand: 2227.25, labor: 1399.99, equip: 600, equipDays: 1, transportFee: 60, distanceKm: 30, roundTrip: false,
+      construction: 2100, matFee: 120, auxRatio: 6, auxFee: 7.2,
+      rows: [{ id: 'i_door', n: '门头安装', u: '㎡', q: 10, fee: 1000, note: '协议价 100元/㎡', ap: { p: 100, u: '㎡' } },
+        { n: '接线', u: '组', q: 1, fee: 399.99, note: '标准 4 工时/组' }, { n: '铝板', u: '㎡', q: 1, fee: 120, isMat: true }] };
+    const s1 = run('buildSettlementSheet')(mkP(ce1), 'cent');
+    ck('PB', '结算单逐行列明数量/单价/金额/计价依据（协议价、工时定额、材料）',
+      s1.lines[0].basis === '协议价' && near(s1.lines[0].unit, 100) && s1.lines[1].basis === '工时定额' && s1.lines[2].basis === '材料');
+    ck('PB', '结算单含设备费、运输费、起步价补足、辅材费，合计 = 测算合计（各行尾差单列取整差额）',
+      s1.lines.some((x) => x.basis === '设备费') && s1.lines.some((x) => x.basis === '里程单价') && s1.lines.some((x) => x.basis === '起步价')
+      && s1.lines.some((x) => x.basis === '费率') && s1.lines.some((x) => x.basis === '取整')
+      && near(s1.lines.reduce((t, x) => t + x.fee, 0), s1.grand) && near(s1.grand, 2227.25));
+    const s2 = run('buildSettlementSheet')(mkP(ce1), 'yuan');
+    ck('PB', '合计可选取整到元：差额单列一行，合计 = 取整后金额',
+      s2.grand === 2227 && s2.rounding === 'yuan' && near(s2.lines.reduce((t, x) => t + x.fee, 0), 2227));
+    ck('PB', '结算单带价格版本与项目信息，发起方自动记为已确认',
+      s1.pv === 7 && s1.projectName === '一楼门头' && s1.storeName === '一店' && s1.status === 'pending'
+      && s1.issuerSide === 'store' && s1.confirmedBy.length === 1 && /^JS-\d{8}-/.test(s1.no));
+    ck('PB', '没有测算快照时不能生成结算单', run('buildSettlementSheet')(mkP(null), 'cent') === null);
+    ck('PB', '结算单参与方判定：工程部 / 项目门店 / 无关人员',
+      run('settlementPartySide')({ storeId: 'S1' }) === 'store' && (() => { ctxS.myStore = () => 'mrhtvlu34t4rq'; return run('settlementPartySide')({ storeId: 'S9' }) === 'engineering'; })()
+      && (() => { ctxS.myStore = () => 'S7'; return run('settlementPartySide')({ storeId: 'S1' }) === ''; })());
+
+    // ---- 接线 ----
+    ck('PB', '测算上下文带价格版本与按门店的协议价；快照写入价格版本/门店/协议价行',
+      /priceVersion: Number\(c\.pv\) \|\| 0/.test(a) && /agreement: estAgreementCtx\(/.test(a)
+      && /pv: Number\(result && result\.priceVersion\) \|\| 0/.test(a) && /ap: r\.ap \? \{ p: r\.ap\.p, u: r\.ap\.u, mode: r\.ap\.mode \|\| "", tiers: r\.ap\.tiers \|\| null/.test(a)
+      && a.includes('rounding: "total"'));
+    ck('PB', '保存配置时生成价格版本号（有实质改动才 +1）并可查看历史、回滚',
+      a.includes('async function saveEstimateConfig(cfg, opts)') && a.includes('estBumpPriceVersion(merged, opts.note)')
+      && a.includes('function estCfgDiff(') && a.includes('function estPvRollback(') && a.includes('function estOpenPvHistory('));
+    ck('PB', '配置中枢新增「计价库」页签；非管理员可只读查价',
+      a.includes('tab("book", "计价库")') && a.includes('function estOpenPriceBook(') && a.includes('计价库 · 按门店查价'));
+    ck('PB', '协议价按门店设置：门店专属价 / 全部门店默认价可增删，材料价目行可绑定到施工项',
+      a.includes('function estAgreementSave(') && a.includes('function estAgreementDel(') && a.includes('function estItemMatSet(')
+      && /const scope = _estBookStore \|\| "\*"/.test(a));
+    ck('PB', '测算器可选协议价门店；常用施工项对有协议价的项标「协议 ¥」',
+      a.includes('id="estStoreSel"') && a.includes('function estStoreChange(') && a.includes('协议 ¥${ap.p}') && a.includes('est-pick-chip${ap ? " is-agreement" : ""}'));
+    ck('PB', '重新测算覆盖旧快照前，价格版本变化会提示',
+      /价格版本 \$\{oldTxt\} 算的测算/.test(a) && a.includes('已确认的结算单不受影响'));
+    ck('PB', '结算单：生成 / 确认锁定 / 退回 / 作废 / 复制，存 projects.settlement_sheet',
+      a.includes('async function issueSettlement(') && a.includes('async function confirmSettlement(') && a.includes('async function rejectSettlement(')
+      && a.includes('async function voidSettlement(') && a.includes('function settlementSheetText(')
+      && a.includes('repo.patchProject(pid, { settlementSheet: sheet })') && a.includes('settlementSheet: (r.settlement_sheet'));
+    ck('PB', '数据库：schema 与升级脚本均含 settlement_sheet 列',
+      /settlement_sheet jsonb/.test(sch) && mig.includes('add column if not exists settlement_sheet jsonb'));
+    ck('PB', '样式：计价卡 / 价格版本历史 / 结算单 / 协议价门店行',
+      css.includes('统一计价库：施工项计价卡') && css.includes('.est-pb-card') && css.includes('.est-pv-item')
+      && css.includes('.settle-table') && css.includes('.est-store-row'));
+  }
+
+  console.log('\n=== PD. 价格表阶梯：按量级分档 / 全量按档与分段累进 / 导出导入 ===');
+  {
+    const fs = require('fs'), path = require('path'), vm = require('vm');
+    const ROOT = __dirname;
+    const a = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+    const css = fs.readFileSync(path.join(ROOT, 'styles.css'), 'utf8');
+    const near = (x, y, eps) => Math.abs(x - y) <= (eps == null ? 1e-6 : eps);
+    const sliceFn = (name) => {
+      const i = a.indexOf('\nfunction ' + name + '(');
+      if (i < 0) throw new Error('未找到函数 ' + name);
+      const j = a.indexOf('\n}\n', i);
+      return a.slice(i + 1, j + 3);
+    };
+    // ---- 内核：阶梯归一 / 落档计算 ----
+    const legacy = E.normAgreement({ p: 90, u: '㎡' });
+    ck('PD', '旧单一价归一为单档阶梯（min=1，全量按档）',
+      legacy && legacy.mode === 'flat' && legacy.tiers.length === 1 && legacy.tiers[0].min === 1 && legacy.tiers[0].p === 90);
+    const nt = E.normAgreement({ u: '个', tiers: [{ min: 6, p: 100 }, { min: 1, p: 120 }, { min: 2, p: 110 }, { min: 2, p: 105 }] });
+    ck('PD', '阶梯按起量排序、同起量后者覆盖，非法行丢弃',
+      eq(nt.tiers, [{ min: 1, p: 120 }, { min: 2, p: 105 }, { min: 6, p: 100 }]) && E.normAgreement({}) === null && E.normAgreement(null) === null);
+    const tiers3 = { u: '个', mode: 'flat', tiers: [{ min: 1, p: 120 }, { min: 2, p: 110 }, { min: 6, p: 100 }] };
+    ck('PD', '全量按档：1个=120、2个=220、5个=550、6个=600、10个=1000',
+      near(E.agreementCalc(tiers3, 1, '个').fee, 120) && near(E.agreementCalc(tiers3, 2, '个').fee, 220)
+      && near(E.agreementCalc(tiers3, 5, '个').fee, 550) && near(E.agreementCalc(tiers3, 6, '个').fee, 600)
+      && near(E.agreementCalc(tiers3, 10, '个').fee, 1000));
+    ck('PD', '全量按档：落档文案与折合单价（5个落 2-5个 档 ¥110/个）',
+      (() => { const r = E.agreementCalc(tiers3, 5, '个');
+        return near(r.p, 110) && near(r.unit, 110) && r.tierText === '2-5个' && /落 2-5个 档 110元\/个/.test(r.label) && r.isTiered; })());
+    ck('PD', '档位范围文案：1个 / 2-5个 / 6个起 / 不限量',
+      E.tierRangeLabel(tiers3.tiers, 0, '个') === '1个' && E.tierRangeLabel(tiers3.tiers, 1, '个') === '2-5个'
+      && E.tierRangeLabel(tiers3.tiers, 2, '个') === '6个起' && E.tierRangeLabel([{ min: 1, p: 1 }], 0, '个') === '不限量');
+    const grad = { u: '个', mode: 'graduated', tiers: [{ min: 1, p: 120 }, { min: 2, p: 110 }, { min: 6, p: 100 }] };
+    ck('PD', '分段累进：1个=120、3个=120+2×110=340、8个=120+4×110+3×100=860',
+      near(E.agreementCalc(grad, 1, '个').fee, 120) && near(E.agreementCalc(grad, 3, '个').fee, 340)
+      && near(E.agreementCalc(grad, 8, '个').fee, 860));
+    ck('PD', '分段累进文案写出累加过程；折合单价 = 总价 ÷ 数量',
+      (() => { const r = E.agreementCalc(grad, 3, '个');
+        return /分段累进/.test(r.label) && /1×120 \+ 2×110 = 340/.test(r.label) && near(r.unit, 340 / 3); })());
+    ck('PD', '数量低于第一档起量按首档单价；单位不一致不生效；数量 0 返回 null',
+      near(E.agreementCalc({ u: '个', tiers: [{ min: 3, p: 80 }] }, 2, '个').fee, 160)
+      && E.agreementCalc(tiers3, 5, '㎡') === null && E.agreementCalc(tiers3, 0, '个') === null);
+    ck('PD', '内核测算：阶梯协议价按数量落档计费，工时照算，行带档位信息与文案',
+      (() => {
+        const r = E.calculate([{ id: 'i_door', q: 5 }], { agreement: { prices: { i_door: { u: '㎡', mode: 'flat', tiers: [{ min: 1, p: 120 }, { min: 2, p: 100 }] } } } });
+        const row = r.rows[0];
+        return near(row.fee, 500) && row.ap && row.ap.tiers.length === 2 && row.ap.isTiered && near(row.ap.p, 100)
+          && /协议价阶梯/.test(row.note) && r.agreementCount === 1 && r.totalHours > 0;
+      })());
+    ck('PD', '内核测算：旧单一价协议价仍按 数量×单价 计费（向后兼容）',
+      near(E.calculate([{ id: 'i_door', q: 5 }], { agreement: { prices: { i_door: { p: 90, u: '㎡' } } } }).rows[0].fee, 450));
+
+    // ---- app.js 纯函数：查询 / 文案 / 版本比对 / 结算单 ----
+    const cfgT = {
+      params: { ...E.WORK_PARAM_DEFAULT }, WH: {},
+      agreement: {
+        '*': { i_door: { u: '㎡', mode: 'flat', tiers: [{ min: 1, p: 100 }, { min: 10, p: 90 }] } },
+        S1: { i_door: { u: '㎡', mode: 'flat', tiers: [{ min: 1, p: 95 }, { min: 10, p: 85 }] }, i_lvf: { p: 8, u: '米' } },
+      },
+      itemMat: {}, catalog: [],
+    };
+    const ctxT = {
+      console, Estimate: E, window: { Estimate: E }, EST_CFG_SECTION_LABELS: { catalog: '单价库' },
+      currentProfile: { id: 'u1', name: '张店长' }, currentUser: { id: 'u1' },
+      getStore: (id) => ({ S1: { id: 'S1', name: '一店' } })[id],
+      myStore: () => 'S1', ENGINEERING_STORE_ID: 'mrhtvlu34t4rq', isManager: () => false,
+      fmtDateTime: (t) => String(t || ''), fmtEstMoney: (n) => '¥' + Number(n || 0).toFixed(2),
+      _estBookStore: '', estCfg: () => cfgT, estCatalog: () => [],
+    };
+    ctxT.globalThis = ctxT;
+    vm.createContext(ctxT);
+    ['estAgreementNorm', 'estAgreementKey', 'estAgreementText', 'estAgreementFor', 'estAgreementCtx', 'estCatalogRowForItem', 'estItemMatList', 'estItemMatKey', 'estItemCardData',
+      'estCfgDiff', 'estApplyPath', 'costEstimateOf', 'settlementPartySide', 'buildSettlementSheet'].forEach((n) => vm.runInContext(sliceFn(n), ctxT));
+    vm.runInContext('const settlementRound2 = (v) => Math.round((Number(v) || 0) * 100) / 100; const SETTLEMENT_SIDES = ["store", "engineering"];', ctxT);
+    const run = (code) => vm.runInContext(code, ctxT);
+    ck('PD', '按门店查询阶梯协议价：门店专属阶梯优先，返回 tiered 与各档',
+      (() => { const s1 = run('estAgreementFor("i_door","S1")'), s2 = run('estAgreementFor("i_door","S2")'), lv = run('estAgreementFor("i_lvf","S1")');
+        return s1.tiered && s1.tiers.length === 2 && s1.tiers[0].p === 95 && s1.mode === 'flat'
+          && s2.tiered && s2.tiers[0].p === 100 && lv.tiered === false && lv.p === 8; })());
+    ck('PD', '协议价文字：阶梯列出各档范围与单价，单一价写单价',
+      /1-9㎡ ¥95\/㎡ · 10㎡起 ¥85\/㎡/.test(run('estAgreementText(estCfg().agreement.S1.i_door, "㎡")'))
+      && /¥8\/米/.test(run('estAgreementText(estCfg().agreement.S1.i_lvf, "米")')));
+    ck('PD', '价格版本比对：阶梯档位变化记录并可回滚；档位等价/旧单一价与单档阶梯等价时不误报',
+      (() => {
+        const next = JSON.parse(JSON.stringify(cfgT));
+        next.agreement.S1.i_door.tiers[1].p = 80;
+        const d = run('estCfgDiff')(cfgT, next);
+        const hit = d.changes.find((x) => x.path === 'agreement.S1.i_door');
+        const back = JSON.parse(JSON.stringify(next));
+        run('estApplyPath')(back, 'agreement.S1.i_door', d.restorable['agreement.S1.i_door']);
+        const same1 = JSON.parse(JSON.stringify(cfgT)); same1.agreement.S1.i_lvf = { u: '米', mode: 'flat', tiers: [{ min: 1, p: 8 }] };
+        const same2 = JSON.parse(JSON.stringify(cfgT)); same2.agreement.S1.i_door.tiers.reverse();
+        return !!hit && /1-9㎡|阶梯|¥/.test(run('estAgreementText')(hit.to)) && back.agreement.S1.i_door.tiers[1].p === 85
+          && run('estCfgDiff')(cfgT, same1).changes.length === 0 && run('estCfgDiff')(cfgT, same2).changes.length === 0;
+      })());
+    ck('PD', '结算单：阶梯协议价行按折合单价列示，备注带档位文案，依据=协议价',
+      (() => {
+        const ce = { at: '2026-12-18T01:00:00Z', pv: 8, grand: 500, labor: 500, equip: 0, equipDays: 1, transportFee: 0, distanceKm: 0,
+          construction: 500, matFee: 0, auxRatio: 0, auxFee: 0,
+          rows: [{ id: 'i_door', n: '门头安装', u: '㎡', q: 5, fee: 500, note: '协议价阶梯（全量按档）5㎡ 落 2-10㎡ 档 100元/㎡',
+            ap: { p: 100, u: '㎡', mode: 'flat', tiers: [{ min: 1, p: 120 }, { min: 2, p: 100 }], label: '协议价阶梯（全量按档）5㎡ 落 2-10㎡ 档 100元/㎡' } }] };
+        const s = run('buildSettlementSheet')({ id: 'P1', name: '门头', storeId: 'S1', costEstimate: ce }, 'cent');
+        return s.lines[0].basis === '协议价' && near(s.lines[0].unit, 100) && /协议价阶梯/.test(s.lines[0].note) && near(s.grand, 500);
+      })());
+
+    // ---- 接线：UI 编辑器 / 导出导入 / 样式 ----
+    ck('PD', '计价库卡片：阶梯档位胶囊展示；编辑区按起量填档、可增删档、选全量/分段、按综合单价填首档',
+      a.includes('function estTierEditorHtml(') && a.includes('est-tier-chip') && a.includes('data-tier-min=')
+      && a.includes('function estTierRowAdd(') && a.includes('function estTierRowDel(') && a.includes('function estTierFillComp(')
+      && a.includes('function estTierSave(') && a.includes('全量按档') && a.includes('分段累进')
+      && a.includes('function estTierPreviewText(') && a.includes('estTierPreviewRefresh()'));
+    ck('PD', '价格表导出/导入：CSV 列含 门店/门店ID/施工项/起量/单价/计价方式；支持覆盖或按门店+施工项合并',
+      a.includes('function estExportPriceTable(') && a.includes('function estImportPriceTable(')
+      && a.includes('"起量", "单价", "计价方式"') && a.includes('📤 导出价格表') && a.includes('📥 导入价格表')
+      && /const cover = confirm\(`识别到 \$\{map\.size\} 个价格范围/.test(a) && a.includes('function estAgreementScopesAll('));
+    ck('PD', '配置归一化兼容阶梯与旧单一价；快照与导入保存都落到 agreement',
+      /Estimate\.normAgreement\(a\)/.test(a) && a.includes('tiers: n.tiers.map((t) => ({ min: t.min, p: t.p }))')
+      && /c\.agreement\[scope\]\[itemId\] = \{/.test(a) && a.includes('mode: n.mode, tiers: n.tiers'));
+    ck('PD', '测算器常用项：阶梯协议价标「协议 阶梯¥x起」，不误写单一价',
+      a.includes('协议 阶梯¥${ap.p}起') && a.includes('estAgreementText(ap)'));
+    ck('PD', '样式：阶梯档位胶囊 / 内联编辑器 / 分段累进标签',
+      css.includes('阶梯协议价（2026-12-18）') && css.includes('.est-tier-chip') && css.includes('.est-tier-editor')
+      && css.includes('.est-tier-preview') && css.includes('.est-pb-tag.is-grad'));
+    const helpP = fs.readFileSync(path.join(ROOT, 'help.html'), 'utf8');
+    ck('PD', '说明书 v4.01 新增「阶梯价（按量级收费）」「价格表导出 / 导入」章节',
+      helpP.includes('使用说明书 v4.01') && helpP.includes('阶梯价（按量级收费）') && helpP.includes('价格表导出 / 导入')
+      && helpP.includes('全量按档') && helpP.includes('分段累进'));
+  }
+
+  console.log('\n=== PE. 计价体系补全：多材料绑定 / 自动补材料 / 单价库类型与引用 / 覆盖检查 ===');
+  {
+    const fs = require('fs'), path = require('path'), vm = require('vm');
+    const ROOT = __dirname;
+    const a = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+    const css = fs.readFileSync(path.join(ROOT, 'styles.css'), 'utf8');
+    const near = (x, y, eps) => Math.abs(x - y) <= (eps == null ? 1e-6 : eps);
+    const sliceFn = (name) => {
+      const i = a.indexOf('\nfunction ' + name + '(');
+      if (i < 0) throw new Error('未找到函数 ' + name);
+      const j = a.indexOf('\n}\n', i);
+      return a.slice(i + 1, j + 3);
+    };
+    const cat = [
+      { cat: '材料', rows: [
+        { id: 'mat:alc', n: '铝塑板', p: 95, u: '元/㎡' },
+        { id: 'dm:alp', n: '铝塑板', p: 95, u: '元/㎡' },
+        { id: 'mat:spray', n: '喷绘布画面', p: 12, u: '元/㎡' },
+        { id: 'wm:putty', n: '内墙腻子粉', p: 7, u: '元/㎡' },
+        { id: 'x1', n: '结构胶', p: 25, u: '元/支' },
+        { id: 'calc:transport', n: '市内运输', p: 2, u: '元/公里' },
+      ] },
+    ];
+    const cfg = {
+      params: { ...E.WORK_PARAM_DEFAULT }, WH: {}, catalog: cat, synonyms: { 铝板: 'i_door' },
+      itemMat: {
+        i_door: [{ id: 'mat:alc', q: 2 }, { id: 'x1', q: 1 }],
+        i_lvf: 'x1',
+      },
+    };
+    const ctxE = {
+      console, Estimate: E, window: { Estimate: E },
+      EST_AUTO_MAT: { i_banner: { n: '喷绘布画面', cat: '喷绘布画面', u: '㎡' }, i_drywall: [{ n: '石膏板', cat: '石膏板', u: '㎡' }] },
+      EST_EQUIP_MAP: { i_pitmach: { n: '挖机台班', cat: '挖机台班', u: '台班' } },
+      estCfg: () => cfg, estCatalog: () => cat,
+    };
+    ctxE.globalThis = ctxE;
+    vm.createContext(ctxE);
+    ['estAgreementNorm', 'estAgreementFor', 'estCatalogRowForItem', 'estItemMatList', 'estItemMatKey', 'estItemCardData',
+      'estCatalogRowKind', 'estCatalogRowUsage', 'estCoverageData'].forEach((n) => vm.runInContext(sliceFn(n), ctxE));
+    const run = (code) => vm.runInContext(code, ctxE);
+    const door = run('Estimate.WORK_ITEMS.find(x=>x.id==="i_door")');
+    const banner = run('Estimate.WORK_ITEMS.find(x=>x.id==="i_banner")');
+    const lvf = run('Estimate.WORK_ITEMS.find(x=>x.id==="i_lvf")');
+    const drywall = run('Estimate.WORK_ITEMS.find(x=>x.id==="i_drywall")');
+
+    ck('PE', '材料绑定归一：兼容旧单值 string 与多条数组；单值与单条数组等价、顺序/用量不同不等价',
+      run('estItemMatKey("x1") === estItemMatKey([{id:"x1",q:1}])')
+      && run('estItemMatKey([{id:"x1",q:2}]) !== estItemMatKey("x1")')
+      && run('estItemMatKey([{id:"a",q:1},{id:"b",q:1}]) !== estItemMatKey([{id:"b",q:1},{id:"a",q:1}])')
+      && run('estItemMatKey(null) === ""'));
+    ck('PE', '多材料绑定：多条材料按用量累加，单位不一致的不计入综合单价',
+      (() => {
+        const d = run('estItemCardData')(door, '', cfg);
+        return d.mats.length === 2 && d.mats[0].src === 'bound' && d.mats[0].q === 2 && near(d.mats[0].amount, 190)
+          && d.mats[1].fits === false && near(d.matSum, 190) && near(d.comprehensive, d.labor + 190) && d.matFits;
+      })());
+    ck('PE', '无绑定无同名时按自动补材料（EST_AUTO_MAT）带出材料并计入综合单价',
+      (() => {
+        const d = run('estItemCardData')(banner, '', cfg);
+        return d.mats.length === 1 && d.mats[0].src === 'auto' && near(d.mats[0].amount, 12) && near(d.comprehensive, d.labor + 12);
+      })());
+    ck('PE', '未绑定、无同名、无自动补 → 纯人工（mats 为空，综合单价 = 人工）',
+      (() => { const d = run('estItemCardData')(run('Estimate.WORK_ITEMS.find(x=>x.id==="i_fascia")'), '', cfg); return d.mats.length === 0 && near(d.comprehensive, d.labor); })());
+    ck('PE', '单价库类型：测算参数 / 门头配方 / 墙面自动补 / 参考价',
+      run('estCatalogRowKind')({ id: 'calc:transport' }).k === 'calc'
+      && run('estCatalogRowKind')({ id: 'dm:alp' }).k === 'recipe'
+      && run('estCatalogRowKind')({ id: 'wm:putty' }).k === 'auto'
+      && run('estCatalogRowKind')({ id: 'x1' }).k === 'ref');
+    ck('PE', '单价库引用反查：绑定施工项 / 自动补材料 / 自动关联设备 / 同名施工项 / 配方',
+      (() => {
+        const u1 = run('estCatalogRowUsage')({ id: 'mat:alc', n: '铝塑板' }, cfg);
+        const u2 = run('estCatalogRowUsage')({ id: 'mat:spray', n: '喷绘布画面' }, cfg);
+        const u3 = run('estCatalogRowUsage')({ id: 'dm:alp', n: '铝塑板' }, cfg);
+        const u4 = run('estCatalogRowUsage')({ id: 'x1', n: '结构胶' }, cfg);
+        return u1.bound.includes('i_door') && u2.auto.includes('i_banner') && u3.recipe === true && u4.bound.includes('i_lvf');
+      })());
+    ck('PE', '覆盖检查：统计施工项有材料/纯人工/有协议价/未设协议价，及未被引用的单价库行',
+      (() => {
+        const d = run('estCoverageData')(cfg);
+        return d.total === E.WORK_ITEMS.length && d.withMat >= 1 && d.pureLabor.length > 0
+          && d.withMat + d.pureLabor.length === d.total && d.withAp === 0 && d.noAp.length === d.total
+          && d.rows === 6 && d.unused.some((r) => r.id === 'wm:putty') && d.unused.some((r) => r.id === 'calc:transport') === false
+          && d.synN === 1;
+      })());
+    ck('PE', '计价库接线：覆盖检查按钮 / 材料清单多行编辑（保存·取消·用量）/ 搜索材料名 / 三处价格分工说明',
+      a.includes('function estOpenCoverage(') && a.includes('🔍 覆盖检查') && a.includes('function estCoverageData(')
+      && a.includes('function estItemMatEditorHtml(') && a.includes('estItemMatCommit()') && a.includes('estItemMatRowAdd()')
+      && a.includes('estItemMatQtySet(') && a.includes('est-pb-src--') && a.includes('材料清单')
+      && a.includes('三处价格分工') && a.includes('mats.some((m) => String(m.row.n || "").includes(kw))'));
+    ck('PE', '单价库接线：类型标签 / 引用计数 / 只读搜索 / 编辑备注输入',
+      a.includes('function estCatalogRowKind(') && a.includes('function estCatalogRowUsage(')
+      && a.includes('est-cat-kind est-cat-kind--') && a.includes('est-price-ref')
+      && a.includes('function estCatFilter(') && a.includes('data-est-row="${ci}.${realIdx}.note"')
+      && a.includes('else if (f === "note") row.note'));
+    ck('PE', '施工项接线：自定义施工项可填施工方式；内置项列表带材料徽标（料 / 料N）',
+      a.includes('class="est-item-m-inp"') && a.includes("estItemField(${i},'m',this.value)")
+      && a.includes('est-item-matb') && a.includes('含材料：'));
+    ck('PE', '配置归一化兼容多材料数组（[{id,q}]）并过滤无效项',
+      a.includes('Array.isArray(v)') && a.includes('q: Math.max(0, Number(x.q) || 1)') && a.includes('.slice(0, 8)'));
+    ck('PE', '样式：多材料行/绑定编辑器/单价库类型标签/覆盖检查卡片',
+      css.includes('计价体系补全（2026-12-18）') && css.includes('.est-pb-matedit-row') && css.includes('.est-cat-kind--calc')
+      && css.includes('.est-cov-card') && css.includes('.est-item-m-inp'));
+    const helpP = fs.readFileSync(path.join(ROOT, 'help.html'), 'utf8');
+    ck('PE', '说明书 v4.01 说明三处价格分工 / 多材料绑定 / 覆盖检查',
+      helpP.includes('使用说明书 v4.01') && helpP.includes('三处价格') && helpP.includes('覆盖检查') && helpP.includes('多材料'));
+  }
+
+  console.log('\n=== PF. 定额库第 4 批补全：室内装修 / 雨棚 / 维修 / 专门拆除 ===');
+  {
+    const fs = require('fs'), path = require('path');
+    const ROOT = __dirname;
+    const a = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+    const css = fs.readFileSync(path.join(ROOT, 'styles.css'), 'utf8');
+    const helpP = fs.readFileSync(path.join(ROOT, 'help.html'), 'utf8');
+    const p = E.defaultConfig().params;
+    const ids = E.WORK_ITEMS.map((x) => x.id);
+    const idSet = new Set(ids);
+    const sp = (t) => E.parseSpec(t);
+    const spIds = (t) => sp(t).map((x) => x.id);
+    const priceOf = (id) => { const it = E.WORK_ITEMS.find((x) => x.id === id); return it ? it.h * (p[(E.TRADES[it.tr] || {}).k] || 0) : 0; };
+    ck('PF', '内置定额扩到 213 项 / 14 大类，id 唯一且工时都大于 0',
+      E.WORK_ITEMS.length === 213 && E.WORK_GROUPS.length === 14
+      && idSet.size === ids.length && E.WORK_ITEMS.every((x) => x.h > 0 && x.n && x.u && x.tr));
+    const g14 = (E.WORK_GROUPS || []).find((g) => /⑭ 室内装修/.test(g.g));
+    const g14ids = g14 ? g14.rows.map((r) => r[0]) : [];
+    ck('PF', '新增「⑭ 室内装修 / 吊顶 / 地面 / 木作」组 11 项齐全',
+      !!g14 && g14ids.length === 11
+      && ['i_wallpaper','i_tile','i_ceiling','i_aluceiling','i_floorlevel','i_glasspartition','i_cabinet','i_skirting','i_cornice','i_artpaint','i_wallpanel'].every((id) => g14ids.includes(id)));
+    ck('PF', '室内装修人工落在合理区间（吊顶/贴砖≈38、墙纸≈17、玻璃隔断≈43、踢脚线≈6 元/㎡或米）',
+      priceOf('i_ceiling') >= 25 && priceOf('i_ceiling') <= 60
+      && priceOf('i_tile') >= 30 && priceOf('i_tile') <= 70
+      && priceOf('i_wallpaper') >= 10 && priceOf('i_wallpaper') <= 30
+      && priceOf('i_glasspartition') >= 30 && priceOf('i_glasspartition') <= 70
+      && priceOf('i_skirting') >= 3 && priceOf('i_skirting') <= 12,
+      [priceOf('i_ceiling'), priceOf('i_tile'), priceOf('i_wallpaper'), priceOf('i_glasspartition'), priceOf('i_skirting')].map((x) => x.toFixed(1)).join('/'));
+    const hit1 = (t, id, q) => { const r = sp(t); return r.length === 1 && r[0].id === id && (q == null || Math.abs(r[0].q - q) < 0.01); };
+    ck('PF', '识别：雨棚 / 灯箱维修 / LED屏维修 / 补焊 / 吊车 / 叉车',
+      hit1('雨棚 20㎡', 'i_canopy', 20) && hit1('灯箱维修 2个', 'i_lbrepair', 2)
+      && hit1('LED屏维修 5㎡', 'i_screenmaint', 5) && hit1('焊接补焊 3处', 'i_steelweld', 3)
+      && hit1('吊车 1台班', 'i_crane', 1) && hit1('叉车 2台班', 'i_forklift', 2));
+    ck('PF', '识别：网线 / 开关插座 / 时控开关（不被开关插座抢）/ 感应器 / 控制器 / 桥架 / 线管',
+      hit1('网线 30米', 'i_network', 30) && hit1('开关插座 10个', 'i_switch', 10)
+      && hit1('时控开关 2个', 'i_timer', 2) && hit1('感应器 4个', 'i_sensor', 4)
+      && hit1('LED控制器 2台', 'i_controller', 2) && hit1('桥架 20米', 'i_tray', 20) && hit1('线管 20米', 'i_conduit', 20));
+    ck('PF', '识别：投影幕布 / 投影灯（不被幕布抢）/ 图案灯 / 地埋灯 / 激光灯 / 讲台 / 签到台 / 签到墙 / 隔离带 / 空调',
+      hit1('投影幕布 1套', 'i_projector', 1) && hit1('投影灯 4台', 'i_projlight', 4)
+      && hit1('图案灯 2台', 'i_projlight', 2) && hit1('地埋灯 6台', 'i_grouplight', 6)
+      && hit1('激光灯 1项', 'i_lasertlight', 1) && hit1('讲台 1个', 'i_podium', 1)
+      && hit1('签到台 2套', 'i_checkin', 2) && hit1('签到墙 10㎡', 'i_signwall', 10)
+      && hit1('隔离带 20米', 'i_barrier', 20) && hit1('空调 2台', 'i_aircon', 2));
+    ck('PF', '识别：墙纸 / 墙地砖 / 吊顶 / 铝扣板吊顶（不重复出普通吊顶）/ 地面找平（不重复出墙面找平）',
+      hit1('墙纸 30㎡', 'i_wallpaper', 30) && hit1('墙布 20㎡', 'i_wallpaper', 20)
+      && hit1('瓷砖铺贴 30㎡', 'i_tile', 30) && hit1('贴地砖 20㎡', 'i_tile', 20)
+      && hit1('石膏板吊顶 30㎡', 'i_ceiling', 30) && hit1('铝扣板吊顶 20㎡', 'i_aluceiling', 20)
+      && hit1('集成吊顶 15㎡', 'i_aluceiling', 15) && hit1('地面找平 30㎡', 'i_floorlevel', 30));
+    ck('PF', '识别：玻璃隔断 / 木工柜体 / 踢脚线 / 石膏线 / 艺术漆 / 护墙板 / 防爆膜 / 安全通道 / 临时用电',
+      hit1('玻璃隔断 12㎡', 'i_glasspartition', 12) && hit1('木工 8㎡', 'i_cabinet', 8)
+      && hit1('踢脚线 30米', 'i_skirting', 30) && hit1('石膏线 25米', 'i_cornice', 25)
+      && hit1('艺术漆 20㎡', 'i_artpaint', 20) && hit1('护墙板 15㎡', 'i_wallpanel', 15)
+      && hit1('防爆膜 20㎡', 'i_safetyfilm', 20) && hit1('安全通道 10㎡', 'i_safepassage', 10)
+      && hit1('临时用电 1项', 'i_tempower', 1));
+    ck('PF', '专门拆除：吊顶/地砖/墙皮/画面/高空/旧线各走对应项；门头拆除仍走 i_remove',
+      hit1('吊顶拆除 20㎡', 'i_ceilremove', 20) && hit1('地砖拆除 15㎡', 'i_floorremove', 15)
+      && hit1('墙皮铲除 30㎡', 'i_wallremove', 30) && hit1('画面拆除 12㎡', 'i_picremove', 12)
+      && hit1('高空拆除 10㎡', 'i_highremove', 10) && hit1('旧线拆除 1项', 'i_oldwire', 1)
+      && hit1('门头拆除 6×2米', 'i_remove', 12));
+    ck('PF', '拆旧+新装同句：「吊顶拆除后新装石膏板吊顶 20㎡」出专门拆除+新装，不出通用拆除',
+      (() => { const r = sp('吊顶拆除后新装石膏板吊顶 20㎡'); const xs = r.map((x) => x.id);
+        return xs.includes('i_ceilremove') && xs.includes('i_ceiling') && !xs.includes('i_remove'); })());
+    const cat13 = (E.CATALOG || []).find((g) => g.cat === '⑬ 室内装修材料');
+    const cat13n = cat13 ? cat13.rows.map((r) => r[1]) : [];
+    const autoSrc = a.match(/const EST_AUTO_MAT = \{[\s\S]*?\n\};/)[0];
+    const AUTO = new Function(autoSrc + '; return EST_AUTO_MAT;')();
+    const newAuto = ['i_canopy','i_wallpaper','i_tile','i_ceiling','i_aluceiling','i_floorlevel','i_glasspartition','i_cabinet','i_skirting','i_cornice','i_artpaint','i_wallpanel','i_safetyfilm'];
+    ck('PF', '单价库新增「⑬ 室内装修材料」14 行，自动补材料的类目名全部能取到价',
+      !!cat13 && cat13.rows.length === 14
+      && newAuto.every((k) => AUTO[k] && cat13n.includes(AUTO[k].cat))
+      && cat13.rows.every((r) => String(r[0]).indexOf('im:') === 0 && Number(r[2]) > 0));
+    ck('PF', '单价库类型：im: 行标「装修自动补」', a.includes('id.indexOf("im:") === 0') && a.includes('label: "装修自动补"'));
+    const newCombos = ['店铺室内装修整套', '门头雨棚整套', '店面翻新整套'];
+    ck('PF', '方案库新增三套且 ids 全部命中定额库',
+      newCombos.every((n) => (E.SCENE_COMBOS || []).some((c) => c.n === n))
+      && newCombos.every((n) => { const c = (E.SCENE_COMBOS || []).find((x) => x.n === n); return c.ids.every((id) => idSet.has(id)); }));
+    const shopC = (E.SCENE_COMBOS || []).find((c) => c.n === '店铺室内装修整套');
+    const sh = gc.estComboHits(shopC, { area: 40, desc: '8米×5米', perim: 26 });
+    ck('PF', '店铺室内装修整套：写尺寸时墙面/吊顶/地面/贴砖按面积 40㎡，柜体/开关/网线走固定量',
+      sh.filter((h) => h.dim === 'area').length === 6
+      && sh.some((h) => h.id === 'i_ceiling' && Math.abs(h.q - 40) < 0.01)
+      && sh.some((h) => h.id === 'i_tile' && Math.abs(h.q - 40) < 0.01)
+      && sh.some((h) => h.id === 'i_cabinet' && Math.abs(h.q - 8) < 0.01),
+      JSON.stringify(sh.map((h) => [h.id, h.q, h.dim])));
+    const mig = gc.normalizeEstimateConfig({ v: 7, combos: [{ n: '发光字门头整套', ids: [], q: {} }], catalog: [{ cat: '① 制作·门头板材', rows: [{ id: 'mat:alc', n: '铝塑板门头', p: 650, u: '元/㎡' }] }] });
+    ck('PF', 'v7 老配置迁移：补三套新方案 + 单价库补 ⑫⑬ 两组（不动已有行）',
+      mig.v === 11 && newCombos.every((n) => mig.combos.some((c) => c.n === n))
+      && mig.catalog.some((g) => g.cat === '⑫ 墙面基层材料') && mig.catalog.some((g) => g.cat === '⑬ 室内装修材料')
+      && mig.catalog.find((g) => g.cat === '① 制作·门头板材').rows.length === 1);
+    ck('PF', '说明书 v4.01 写明 213 项 / 14 大类与第 4 批补全、室内装修材料自动补',
+      helpP.includes('使用说明书 v4.01') && helpP.includes('213 项施工定额（14 大类）')
+      && helpP.includes('定额库第 4 批补全') && helpP.includes('⑬ 室内装修材料') && helpP.includes('店铺室内装修整套'));
+    ck('PF', '新增项在计价库/常用项自动出现（不写死列表，样式无需额外改动）',
+      a.includes('Estimate.WORK_GROUPS') && css.includes('.est-cat-kind--auto'));
+  }
+
+  console.log('\n=== PG. 定额库第 5 批补全：识别词全覆盖 + 自动补料 ===');
+  {
+    const fs = require('fs'), path = require('path');
+    const ROOT = __dirname;
+    const a = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+    const helpP = fs.readFileSync(path.join(ROOT, 'help.html'), 'utf8');
+    const sp = (t) => E.parseSpec(t);
+    const spIds = (t) => sp(t).map((x) => x.id);
+    const hit1 = (t, id, q) => { const r = sp(t).filter((x) => x.id === id); return r.length === 1 && Math.abs(r[0].q - q) < 0.01; };
+    const idSet = new Set(E.WORK_ITEMS.map((x) => x.id));
+    const dictIds = new Set((E.SMART_DICT || []).map((x) => x.id));
+    ck('PG', '识别词覆盖 197/213 项，词典里的 id 全部有效',
+      E.WORK_ITEMS.filter((x) => dictIds.has(x.id)).length === 197
+      && [...dictIds].every((id) => idSet.has(id)),
+      String(E.WORK_ITEMS.filter((x) => dictIds.has(x.id)).length));
+    ck('PG', '识别：门头面板/门头清洗/发光字维修/灯箱底板/吸塑灯箱（不被泛词抢）',
+      hit1('门头面板 20㎡', 'i_fascia', 20) && hit1('门头清洗 20㎡', 'i_doorclean', 20)
+      && hit1('发光字维修 3个', 'i_wordfix', 3) && hit1('灯箱底板 10㎡', 'i_baseboard', 10)
+      && hit1('吸塑灯箱 2个', 'i_suctionlb', 2) && hit1('灯箱片更换 8㎡', 'i_lbfilm', 8));
+    ck('PG', '识别：亮化细分（投光灯/洗墙灯/轮廓灯/景观亮化/亮化调试/霓虹灯），楼体亮化仍走整体项',
+      hit1('投光灯 4台', 'i_flood', 4) && hit1('洗墙灯 10米', 'i_wallwash', 10)
+      && hit1('轮廓灯 20米', 'i_outline', 20) && hit1('景观亮化 1项', 'i_landscape', 1)
+      && hit1('亮化调试 1项', 'i_lightingtest', 1) && hit1('霓虹灯 5米', 'i_neon', 5)
+      && hit1('楼体亮化 100㎡', 'i_buildlight', 100) && hit1('户外亮化 1项', 'i_buildlight', 1));
+    ck('PG', '识别：灯带独立按米、钢架除锈刷漆不误出乳胶漆、音响架设/灯光调试不被泛词抢',
+      hit1('LED灯带 20米', 'i_strip', 20) && hit1('钢架除锈刷漆 20㎡', 'i_paint', 20)
+      && !spIds('钢架除锈刷漆 20㎡').includes('i_latex')
+      && hit1('音响架设 4台', 'i_audio', 4) && hit1('灯光调试 1项', 'i_lightdebug', 1)
+      && hit1('音响调试 1项', 'i_audiodebug', 1));
+    ck('PG', '识别：电气/高空/会场/标识/亮化设备等第 5 批补齐项',
+      hit1('电线 30米', 'i_cable', 30) && hit1('配电箱 1个', 'i_box', 1)
+      && hit1('接地检测 1项', 'i_earth', 1) && hit1('蜘蛛人 10㎡', 'i_spider', 10)
+      && hit1('高空安全保障 1项', 'i_safety', 1) && hit1('桌椅摆放 50套', 'i_chair', 50)
+      && hit1('会场撤场 1项', 'i_venueout', 1) && hit1('外墙清洗 100㎡', 'i_wallclean', 100)
+      && hit1('交通标识牌 4㎡', 'i_trafficsign', 4) && hit1('消防疏散标识 10个', 'i_firesign', 10)
+      && hit1('道旗 20面', 'i_roadflag', 20) && hit1('刀旗 10面', 'i_knifeflag', 10)
+      && hit1('静电贴 10㎡', 'i_static', 10) && hit1('门式脚手架 10组', 'i_mobilescaffold', 10)
+      && hit1('夜间施工 1项', 'i_nightwork', 1) && hit1('旗帜 10面', 'i_flagcloth', 10)
+      && hit1('格栅吊顶 20㎡', 'i_aluceiling', 20) && hit1('铝格栅 10米', 'i_lvf', 10));
+    ck('PG', '专门拆除补齐：钢架/灯箱/广告板/桁架/舞台各走对应项，门头拆除仍走通用项',
+      hit1('钢架拆除 10㎡', 'i_steelremove', 10) && hit1('灯箱拆除 2个', 'i_lbremove', 2)
+      && hit1('广告牌拆除 5㎡', 'i_boardremove', 5) && hit1('桁架拆除 30米', 'i_trussrm', 30)
+      && hit1('舞台拆除 20㎡', 'i_stagerm', 20) && hit1('门头拆除 6×2米', 'i_remove', 12));
+    const catNames = new Set();
+    (E.CATALOG || []).forEach((g) => (g.rows || []).forEach((r) => catNames.add(r[1])));
+    const autoSrc = a.match(/const EST_AUTO_MAT = \{[\s\S]*?\n\};/)[0];
+    const AUTO = new Function(autoSrc + '; return EST_AUTO_MAT;')();
+    const newAuto = ['i_fascia','i_steel','i_roofsteel','i_lvf','i_stone','i_coat','i_baseboard','i_seal','i_fence','i_ledmod','i_strip','i_power','i_cable','i_conduit','i_tray','i_alusign'];
+    const autoList = (id) => Array.isArray(AUTO[id]) ? AUTO[id] : (AUTO[id] ? [AUTO[id]] : []);
+    ck('PG', '自动补料补 16 项，类目名全部能在单价库取到价、单位与施工项一致',
+      newAuto.every((id) => autoList(id).length > 0)
+      && newAuto.every((id) => autoList(id).every((m) => catNames.has(m.cat)))
+      && newAuto.every((id) => { const it = E.WORK_ITEMS.find((x) => x.id === id); return it && autoList(id).every((m) => m.u === it.u); }),
+      JSON.stringify(newAuto.filter((id) => !autoList(id).length)));
+    ck('PG', '原有 26 项自动补料不受影响、类目名仍能取价',
+      ['i_wallsticker','i_banner','i_uvboard','i_kt','i_softfilm','i_lightcloth','i_lightbar','i_lightbox','i_truss','i_walllevel','i_putty','i_latex','i_drywall','i_canopy','i_wallpaper','i_tile','i_ceiling','i_aluceiling','i_floorlevel','i_glasspartition','i_cabinet','i_skirting','i_cornice','i_artpaint','i_wallpanel','i_safetyfilm'].every((id) => autoList(id).length > 0 && autoList(id).every((m) => catNames.has(m.cat))));
+    ck('PG', '说明书 v4.01 写明第 5 批补全（识别词覆盖 197/213 + 16 项自动补料）',
+      helpP.includes('使用说明书 v4.01') && helpP.includes('定额库第 5 批补全')
+      && helpP.includes('213 项中的 197 项') && helpP.includes('钢架/灯箱/广告板/桁架/舞台'));
+  }
+
+  console.log('\n=== PH. 方案库第 6 批：结合实际广告安装施工补 20 套 ===');
+  {
+    const fs = require('fs'), path = require('path');
+    const ROOT = __dirname;
+    const a = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+    const helpP = fs.readFileSync(path.join(ROOT, 'help.html'), 'utf8');
+    const combos = E.SCENE_COMBOS || [];
+    const names = combos.map((c) => c.n);
+    const idSet = new Set(E.WORK_ITEMS.map((x) => x.id));
+    const NEW20 = ['门头翻新整套','铝塑板门头整套','喷绘布门头整套','软膜灯箱门头整套','拉布灯箱门头整套',
+      '吸塑灯箱整套','楼顶大字更换整套','楼体亮化改造整套','户外广告牌整套','宣传栏整套','交通标识整套',
+      '开业庆典整套','招聘会布置整套','玻璃幕墙字整套','外墙刷字整套','门头清洗维修整套','灯箱画面更换整套',
+      '小区标识整套','LED屏维修整套','活动门楼整套'];
+    const byN = (n) => combos.find((c) => c.n === n);
+    ck('PH', '方案库扩到 63 套、名称唯一、新增 20 套齐全',
+      combos.length === 63 && new Set(names).size === 63 && NEW20.every((n) => names.includes(n)),
+      String(combos.length));
+    ck('PH', '全部方案 ids 命中定额库、q 都大于 0、m/f 只引用自身项',
+      combos.every((c) => (c.ids || []).length > 0 && c.ids.every((id) => idSet.has(id))
+        && c.ids.every((id) => Number(c.q && c.q[id]) > 0)
+        && Object.keys(c.m || {}).every((k) => c.ids.includes(k))
+        && Object.keys(c.f || {}).every((k) => c.ids.includes(k) && Number(c.f[k]) > 0)));
+    ck('PH', '门头翻新：拆旧+钢架+面板+发光字+接线+清运+运输',
+      (() => { const c = byN('门头翻新整套'); return ['i_remove','i_steel','i_fascia','i_led','i_wire','i_trash','i_transport'].every((id) => c.ids.includes(id)); })());
+    const hh = gc.estComboHits(byN('门头翻新整套'), { area: 12, desc: '6米×2米', perim: 16 });
+    ck('PH', '门头翻新写尺寸 6×2：拆旧/钢架/面板/清运 12㎡、发光字 3.6㎡、接线/运输走固定量',
+      hh.filter((h) => h.dim === 'area').length === 5
+      && hh.some((h) => h.id === 'i_fascia' && Math.abs(h.q - 12) < 0.01)
+      && hh.some((h) => h.id === 'i_led' && Math.abs(h.q - 3.6) < 0.01)
+      && hh.some((h) => h.id === 'i_wire' && Math.abs(h.q - 1) < 0.01),
+      JSON.stringify(hh.map((h) => [h.id, h.q, h.dim])));
+    ck('PH', '各类门头方案区分清楚：铝塑板/喷绘布/软膜灯箱/拉布灯箱/吸塑灯箱',
+      ['i_fascia','i_banner','i_softfilm','i_lightcloth','i_suctionlb'].every((id, i) =>
+        byN(['铝塑板门头整套','喷绘布门头整套','软膜灯箱门头整套','拉布灯箱门头整套','吸塑灯箱整套'][i]).ids.includes(id))
+      && byN('软膜灯箱门头整套').ids.includes('i_lightbar') && byN('拉布灯箱门头整套').ids.includes('i_lightbar')
+      && byN('软膜灯箱门头整套').ids.includes('i_power') && byN('拉布灯箱门头整套').ids.includes('i_power'));
+    ck('PH', '楼顶大字更换：拆旧+大字+楼顶钢架+补焊+高空车+接线+清运',
+      (() => { const c = byN('楼顶大字更换整套'); return ['i_remove','i_roofbig','i_roofsteel','i_steelweld','i_aerial','i_wire','i_trash'].every((id) => c.ids.includes(id)); })());
+    ck('PH', '楼体亮化改造：旧线拆除+投光灯/洗墙灯/轮廓灯+电缆+配电箱+时控+调试+高空车+安全',
+      (() => { const c = byN('楼体亮化改造整套'); return ['i_oldwire','i_flood','i_wallwash','i_outline','i_cable','i_box','i_timer','i_lightingtest','i_aerial','i_safety'].every((id) => c.ids.includes(id)); })());
+    ck('PH', '开业庆典/招聘会：拱门道旗舞台音响桌椅撤场 / 展位展架桌牌横幅',
+      ['i_balloon','i_roadflag','i_stage','i_audio','i_chair','i_venueout'].every((id) => byN('开业庆典整套').ids.includes(id))
+      && ['i_booth','i_meshstand','i_xstand','i_deskcard','i_bannerhang','i_venueout'].every((id) => byN('招聘会布置整套').ids.includes(id)));
+    ck('PH', '标识/清洗/维修类方案：宣传栏/交通标识/小区标识/门头清洗维修/LED屏维修/灯箱换画面',
+      byN('宣传栏整套').ids.includes('i_pitcon') && byN('宣传栏整套').ids.includes('i_board')
+      && byN('交通标识整套').ids.includes('i_trafficsign') && byN('交通标识整套').ids.includes('i_reflective')
+      && byN('小区标识整套').ids.includes('i_floorsign') && byN('小区标识整套').ids.includes('i_firesign')
+      && byN('门头清洗维修整套').ids.includes('i_doorclean') && byN('门头清洗维修整套').ids.includes('i_wordfix')
+      && byN('LED屏维修整套').ids.includes('i_screenmaint') && byN('灯箱画面更换整套').ids.includes('i_lbfilm'));
+    const matchFn = a.slice(a.indexOf('function estComboMatches('), a.indexOf('/* 多套候选选择抽屉'));
+    const mctx = { window: {}, estComboCoverScore: () => ({ hits: 0, total: 0 }) };
+    require('vm').createContext(mctx); require('vm').runInContext(matchFn + ';this.M=estComboMatches;', mctx);
+    ck('PH', '点名新方案唯一命中：门头翻新 / 楼体亮化改造 / 开业庆典',
+      mctx.M('门头翻新 6×2米', combos).exact.length === 1 && mctx.M('门头翻新 6×2米', combos).exact[0].c.n === '门头翻新整套'
+      && mctx.M('楼体亮化改造 20米', combos).exact.some((x) => x.c.n === '楼体亮化改造整套')
+      && mctx.M('开业庆典', combos).exact.length === 1 && mctx.M('开业庆典', combos).exact[0].c.n === '开业庆典整套');
+    ck('PH', '方案库搜索：按方案名/施工项过滤（estComboCardsHtml + estComboFilter + 输入框）',
+      a.includes('function estComboCardsHtml') && a.includes('function estComboFilter')
+      && a.includes('id="estComboSearch"') && a.includes('id="estComboList"') && a.includes('_estComboKw'));
+    const m9 = gc.normalizeEstimateConfig({ v: 8, combos: [{ n: '发光字门头整套', ids: ['i_door'], q: { i_door: 9 } }] });
+    const m9b = gc.normalizeEstimateConfig({ v: 9, combos: [{ n: '发光字门头整套', ids: ['i_door'], q: { i_door: 9 } }] });
+    ck('PH', 'v11 迁移：v8 老配置补 37 套（20+8+9）且不动用户改过的，已是 v11 不再补',
+      m9.v === 11 && m9.combos.length === 38 && NEW20.every((n) => m9.combos.some((c) => c.n === n))
+      && m9.combos.find((c) => c.n === '发光字门头整套').q.i_door === 9
+      && m9b.v === 11 && m9b.combos.length === 18);
+    ck('PH', '说明书 v4.01 写明 63 套与第 6 批方案补全',
+      helpP.includes('使用说明书 v4.01') && helpP.includes('内置 63 套')
+      && helpP.includes('方案库第 6 批补全') && helpP.includes('门头翻新整套') && helpP.includes('活动门楼'));
+  }
+
+  console.log('\n=== PI. 定额/方案第 7 批：雕刻字安装 + 广告牌安装（用户点名）===');
+  {
+    const fs = require('fs'), path = require('path');
+    const ROOT = __dirname;
+    const a = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+    const helpP = fs.readFileSync(path.join(ROOT, 'help.html'), 'utf8');
+    const sp = (t) => E.parseSpec(t);
+    const one = (t) => { const r = sp(t); return r.length === 1 ? r[0] : null; };
+    const hit = (t, id, q, u) => { const r = sp(t).filter((x) => x.id === id); return r.length === 1 && Math.abs(r[0].q - q) < 0.01 && (!u || r[0].u === u); };
+    const item = (id) => E.WORK_ITEMS.find((x) => x.id === id);
+    const p = E.defaultConfig().params;
+    const priceOf = (id) => { const it = item(id); return it ? it.h * (p[(E.TRADES[it.tr] || {}).k] || 0) : 0; };
+    const NEW_ITEMS = ['i_pvcword','i_foamword','i_carvefilm','i_highpole','i_highpolem','i_floorbill','i_wallbill','i_fencead'];
+    ck('PI', '新增 8 项定额入库（现 213 项）且字段完整',
+      NEW_ITEMS.every((id) => { const it = item(id); return !!it && it.h > 0 && it.n && it.u && it.tr; })
+      && E.WORK_ITEMS.length === 213,
+      NEW_ITEMS.filter((id) => !item(id)).join(','));
+    ck('PI', '工时合理：PVC 雕刻字 0.55h/字、泡沫字 0.8h/㎡、刻字 0.45h/㎡、墙面牌 0.85h/㎡、围挡画面 0.25h/㎡',
+      Math.abs(item('i_pvcword').h - 0.55) < 1e-9 && Math.abs(item('i_foamword').h - 0.8) < 1e-9
+      && Math.abs(item('i_carvefilm').h - 0.45) < 1e-9 && Math.abs(item('i_wallbill').h - 0.85) < 1e-9
+      && Math.abs(item('i_fencead').h - 0.25) < 1e-9 && item('i_highpole').u === '座' && item('i_highpolem').u === '㎡'
+      && item('i_floorbill').u === '个');
+    ck('PI', '识别：PVC 字/PVC 雕刻字/雪弗板雕刻字 → i_pvcword；亚克力字/水晶字仍走 i_acrword；雕刻字仍走 i_carve',
+      hit('PVC雕刻字 10个', 'i_pvcword', 10, '字') && hit('雪弗板雕刻字 8个', 'i_pvcword', 8, '字')
+      && hit('PVC字 12个', 'i_pvcword', 12, '字') && hit('亚克力字 10个', 'i_acrword', 10, '字')
+      && hit('水晶字 6个', 'i_acrword', 6, '字') && hit('雕刻字 8个', 'i_carve', 8, '字'));
+    ck('PI', '识别：泡沫字 20㎡ / 即时贴刻字 3㎡ / 玻璃刻字 2㎡ → 对应按㎡项',
+      hit('泡沫字 20㎡', 'i_foamword', 20, '㎡') && hit('即时贴刻字 3㎡', 'i_carvefilm', 3, '㎡')
+      && hit('玻璃刻字 2㎡', 'i_carvefilm', 2, '㎡'));
+    ck('PI', '识别：高炮 1座 按座、高炮 120㎡ 自动切按㎡、落地 2个、墙面 20㎡、围挡画面 30㎡',
+      hit('高炮广告牌 1座', 'i_highpole', 1, '座') && hit('高炮广告牌 120㎡', 'i_highpolem', 120, '㎡')
+      && hit('落地广告牌 2个', 'i_floorbill', 2, '个') && hit('墙面广告牌 20㎡', 'i_wallbill', 20, '㎡')
+      && hit('围挡广告牌 30㎡', 'i_fencead', 30, '㎡'));
+    ck('PI', '泛词不被抢：广告牌安装 20㎡ 仍 i_board、围挡 30㎡ 仍 i_fence、雪弗板 10㎡ 仍 i_kt',
+      hit('广告牌安装 20㎡', 'i_board', 20, '㎡') && hit('围挡 30㎡', 'i_fence', 30, '㎡')
+      && hit('雪弗板 10㎡', 'i_kt', 10, '㎡'));
+    ck('PI', '拆除：广告牌拆除 10㎡ → i_boardremove；高炮广告牌拆除 1座 → i_highremove',
+      hit('广告牌拆除 10㎡', 'i_boardremove', 10, '㎡') && hit('高炮广告牌拆除 1座', 'i_highremove', 1, '㎡'));
+    const combos = E.SCENE_COMBOS || [];
+    const names = combos.map((c) => c.n);
+    const idSet = new Set(E.WORK_ITEMS.map((x) => x.id));
+    const NEW8 = ['雕刻字安装整套','PVC雕刻字整套','即时贴刻字整套','泡沫字整套','高炮广告牌整套','落地广告牌整套','墙面广告牌整套','围挡广告牌整套'];
+    ck('PI', '方案库新增 8 套（现 63 套）、名称唯一、ids 全部合法',
+      NEW8.every((n) => names.includes(n)) && new Set(names).size === names.length && combos.length === 63
+      && combos.every((c) => (c.ids || []).length > 0 && c.ids.every((id) => idSet.has(id)) && c.ids.every((id) => Number(c.q && c.q[id]) > 0)));
+    const byN = (n) => combos.find((c) => c.n === n);
+    ck('PI', '雕刻字/PVC雕刻字/刻字/泡沫字整套组成正确',
+      ['i_carve','i_wordarea','i_clean','i_repair'].every((id) => byN('雕刻字安装整套').ids.includes(id))
+      && ['i_pvcword','i_wordarea','i_clean','i_repair'].every((id) => byN('PVC雕刻字整套').ids.includes(id))
+      && ['i_carvefilm','i_clean','i_repair'].every((id) => byN('即时贴刻字整套').ids.includes(id))
+      && ['i_foamword','i_clean','i_repair'].every((id) => byN('泡沫字整套').ids.includes(id)));
+    const hp = gc.estComboHits(byN('高炮广告牌整套'), { area: 108, desc: '18米×6米', perim: 48 });
+    ck('PI', '高炮整套：写 18×6 米时钢架/画面/刷漆按面积 108㎡，高炮按 1 座，高空车/安全/运输走固定量',
+      hp.filter((h) => h.dim === 'area').length === 3
+      && hp.some((h) => h.id === 'i_steel' && Math.abs(h.q - 108) < 0.01)
+      && hp.some((h) => h.id === 'i_highpole' && Math.abs(h.q - 1) < 0.01 && h.u === '座')
+      && hp.some((h) => h.id === 'i_aerial' && Math.abs(h.q - 1) < 0.01),
+      JSON.stringify(hp.map((h) => [h.id, h.q, h.dim])));
+    const fb = gc.estComboHits(byN('落地广告牌整套'), { area: 12, desc: '4米×3米', perim: 14 });
+    ck('PI', '落地广告牌整套：基础挖坑/浇筑各 2 个，板/画面/刷漆按面积 12㎡',
+      fb.some((h) => h.id === 'i_pitbase' && h.q === 2) && fb.some((h) => h.id === 'i_pitcon' && h.q === 2)
+      && fb.some((h) => h.id === 'i_board' && Math.abs(h.q - 12) < 0.01));
+    const wb = gc.estComboHits(byN('墙面广告牌整套'), { area: 20, desc: '5米×4米', perim: 18 });
+    ck('PI', '墙面广告牌整套：牌/板/画面/刷漆按面积 20㎡、螺栓固定按个',
+      wb.filter((h) => h.dim === 'area').length === 4 && wb.some((h) => h.id === 'i_wallbill' && Math.abs(h.q - 20) < 0.01)
+      && wb.some((h) => h.id === 'i_bolt' && h.q === 20));
+    const fa = gc.estComboHits(byN('围挡广告牌整套'), { area: 30, desc: '15米×2米', perim: 34 });
+    ck('PI', '围挡广告牌整套：围挡与画面都按面积 30㎡',
+      fa.filter((h) => h.dim === 'area').length === 2 && fa.some((h) => h.id === 'i_fence' && Math.abs(h.q - 30) < 0.01)
+      && fa.some((h) => h.id === 'i_fencead' && Math.abs(h.q - 30) < 0.01));
+    const catRows = [];
+    E.CATALOG.forEach((g) => (g.rows || []).forEach((r) => catRows.push(r)));
+    ck('PI', '单价库新增 6 行材料参考价（雕刻字 3 + 广告牌 3）',
+      ['mat:pvcword','mat:foam','mat:carvefilm','mat:highpole','mat:floorbill','mat:wallbill']
+        .every((id) => catRows.some((r) => r[0] === id && r[2] > 0)));
+    const autoBlock = (a.match(/const EST_AUTO_MAT = \{[\s\S]*?\n\};/) || [''])[0];
+    ck('PI', '自动补料接入泡沫字/刻字/高炮㎡/墙面牌/围挡画面（按㎡一致口径）',
+      ['i_foamword','i_carvefilm','i_highpolem','i_wallbill','i_fencead'].every((id) => autoBlock.includes(id + ':')));
+    ck('PI', 'v10 迁移白名单含 8 套新方案，按名字补不复活删掉的',
+      a.includes('NEW_IN_V10') && NEW8.every((n) => a.includes('"' + n + '"')));
+    ck('PI', '说明书 v4.01 写明第 7 批补全与雕刻字/广告牌方案',
+      helpP.includes('使用说明书 v4.01') && helpP.includes('第 7 批补全')
+      && helpP.includes('高炮广告牌') && helpP.includes('PVC雕刻字整套') && helpP.includes('围挡广告牌整套'));
+  }
+
+  console.log('\n=== PJ. 定额/方案第 8 批：壁布 / 桁架绷布 / 文化墙 / 导视系统（用户点名）===');
+  {
+    const fs = require('fs'), path = require('path');
+    const ROOT = __dirname;
+    const a = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+    const helpP = fs.readFileSync(path.join(ROOT, 'help.html'), 'utf8');
+    const sp = (t) => E.parseSpec(t);
+    const hit = (t, id, q, u) => { const r = sp(t).filter((x) => x.id === id); return r.length === 1 && Math.abs(r[0].q - q) < 0.01 && (!u || r[0].u === u); };
+    const item = (id) => E.WORK_ITEMS.find((x) => x.id === id);
+    const NEW_ITEMS = ['i_trusscloth','i_tension','i_culturewall','i_indexsign','i_bldgsign','i_parksign'];
+    ck('PJ', '新增 6 项定额入库（213 项 / 14 大类）且字段完整',
+      NEW_ITEMS.every((id) => { const it = item(id); return !!it && it.h > 0 && it.n && it.u && it.tr; })
+      && E.WORK_ITEMS.length === 213 && E.WORK_GROUPS.length === 14,
+      NEW_ITEMS.filter((id) => !item(id)).join(','));
+    ck('PJ', '工时合理：桁架绷布 0.75h/㎡、绷布 0.35h/㎡、文化墙造型 0.9h/㎡、索引牌 0.8h/㎡、楼栋牌 0.5h/个、车位牌 0.6h/个',
+      Math.abs(item('i_trusscloth').h - 0.75) < 1e-9 && Math.abs(item('i_tension').h - 0.35) < 1e-9
+      && Math.abs(item('i_culturewall').h - 0.9) < 1e-9 && Math.abs(item('i_indexsign').h - 0.8) < 1e-9
+      && Math.abs(item('i_bldgsign').h - 0.5) < 1e-9 && Math.abs(item('i_parksign').h - 0.6) < 1e-9
+      && item('i_trusscloth').u === '㎡' && item('i_bldgsign').u === '个' && item('i_parksign').u === '个');
+    ck('PJ', '识别壁布：壁布/无缝壁布/贴壁布/墙布/墙纸 都走 i_wallpaper',
+      hit('壁布 30㎡', 'i_wallpaper', 30) && hit('无缝壁布 25㎡', 'i_wallpaper', 25)
+      && hit('贴壁布 20㎡', 'i_wallpaper', 20) && hit('墙布 20㎡', 'i_wallpaper', 20)
+      && hit('墙纸 30㎡', 'i_wallpaper', 30));
+    ck('PJ', '识别绷布/桁架绷布：桁架绷布按㎡一体；纯绷布/喷绘绷布按㎡；绷布灯箱/卡布灯箱仍走灯箱',
+      hit('桁架绷布 20㎡', 'i_trusscloth', 20, '㎡') && hit('桁架绷布背景 15㎡', 'i_trusscloth', 15, '㎡')
+      && hit('绷布 20㎡', 'i_tension', 20, '㎡') && hit('喷绘绷布 20㎡', 'i_tension', 20, '㎡')
+      && hit('绷布画面 15㎡', 'i_tension', 15, '㎡') && hit('绷布灯箱 10㎡', 'i_lightbox', 10, '㎡')
+      && hit('卡布灯箱 8㎡', 'i_lightbox', 8, '㎡'));
+    ck('PJ', '识别不误伤：桁架 20米 仍按米、搭桁架绷喷绘布仍两项、绷布灯箱不再多出绷布',
+      hit('桁架 20米', 'i_truss', 20, '米')
+      && sp('搭桁架 绷喷绘布 3.5*4米').map((x) => x.id).join() === 'i_truss,i_banner'
+      && sp('绷布灯箱 10㎡').length === 1 && sp('桁架绷布 20㎡').length === 1);
+    ck('PJ', '识别文化墙：文化墙/党建/企业形象墙/校园文化墙 → i_culturewall；形象墙/背景墙仍 i_bgt；墙贴仍 i_wallsticker',
+      hit('文化墙 20㎡', 'i_culturewall', 20) && hit('党建文化墙 15㎡', 'i_culturewall', 15)
+      && hit('企业形象墙 12㎡', 'i_culturewall', 12) && hit('校园文化墙 20㎡', 'i_culturewall', 20)
+      && hit('形象墙 20㎡', 'i_bgt', 20) && hit('背景墙 20㎡', 'i_bgt', 20) && hit('墙贴 10㎡', 'i_wallsticker', 10));
+    ck('PJ', '识别导视系统：索引牌/总平图、楼栋/单元牌、停车场导视/车位牌、导向标识/导视牌、导视系统',
+      hit('总平面图 4㎡', 'i_indexsign', 4, '㎡') && hit('索引牌 3个', 'i_indexsign', 3, '㎡')
+      && hit('楼层索引 2块', 'i_indexsign', 2, '㎡') && hit('楼栋牌 6个', 'i_bldgsign', 6, '个')
+      && hit('单元牌 8个', 'i_bldgsign', 8, '个') && hit('停车场导视牌 4个', 'i_parksign', 4, '个')
+      && hit('车位牌 20个', 'i_parksign', 20, '个') && hit('导视牌 10个', 'i_guide', 10, '个')
+      && hit('导向标识 8个', 'i_guide', 8, '个') && hit('导视系统 1项', 'i_guidesys', 1, '项')
+      && hit('导向系统 1项', 'i_guidesys', 1, '项') && hit('门牌 20个', 'i_doorplate', 20, '个')
+      && hit('楼层导视 8个', 'i_floorsign', 8, '个'));
+    const combos = E.SCENE_COMBOS || [];
+    const names = combos.map((c) => c.n);
+    const idSet = new Set(E.WORK_ITEMS.map((x) => x.id));
+    const NEW9 = ['桁架绷布背景整套','壁布铺贴整套','党建文化墙整套','企业形象墙整套','校园文化墙整套',
+      '医院导视整套','学校导视整套','写字楼导视整套','园区导视整套'];
+    ck('PJ', '方案库新增 9 套（共 63 套）、名称唯一、ids 全部合法',
+      NEW9.every((n) => names.includes(n)) && new Set(names).size === names.length && combos.length === 63
+      && combos.every((c) => (c.ids || []).length > 0 && c.ids.every((id) => idSet.has(id)) && c.ids.every((id) => Number(c.q && c.q[id]) > 0)));
+    const byN = (n) => combos.find((c) => c.n === n);
+    const tc = gc.estComboHits(byN('桁架绷布背景整套'), { area: 18, desc: '6米×3米', perim: 18 });
+    ck('PJ', '桁架绷布背景整套：写 6×3 米时绷布 18㎡、桁架拆除按周长 18 米',
+      tc.some((h) => h.id === 'i_trusscloth' && Math.abs(h.q - 18) < 0.01 && h.dim === 'area')
+      && tc.some((h) => h.id === 'i_trussrm' && Math.abs(h.q - 18) < 0.01 && h.dim === 'perim'),
+      JSON.stringify(tc.map((h) => [h.id, h.q, h.dim])));
+    const wc = gc.estComboHits(byN('壁布铺贴整套'), { area: 20, desc: '5米×4米', perim: 18 });
+    ck('PJ', '壁布铺贴整套：找平/腻子/壁布按面积 20㎡（壁布带单价库价）',
+      wc.filter((h) => h.dim === 'area').length === 3
+      && wc.some((h) => h.wid === 'i_wallpaper' && Math.abs(h.q - 20) < 0.01)
+      && wc.some((h) => h.id === 'i_walllevel' && Math.abs(h.q - 20) < 0.01));
+    const dc = gc.estComboHits(byN('党建文化墙整套'), { area: 20, desc: '5米×4米', perim: 18 });
+    ck('PJ', '党建文化墙整套：找平/腻子/乳胶漆/造型墙按 20㎡，PVC 字 12 字、灯带 12 米',
+      dc.filter((h) => h.dim === 'area').length === 4
+      && dc.some((h) => h.id === 'i_culturewall' && Math.abs(h.q - 20) < 0.01)
+      && dc.some((h) => h.id === 'i_pvcword' && h.q === 12 && h.u === '字')
+      && dc.some((h) => h.id === 'i_strip' && h.q === 12 && h.u === '米'));
+    const hc = gc.estComboHits(byN('医院导视整套'), { area: 10, desc: '5米×2米', perim: 14 });
+    ck('PJ', '医院导视整套：索引牌/铝板牌按面积 10㎡，楼层牌 12、门牌 40、吊牌 20、消防 30',
+      hc.filter((h) => h.dim === 'area').length === 2
+      && hc.some((h) => h.id === 'i_indexsign' && Math.abs(h.q - 10) < 0.01)
+      && hc.some((h) => h.id === 'i_alusign' && Math.abs(h.q - 10) < 0.01)
+      && hc.some((h) => h.id === 'i_floorsign' && h.q === 12)
+      && hc.some((h) => h.id === 'i_doorplate' && h.q === 40)
+      && hc.some((h) => h.id === 'i_hangsign' && h.q === 20));
+    const pc = gc.estComboHits(byN('园区导视整套'), { area: 4, desc: '2米×2米', perim: 8 });
+    ck('PJ', '园区导视整套：精神堡垒 1 个、挖坑/浇筑各 8 个、导视牌 8 个、索引牌按面积',
+      pc.some((h) => h.id === 'i_monument' && h.q === 1)
+      && pc.some((h) => h.id === 'i_pitbase' && h.q === 8) && pc.some((h) => h.id === 'i_pitcon' && h.q === 8)
+      && pc.some((h) => h.id === 'i_guide' && h.q === 8)
+      && pc.some((h) => h.id === 'i_indexsign' && Math.abs(h.q - 4) < 0.01));
+    const catRows = [];
+    E.CATALOG.forEach((g) => (g.rows || []).forEach((r) => catRows.push(r)));
+    ck('PJ', '单价库新增 4 行材料（黑底布/绷布、文化墙造型板、索引牌、无缝壁布）',
+      ['mat:tensecloth','mat:culturewall','mat:indexsign','im:wallcloth'].every((id) => catRows.some((r) => r[0] === id && r[2] > 0)));
+    const autoSrc = a.match(/const EST_AUTO_MAT = \{[\s\S]*?\n\};/)[0];
+    const AUTO = new Function(autoSrc + '; return EST_AUTO_MAT;')();
+    const catNames = new Set(catRows.map((r) => r[1]));
+    const autoList = (id) => Array.isArray(AUTO[id]) ? AUTO[id] : (AUTO[id] ? [AUTO[id]] : []);
+    ck('PJ', '自动补料接入桁架绷布/绷布/文化墙造型/索引牌（类目可取价、单位与施工项一致）',
+      ['i_trusscloth','i_tension','i_culturewall','i_indexsign'].every((id) => autoList(id).length > 0
+        && autoList(id).every((m) => catNames.has(m.cat))
+        && autoList(id).every((m) => { const it = item(id); return it && m.u === it.u; })));
+    const m10 = gc.normalizeEstimateConfig({ v: 10, combos: [{ n: '发光字门头整套', ids: ['i_door'], q: { i_door: 9 } }] });
+    const m11 = gc.normalizeEstimateConfig({ v: 11, combos: [{ n: '发光字门头整套', ids: ['i_door'], q: { i_door: 9 } }] });
+    ck('PJ', 'v11 迁移：v10 老配置补 9 套且不动用户改过的，已是 v11 不再补',
+      m10.v === 11 && m10.combos.length === 10 && NEW9.every((n) => m10.combos.some((c) => c.n === n))
+      && m10.combos.find((c) => c.n === '发光字门头整套').q.i_door === 9 && m11.combos.length === 1);
+    ck('PJ', 'v11 迁移白名单含 9 套新方案', a.includes('NEW_IN_V11') && NEW9.every((n) => a.includes('"' + n + '"')));
+    ck('PJ', '说明书 v4.01 写明第 8 批补全与壁布/桁架绷布/文化墙/导视方案',
+      helpP.includes('使用说明书 v4.01') && helpP.includes('第 8 批补全')
+      && helpP.includes('桁架绷布背景整套') && helpP.includes('壁布铺贴整套')
+      && helpP.includes('党建文化墙整套') && helpP.includes('医院导视整套') && helpP.includes('园区导视整套'));
   }
 
   console.log(`\n=== 汇总：${PASS} 通过 / ${FAIL} 失败 ===`);
