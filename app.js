@@ -599,6 +599,14 @@ const perm = {
       (can(CAP.PROJECT_EDIT_OWN) && isProjectBooker(p))
     ))
   ),
+  /* 申请改期（施工人员快捷入口，2026-12-18）：有「修改预约时间」权限者，或被派工到本项目的施工人员，
+     都可发起改期；非总经理提交后不直接生效，转为 rescheduleRequest 等对方确认（双向确认流程）。 */
+  applyReschedule: (p) => {
+    if (isReviewed(p) || isAppointmentLocked(p)) return false;
+    if (perm.editAppointment(p)) return true;
+    const myId = (currentProfile && currentProfile.id) || (currentUser && currentUser.id) || "";
+    return !!(myId && p && Array.isArray(p.assignedWorkerIds) && p.assignedWorkerIds.some((w) => String(w) === String(myId)));
+  },
   // 「修改预约工时」权限点已于 2026-10-18 移除：预约表单已无工时输入，预计总工时按施工时段
   // × 已分配人数自动派生，改预约时间即自动重算，无需单独授权（改预约只认 perm.editAppointment）。
   editHours: (p) => perm.editAppointment(p),
@@ -11926,7 +11934,12 @@ function renderProjects() {
           <div class="card-title__right">
             <div class="card-title__chips">
               ${isRescheduled ? `<span class="badge modified" style="cursor:pointer" title="查看改期信息" onclick="showRescheduleInfo('${esc(p.id)}')">${svgCal(12)} 已改期</span>` : ""}
-              ${pendingReschedule(p) ? `<span class="badge pending" style="cursor:pointer" title="查看改期申请" onclick="showRescheduleRequestModal('${esc(p.id)}')">📅 待确认改期</span>` : ""}
+              ${(() => {
+                const _pr = pendingReschedule(p);
+                if (!_pr) return "";
+                const _mine = canResolveReschedule(p);
+                return `<span class="badge ${_mine ? "overdue" : "pending"}" style="cursor:pointer" title="${_mine ? "点击审批该改期申请（同意/拒绝）" : "改期申请待对方确认，点击查看或撤回"}" onclick="showRescheduleRequestModal('${esc(p.id)}')">📅 ${_mine ? "改期待你审批" : "改期待对方确认"}</span>`;
+              })()}
               ${!p.delayReason ? projectDelayChipHtml(p) : ""}
               ${!p.pauseReason ? projectHistoryChipsHtml(p) : ""}
               ${isForgotWorkFlag ? `<span class="badge overdue" style="cursor:pointer" title="点击查看忘记施工详情" onclick="showOverdueNotStartedInfo('${esc(p.id)}')">🚨 忘记施工</span>` : ""}
@@ -12022,7 +12035,7 @@ function renderProjects() {
               ${bookingRushChipHtml(p)}
               ${rescheduleDirectionChipHtml(p)}
               ${durationLabel}
-              ${canQuickEdit && !isAppointmentLocked(p) ? `<button class="btn small" onclick="quickEditProjectTime('${p.id}')" title="修改施工安排" style="padding:2px 6px;font-size:11px;flex-shrink:0;">✏️ 修改</button>` : ""}
+              ${canQuickEdit && !isAppointmentLocked(p) ? `<button class="btn small" onclick="quickEditProjectTime('${p.id}')" title="修改施工安排" style="padding:2px 6px;font-size:11px;flex-shrink:0;">✏️ 修改</button>` : (perm.applyReschedule(p) ? `<button class="btn small" onclick="quickEditProjectTime('${p.id}')" title="提交改期申请，需对方确认后生效" style="padding:2px 6px;font-size:11px;flex-shrink:0;">📅 申请改期</button>` : "")}
             </div>
           </div>`;
         })()}
@@ -12067,6 +12080,29 @@ function renderProjects() {
 
         <div class="card-actions">
           <button class="btn small primary" onclick="openProjectFromCard('${p.id}')">🔧 施工管理</button>
+          <!-- 施工快捷操作（2026-12-18）：卡片上直接开工/暂停/恢复/完工，按状态 + 权限显示；
+               完工走 updateProjectStatus→openCompleteProjectForm 完工表单，不会直接改状态 -->
+          ${(() => {
+            const btns = [];
+            if (perm.startConstruction(p) && [STATUS.BOOKED, STATUS.DELAYED].includes(p.status)) {
+              btns.push(`<button class="btn small ${isOverdue || isPending ? "danger" : "success"}" onclick="updateProjectStatus('${p.id}', '${STATUS.WORKING}')" title="开始施工">🚀 开工</button>`);
+            }
+            if (perm.pauseConstruction(p) && p.status === STATUS.WORKING) {
+              btns.push(`<button class="btn small warning" onclick="pauseProject('${p.id}')" title="暂停施工">⏸ 暂停</button>`);
+            }
+            if (perm.resumeConstruction(p) && p.status === STATUS.PAUSED) {
+              btns.push(`<button class="btn small primary" onclick="resumeProject('${p.id}')" title="恢复施工">▶ 恢复</button>`);
+            }
+            if (perm.completeConstruction(p) && [STATUS.WORKING, STATUS.PAUSED].includes(p.status)) {
+              btns.push(`<button class="btn small success" onclick="updateProjectStatus('${p.id}', '${STATUS.DONE}')" title="完成安装（弹出完工表单）">✅ 完工</button>`);
+            }
+            const _pr = pendingReschedule(p);
+            if (_pr) {
+              const _mine = canResolveReschedule(p);
+              btns.push(`<button class="btn small ${_mine ? "danger" : ""}" onclick="showRescheduleRequestModal('${p.id}')" title="${_mine ? "同意或拒绝该改期申请" : "查看改期申请"}">📅 ${_mine ? "审批改期" : "查看改期"}</button>`);
+            }
+            return btns.join("");
+          })()}
           <!-- 已完工=待验收：卡片上直连「验收」，点击即打开确认验收弹窗（与详情页同一流程），验收完毕卡片自动隐藏 -->
           ${p.status === STATUS.DONE && !reviewed && perm.acceptProject(p) ? `<button class="btn small success" onclick="updateProjectStatus('${p.id}', '${STATUS.ACCEPTED}')">✅ 验收</button>` : ""}
           ${canEdit ? `<button class="btn small" onclick="editProject('${p.id}')">✏️ 编辑</button>` : ""}
@@ -14628,7 +14664,8 @@ function workerCountOptions(p) {
 function quickEditProjectTimeForm(p = {}) {
   const locked = isAppointmentLocked(p);
   const lockMsg = locked ? appointmentLockReason(p) : "";
-  const apptDisabled = locked || !perm.editAppointment(p);
+  const apptDisabled = locked || !perm.applyReschedule(p);
+  const needApprovalOnly = !apptDisabled && !perm.editAppointment(p); // 施工人员申请改期：提交后转改期申请
   // 与 projectForm 一致：每次打开都重置快捷键应用范围为「各天」
   window._segTargetDay = 0; // 快捷键目标天：0=所有天一起改；打开表单时重置
   const apptDate = p.appointmentTime ? new Date(p.appointmentTime) : null;
@@ -14699,7 +14736,7 @@ function quickEditProjectTimeForm(p = {}) {
         <button class="btn small" onclick="setPTimeRange('full')" ${apptDisabled ? "disabled" : ""} style="background:#dcfce7;color:#16a34a;border-color:#86efac;border-radius:4px;padding:3px 8px;font-size:12px;">${svgCal(13)} 全天</button>
       </div>
     </div>
-    ${apptDisabled ? '<div style="font-size:12px;color:#dc2626;margin:2px 0 6px;">' + (locked ? '🔒 ' + esc(lockMsg) : '⛔ 您没有「修改预约时间」权限，无法修改预约时间') + '</div>' : ""}
+    ${apptDisabled ? '<div style="font-size:12px;color:#dc2626;margin:2px 0 6px;">' + (locked ? '🔒 ' + esc(lockMsg) : '⛔ 您没有「修改预约时间」权限，无法修改预约时间') + '</div>' : (needApprovalOnly ? '<div style="font-size:12px;color:#c2410c;background:#fff7ed;border:1px solid #fed7aa;border-radius:6px;padding:6px 8px;margin:2px 0 6px;">📅 您将提交<b>改期申请</b>：对方确认后才生效，确认前预约时间保持不变。</div>' : "")}
     <div id="pDurationCard" class="dur-card">
       <div class="dur-card__top">
         <span class="dur-card__icon">⏳</span>
@@ -14712,7 +14749,7 @@ function quickEditProjectTimeForm(p = {}) {
     ${!apptDisabled ? `<div class="form-row"><label>改期原因（随申请发给对方确认）</label><input class="input" type="text" id="pRescheduleReason" maxlength="100" placeholder="如：客户要求挪到周五上午" /></div>` : ""}
     <div class="form-actions">
       <button class="btn" onclick="modal.close()">取消</button>
-      <button class="btn primary" onclick="saveQuickEditProjectTime('${p.id || ""}')">保存</button>
+      <button class="btn primary" onclick="saveQuickEditProjectTime('${p.id || ""}')">${needApprovalOnly ? "提交改期申请" : "保存"}</button>
     </div>`;
 }
 
@@ -14723,11 +14760,11 @@ function quickEditProjectTime(id) {
     toast(appointmentLockReason(p));
     return;
   }
-  if (!perm.editAppointment(p)) {
+  if (!perm.applyReschedule(p)) {
     toast("您没有修改预约时间或预约工时的权限");
     return;
   }
-  modal.open("快速修改施工安排", quickEditProjectTimeForm(p));
+  modal.open(perm.editAppointment(p) ? "快速修改施工安排" : "申请改期", quickEditProjectTimeForm(p));
   setTimeout(() => { updateSpanHint(); refreshProjectQuickTimeMin(); refreshSegTargetMark(); updateBookingFeeHint(); }, 100);
 }
 
@@ -14787,8 +14824,8 @@ async function saveQuickEditProjectTime(id) {
     segPayload = [{ date, start: time, end }];
   }
 
-  /* 施工开始时间不能早于当前时间：只能往现在及之后改，不能往前改（仅当允许修改预约时间时校验） */
-  if (perm.editAppointment(p) && fullTime && new Date(fullTime) < new Date()) {
+  /* 施工开始时间不能早于当前时间：只能往现在及之后改，不能往前改（仅当允许修改/申请改期时校验） */
+  if (perm.applyReschedule(p) && fullTime && new Date(fullTime) < new Date()) {
     toast("施工开始时间不能早于当前时间，请选择现在或之后的时间");
     return;
   }
@@ -14807,8 +14844,8 @@ async function saveQuickEditProjectTime(id) {
   };
   if (segPayload) payload.workSegments = segPayload;
 
-  // 权限细化：无「修改预约时间」/「修改预约工时」权限时，强制保持原值（即使表单被绕过也安全）
-  if (!perm.editAppointment(p)) {
+  // 权限细化：既无「修改预约时间」权限、也不是本项目派工人员（可申请改期）时，强制保持原值（即使表单被绕过也安全）
+  if (!perm.applyReschedule(p)) {
     payload.appointmentTime = p.appointmentTime;
     payload.endTime = p.endTime;
     if (segPayload) payload.workSegments = p.workSegments; // 分段决定预约时间，无权限时回退原值
@@ -18382,10 +18419,11 @@ function renderConstruction() {
         </div>`;
       })()}
       ${(p.reworkOf && perm.viewGlobalStats()) ? reworkPaySummaryHtml(p) : ""}
-      ${(canEdit || canReview || (perm.deleteWorkLog(p) && (p.workLogs || []).length > 0) || (reviewed && perm.unreviewProject(p)) || ((reviewed || p.status === STATUS.ACCEPTED) && perm.createRepair()) || ([STATUS.DONE, STATUS.ACCEPTED, STATUS.REVIEWED].includes(p.status) && perm.rework(p))) ? `
+      ${(canEdit || canReview || pendingReschedule(p) || (perm.deleteWorkLog(p) && (p.workLogs || []).length > 0) || (reviewed && perm.unreviewProject(p)) || ((reviewed || p.status === STATUS.ACCEPTED) && perm.createRepair()) || ([STATUS.DONE, STATUS.ACCEPTED, STATUS.REVIEWED].includes(p.status) && perm.rework(p))) ? `
       <div class="action-groups">
         <!-- 状态流转操作 -->
         <div class="action-group">
+          ${pendingReschedule(p) ? (() => { const _rm = canResolveReschedule(p); return `<button class="btn small ${_rm ? "danger" : ""}" onclick="showRescheduleRequestModal('${p.id}')">📅 ${_rm ? "审批改期" : "查看改期申请"}</button>`; })() : ""}
           ${canEdit && p.status === STATUS.BOOKED ? `
           <button class="btn small primary" onclick="updateProjectStatus('${p.id}', '${STATUS.WORKING}')">🚀 开始施工</button>
           ` : ""}
@@ -22305,6 +22343,11 @@ function generateWorkerScheduleDescription(dateStr = null) {
         if (canAdjust) statusActions.push('<button class="btn tiny" onclick="gotoConstruction(\'' + p.id + '\')">👷 人员调整</button>');
         if (perm.delayProject(p)) statusActions.push('<button class="btn tiny warning" onclick="delayProject(\'' + p.id + '\')">⏰ 再次延期</button>');
         if (perm.cancelProject(p)) statusActions.push('<button class="btn tiny danger" onclick="if(confirm(\'确定取消该延期项目？\')){updateProjectStatus(\'' + p.id + '\', \'' + STATUS.CANCELLED + '\')}">✕ 取消</button>');
+      }
+      // 改期待审批（2026-12-18）：有 pending 改期申请时给快捷入口，审批方可直接同意/拒绝
+      if (pendingReschedule(p)) {
+        const _reschMine = canResolveReschedule(p);
+        statusActions.push('<button class="btn tiny ' + (_reschMine ? 'danger' : '') + '" onclick="showRescheduleRequestModal(\'' + p.id + '\')">📅 ' + (_reschMine ? '审批改期' : '查看改期') + '</button>');
       }
       
       const workers = (p.assignedWorkerIds || []).map(wid => {
@@ -35044,9 +35087,9 @@ if ("serviceWorker" in navigator && window.location.protocol !== "file:") {
   }, true);
 
   // 当前前端版本号，由 release.js 按源文件内容自动计算并与 sw.js 的 VERSION 保持同步。
-  const APP_VERSION = "v3f417f29";
+  const APP_VERSION = "v94eafa13";
   // 展示用发布序号（每次内容变化 +1）；只给界面看，缓存/更新判断仍用上面的内容指纹。
-  const BUILD_NO = 127;
+  const BUILD_NO = 128;
   // 暴露给全局（「我的」页版本块 / 关于弹窗 / 版本状态查询使用）
   window.__APP_VERSION__ = APP_VERSION;
   window.__BUILD_NO__ = BUILD_NO;
