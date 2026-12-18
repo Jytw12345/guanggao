@@ -5324,9 +5324,13 @@ const repo = {
       // 注意 id 放在最前：缓存缺失时 getProject(id) 为 undefined，展开后 base 仍须带 id
       // （否则补回缓存的对象 / 云端 row 都会丢 id）
       const base = id ? { id, ...getProject(id), ...project } : { id: uid(), actualHours: 0, ...project };
+      let prevBookingAdj = null;
       if (id) {
         const existing = getProject(id);
-        if (existing) Object.assign(existing, project);
+        if (existing) {
+          prevBookingAdj = existing.bookingAdj;
+          Object.assign(existing, project);
+        }
         else cache.projects.push(base); // 缓存缺失（极端情况）时补回，避免乐观更新丢对象
       } else {
         cache.projects.push({
@@ -5341,6 +5345,12 @@ const repo = {
         });
       }
       const row = projectToRow(base);
+      // 预约结算字段未变化时不随全量更新回写（2026-12-18 修复）：
+      // 前端序列化形态与云端 jsonb 可能存在差异，非工程部/非总经理保存会被数据库敏感字段触发器拦截；
+      // 只有 bookingAdj 真正变化（如总经理改期重判档位）时才写入。
+      if (id && JSON.stringify(prevBookingAdj || null) === JSON.stringify(base.bookingAdj || null)) {
+        delete row.booking_adj;
+      }
       if (!id && currentUser) row.created_by = currentUser.id;
       
       let { error } = id 
@@ -5582,6 +5592,7 @@ const repo = {
 
 function fail(error) {
   console.error("云端操作失败:", error);
+  window.__lastCloudError = (error && (error.message || error.code)) || "";
   let message = "云端操作失败";
   if (error.message) {
     message += "：" + error.message;
@@ -14924,11 +14935,29 @@ async function saveQuickEditProjectTime(id) {
     workerCount: p.workerCount,
   };
 
-  // 乐观更新：repo.saveProject 先同步把新值写入本地缓存再发起云端写入，这里不 await
-  // 云端往返——立即关弹窗 + 重绘 + 提示，后台同步随后执行，避免弹窗卡住数秒。
+  // 保存策略（2026-12-18 修复）：快速改期只写真正变化的字段，不再全量 saveProject。
+  // 全量更新会把 booking_adj 等字段一并回写，可能改变 jsonb 形态/触发数据库敏感字段触发器，
+  // 导致非工程部/非总经理保存时报「保存失败，已恢复为云端数据」。
+  const quickPatch = {};
+  if (payload.rescheduleRequest) {
+    // 改期申请：只挂申请对象，预约时间等一律不动
+    quickPatch.rescheduleRequest = payload.rescheduleRequest;
+  } else {
+    quickPatch.appointmentTime = payload.appointmentTime;
+    quickPatch.originalAppointmentTime = payload.originalAppointmentTime;
+    quickPatch.endTime = payload.endTime;
+    quickPatch.estimatedHours = payload.estimatedHours;
+    quickPatch.workerCount = payload.workerCount;
+    if (payload.workSegments) quickPatch.workSegments = payload.workSegments;
+    if (payload.scheduleHistory) quickPatch.scheduleHistory = payload.scheduleHistory;
+    if (payload.bookingAdj !== undefined) quickPatch.bookingAdj = payload.bookingAdj;
+  }
+  // 乐观更新本地缓存（失败时由 loadAll 回滚）
+  Object.assign(p, quickPatch);
+  window.__lastCloudError = "";
   let savePromise;
   try {
-    savePromise = repo.saveProject(payload, id);
+    savePromise = repo.patchProject(id, quickPatch);
   } catch (e) {
     console.error(e);
     toast("保存失败: " + (e.message || "未知错误"));
@@ -14955,7 +14984,7 @@ async function saveQuickEditProjectTime(id) {
   // loadAll），故判空：失败时补明确提示并回拉真值重绘（乐观数据自动回滚）。
   savePromise.then(async (saved) => {
     if (!saved) {
-      toast("保存失败，已恢复为云端数据");
+      toast("保存失败，已恢复为云端数据" + (window.__lastCloudError ? "：" + window.__lastCloudError : ""));
       try { await repo.loadAll(); } catch (e) { /* 补偿同步失败不阻断 */ }
       renderAll();
       return;
@@ -35093,9 +35122,9 @@ if ("serviceWorker" in navigator && window.location.protocol !== "file:") {
   }, true);
 
   // 当前前端版本号，由 release.js 按源文件内容自动计算并与 sw.js 的 VERSION 保持同步。
-  const APP_VERSION = "v1f951a52";
+  const APP_VERSION = "vfcb2808c";
   // 展示用发布序号（每次内容变化 +1）；只给界面看，缓存/更新判断仍用上面的内容指纹。
-  const BUILD_NO = 129;
+  const BUILD_NO = 130;
   // 暴露给全局（「我的」页版本块 / 关于弹窗 / 版本状态查询使用）
   window.__APP_VERSION__ = APP_VERSION;
   window.__BUILD_NO__ = BUILD_NO;
