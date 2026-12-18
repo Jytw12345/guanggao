@@ -3,10 +3,10 @@
 // - 版本号变化（任意源文件改动后由 release.js 重新计算）→ 浏览器安装新 SW、预缓存新文件，
 //   用户点「立即更新」或下次打开即生效。
 // 推送前运行 `node release.js` 即可自动更新版本号，无需手动改这里的数字。
-const CACHE = "ad-install-v94eafa13";
-const VERSION = "v94eafa13";
+const CACHE = "ad-install-v1f951a52";
+const VERSION = "v1f951a52";
 // 展示用发布序号（v001 起，每次发布 +1）；内部缓存与更新判断仍用上面的内容指纹 VERSION。
-const BUILD_NO = 128;
+const BUILD_NO = 129;
 const COS_CACHE = "ad-install-cos-" + VERSION; // 腾讯云 COS 图片运行时缓存，支持现场离线看图
 
 const ASSETS = [

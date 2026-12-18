@@ -18317,6 +18317,12 @@ function renderConstruction() {
         <div class="proj-hero__head">
           <span class="proj-hero__name">${esc(p.name)}</span>
           <div class="proj-hero__badges">
+            ${(() => {
+              const _pr = pendingReschedule(p);
+              if (!_pr) return "";
+              const _mine = canResolveReschedule(p);
+              return `<span class="badge ${_mine ? "overdue" : "pending"}" style="cursor:pointer" title="${_mine ? "点击审批该改期申请（同意/拒绝）" : "改期申请待对方确认，点击查看或撤回"}" onclick="showRescheduleRequestModal('${esc(p.id)}')">📅 ${_mine ? "改期待你审批" : "改期待对方确认"}</span>`;
+            })()}
             ${!p.delayReason ? projectDelayChipHtml(p) : ""}
             ${!p.pauseReason ? projectHistoryChipsHtml(p) : ""}
             ${isOverdue ? `<span class="badge overdue">🔴 超期</span>` : ""}
@@ -35087,9 +35093,9 @@ if ("serviceWorker" in navigator && window.location.protocol !== "file:") {
   }, true);
 
   // 当前前端版本号，由 release.js 按源文件内容自动计算并与 sw.js 的 VERSION 保持同步。
-  const APP_VERSION = "v94eafa13";
+  const APP_VERSION = "v1f951a52";
   // 展示用发布序号（每次内容变化 +1）；只给界面看，缓存/更新判断仍用上面的内容指纹。
-  const BUILD_NO = 128;
+  const BUILD_NO = 129;
   // 暴露给全局（「我的」页版本块 / 关于弹窗 / 版本状态查询使用）
   window.__APP_VERSION__ = APP_VERSION;
   window.__BUILD_NO__ = BUILD_NO;
