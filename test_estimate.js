@@ -966,8 +966,8 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     return appSrc.slice(i, appSrc.indexOf('</div>', appSrc.indexOf('estOpenHistory()', i)));
   })();
   ck('Z', '智能拆解用主 CTA 类（非普通 btn）', btnRow.includes('class="btn small est-parse-btn"') && btnRow.includes('est-parse-ico'));
-  ck('Z', '次要入口用幽灵样式（无 emoji，不与 CTA 抢注意力）',
-    (btnRow.match(/class="btn small ghost"/g) || []).length === 4 && !/[🧩🕒]/.test(btnRow));
+  ck('Z', '主行次要入口用幽灵样式（无 emoji，不与 CTA 抢注意力）',
+    (btnRow.match(/class="btn small ghost"/g) || []).length === 2 && !/[🧩🕐📐]/.test(btnRow.slice(0, btnRow.indexOf('est-btnmore'))));
   ck('Z', '入口文案都在（智能拆解/分面算料/方案库/常用施工项/历史）',
     ['智能拆解', '分面算料', '方案库', '常用施工项', '历史'].every((k) => btnRow.includes(k)));
   ck('Z', '主 CTA 有渐变 + 阴影 + 内高光', /\.est-btnrow \.est-parse-btn \{[\s\S]*?linear-gradient\(135deg[\s\S]*?box-shadow:[\s\S]*?inset 0 1px 0/.test(cssSrc));
@@ -979,8 +979,8 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     /@media \(max-width: 440px\) \{[\s\S]*?\.est-btnrow \{ display: grid; grid-template-columns: repeat\(3, minmax\(0, 1fr\)\)/.test(cssSrc)
     && /\.est-btnrow \.est-parse-btn \{ grid-column: span 2; \}/.test(cssSrc)
     && !/\.est-btnrow \.est-parse-btn \{ grid-column: 1 \/ -1; \}/.test(cssSrc));
-  ck('Z', '历史按钮仍在按钮组内（随栅格自动落到第 2 行）',
-    /onclick="estOpenHistory\(\)"[^>]*>历史</.test(appSrc));
+  ck('Z', '历史入口仍在按钮组内（收进「更多」下拉）',
+    /onclick="closeAllActionMenus\(\);estOpenHistory\(\)"[^>]*>🕘 历史记录</.test(appSrc));
   ck('Z', '尊重「减少动态效果」偏好', cssSrc.includes('@media (prefers-reduced-motion: reduce)') && cssSrc.includes('.est-parse-ico { animation: none; }'));
   ck('Z', 'toast 浅色卡片不刺眼（白底深字+左侧语义色条，非黑块）',
     /\.toast \{[^}]*color: #1e293b[^}]*background: #fff[^}]*border-left: 4px solid/.test(cssSrc)
@@ -993,7 +993,7 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     return helpSrc.slice(i, helpSrc.indexOf('<div class="section" id="review">', i));
   })();
   ck('AA', '有 #estimate 章节且目录里可跳转', estSec.length > 4000 && /<li><a href="#estimate">施工费测算<\/a><\/li>/.test(helpSrc));
-  ck('AA', '说明书版本号已升到 v4.01', helpSrc.includes("使用说明书 v4.01"));
+  ck('AA', '说明书版本号已升到 v4.05', helpSrc.includes("使用说明书 v4.05"));
   ck('AA', '小节覆盖三步 / 明细 / 门头 / 填入 / 参数 / 反推 / 常见问题',
     ['三步出报价', '施工项清单的三种行', '门头：配方与工艺增项', '一键填入工程金额', '参数与单价（管理员）', '反推工时', '常见问题'].every((k) => estSec.includes(k)));
   ck('AA', '写明「测算不改金额链」与包工包料扣项', estSec.includes('测算不改金额链') && estSec.includes('材料费（测算）'));
@@ -1011,8 +1011,8 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
   // 起因 2026-11-22：说明书在 iframe 里一滚到底、回不去目录/系统；用户又问
   // 「自定义施工项是不是只能显示在自定义区，不能加进内置定额项」。
   console.log('\n=== AB. 帮助页导航 / 施工项存入定额库 ===');
-  ck('AB', '说明书版本升到 v4.01（顶部与页脚一致）',
-    helpSrc.includes("使用说明书 v4.01") && helpSrc.includes("文档版本：v4.01"));
+  ck('AB', '说明书版本升到 v4.05（顶部与页脚一致）',
+    helpSrc.includes("使用说明书 v4.05") && helpSrc.includes("文档版本：v4.05"));
   ck('AB', 'sticky 导航条：章节下拉 / 目录 / 上下节 / 顶部 / 返回系统',
     /\.help-nav \{[^}]*position: sticky/.test(helpSrc)
     && ['id="helpJump"', 'helpGoToc()', 'helpStep(-1)', 'helpStep(1)', 'helpGoTop()', 'helpBack()'].every((k) => helpSrc.includes(k)));
@@ -1931,7 +1931,7 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       !/laborFee|projectAmount|commission|splitCents/.test(aiSrc));
     // ② 前端接线：优化按钮 + 批量建议按钮 + 失败降级 + 不自动写入
     ck('AZ', '工具条有「智能转化」按钮且只在云端可用',
-      appSrc.includes('id="estAiPolishBtn"') && appSrc.includes('onclick="estAiPolish()"')
+      appSrc.includes('id="estAiPolishBtn"') && appSrc.includes('closeAllActionMenus();estAiPolish()')
       && /MODE !== "cloud" \|\| !sb.*本地模式不支持 AI 辅助/.test(appSrc));
     ck('AZ', '优化结果只回填输入框、不自动拆解（清 lastParsedText 锁）',
       /inp\.value = optimized/.test(appSrc) && /_estUI\.lastParsedText = ""/.test(appSrc));
@@ -4216,7 +4216,7 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     ck('CP', '无效面（无尺寸无面积）被过滤，不产出清单', empty == null || empty.multi === false,
       JSON.stringify(empty && empty.multi));
     // ---- app.js 接线（静态）----
-    ck('CP', '测算面板新增「多面门头」入口按钮', appSrc.includes('onclick="estOpenMultiDoor()"'));
+    ck('CP', '测算面板新增「多面门头」入口按钮', appSrc.includes('closeAllActionMenus();estOpenMultiDoor()'));
     ck('CP', '多面录入函数存在且支持逐面/面积两模式',
       appSrc.includes('function estOpenMultiDoor()') && appSrc.includes("doorFacesMode === \"area\"")
       && appSrc.includes('function estMdGenerate()'));
@@ -4831,9 +4831,9 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     // 8) estCubeDims 读输入框最新值（未写回 _estUI 也能取到）
     ck('CP8', 'estCubeDims 优先读输入框 estBoxW/H/D 的最新值',
       /g\("estBoxW"\)/.test(appSrc) && /g\("estBoxH"\)/.test(appSrc) && /getElementById\("estBoxD"\)/.test(appSrc));
-    // 9) 说明书同步：写了按真实比例、版本升到 v4.01
-    ck('CP8', '说明书说明图示按真实长方体比例绘制且版本升 v4.01',
-      helpSrc.includes('真实比例画') && helpSrc.includes('6×2×0.6') && helpSrc.includes('使用说明书 v4.01'));
+    // 9) 说明书同步：写了按真实比例、版本升到 v4.05
+    ck('CP8', '说明书说明图示按真实长方体比例绘制且版本升 v4.05',
+      helpSrc.includes('真实比例画') && helpSrc.includes('6×2×0.6') && helpSrc.includes('使用说明书 v4.05'));
     // 10) 标注带底签胶囊、沿棱外法线外移（不再从画布中心外推、不再压线）
     const cubeFn = appSrc.slice(appSrc.indexOf('function estCubeSvg(yaw, pitch, dims)'), appSrc.indexOf('/* 立体图当前三边'));
     ck('CP8', '棱标注加白底胶囊 rect + 沿棱外法线外移（不压线不叠字）',
@@ -5214,11 +5214,11 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     const chipStd = cardChip(chipObj({ level: 'standard' }));                   // 标准 → 不显示
     ck('BZ', '加急已同意：预约行显示应付 ¥1,100 且口径明确（非增量、非待批）',
       chipUp.includes('¥1,100') && !chipUp.includes('+¥') && !chipUp.includes('is-pending')
-      && chipUp.includes('预约结算') && chipUp.includes('应付施工费')
+      && chipUp.includes('预约结算') && chipUp.includes('实结金额')
       && cardPayable(chipObj({ level: 'rush1', approved: true })).amount === 1100);
-    ck('BZ', '待审批：显示「同意后应付 ¥1,100」+ 待角标（讲清未计入、非¥0）',
+    ck('BZ', '待审批：显示「同意后实结 ¥1,100」+ 待角标（讲清未计入、非¥0）',
       chipPending.includes('¥1,100') && chipPending.includes('<i>待</i>') && chipPending.includes('is-pending')
-      && chipPending.includes('同意后应付') && chipPending.includes('待工程部审批')
+      && chipPending.includes('同意后实结') && chipPending.includes('待工程部审批')
       && cardPayable(chipObj({ level: 'rush1', approved: false })).pending === true);
     ck('BZ', '当天特急：变动后应付 ¥1,200',
       chipSame.includes('¥1,200') && cardPayable(chipObj({ level: 'sameday', approved: true })).amount === 1200);
@@ -5261,8 +5261,8 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       /\.reschedule-info__fee\.is-up \{[^}]*#fef2f2/.test(cssBz)
       && /\.reschedule-info__fee\.is-down \{[^}]*#f0fdf4/.test(cssBz));
     const helpBz = fs.readFileSync(path.join(ROOT, 'help.html'), 'utf8');
-    ck('BZ', '说明书 v4.01 讲清默认+2天/自动判定/卡片显示/改期上浮',
-      helpBz.includes('使用说明书 v4.01') && helpBz.includes('新建预约默认日期为提前2天')
+    ck('BZ', '说明书 v4.05 讲清默认+2天/自动判定/卡片显示/改期上浮',
+      helpBz.includes('使用说明书 v4.05') && helpBz.includes('新建预约默认日期为提前2天')
       && helpBz.includes('自动判为提前1天') && helpBz.includes('卡片费用小标')
       && helpBz.includes('变动后的应付施工费') && helpBz.includes('点一下弹出费用明细')
       && helpBz.includes('改期后的上浮') && helpBz.includes('费用影响'));
@@ -5296,8 +5296,8 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       && /byDept[\s\S]{0,120}isEngineeringDept\(\)/.test(delayFnSrc));
     ck('BZ', '门店店长仍保留改预约时间权限 delayProject（时间改期不受影响）',
       a.includes('onclick="delayProject(') && /perm\.delayProject\(p\)/.test(a));
-    ck('BZ', '说明书 v4.01 讲清工程部=109门店、门店不能单方加急/折扣',
-      helpBz.includes('使用说明书 v4.01') && helpBz.includes('109广告工程部')
+    ck('BZ', '说明书 v4.05 讲清工程部=109门店、门店不能单方加急/折扣',
+      helpBz.includes('使用说明书 v4.05') && helpBz.includes('109广告工程部')
       && helpBz.includes('不能单方给自己加急或打折') && helpBz.includes('该勾选框也只对工程部显示'));
   }
 
@@ -5425,10 +5425,10 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       /async function persistPiecePatch[\s\S]{0,900}保存失败，已恢复原数据[\s\S]{0,250}return false/.test(a));
     ck('PC', '计件输入带原始数量上限并校验多人合计不超工程数量',
       a.includes('max=') && a.includes('超过工程数量'));
-    // 17) 说明书升 v4.01 并讲清按项计件
+    // 17) 说明书升 v4.05 并讲清按项计件
     const helpSrc = fs.readFileSync(path.join(ROOT, 'help.html'), 'utf8');
-    ck('PC', '说明书 v4.01 讲清按项计件（工费全额/逐项认领/同项按数量分/店长复核）',
-      helpSrc.includes('使用说明书 v4.01') && helpSrc.includes('按项计件')
+    ck('PC', '说明书 v4.05 讲清按项计件（工费全额/逐项认领/同项按数量分/店长复核）',
+      helpSrc.includes('使用说明书 v4.05') && helpSrc.includes('按项计件')
       && helpSrc.includes('工钱总盘 = 工费全额') && helpSrc.includes('按各自填的数量占比分该项工钱')
       && helpSrc.includes('新建项目默认就是按项计件') && helpSrc.includes('按出勤工时分配已停用'));
   }
@@ -5696,8 +5696,8 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       css.includes('阶梯协议价（2026-12-18）') && css.includes('.est-tier-chip') && css.includes('.est-tier-editor')
       && css.includes('.est-tier-preview') && css.includes('.est-pb-tag.is-grad'));
     const helpP = fs.readFileSync(path.join(ROOT, 'help.html'), 'utf8');
-    ck('PD', '说明书 v4.01 新增「阶梯价（按量级收费）」「价格表导出 / 导入」章节',
-      helpP.includes('使用说明书 v4.01') && helpP.includes('阶梯价（按量级收费）') && helpP.includes('价格表导出 / 导入')
+    ck('PD', '说明书 v4.05 新增「阶梯价（按量级收费）」「价格表导出 / 导入」章节',
+      helpP.includes('使用说明书 v4.05') && helpP.includes('阶梯价（按量级收费）') && helpP.includes('价格表导出 / 导入')
       && helpP.includes('全量按档') && helpP.includes('分段累进'));
   }
 
@@ -5805,8 +5805,8 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       css.includes('计价体系补全（2026-12-18）') && css.includes('.est-pb-matedit-row') && css.includes('.est-cat-kind--calc')
       && css.includes('.est-cov-card') && css.includes('.est-item-m-inp'));
     const helpP = fs.readFileSync(path.join(ROOT, 'help.html'), 'utf8');
-    ck('PE', '说明书 v4.01 说明三处价格分工 / 多材料绑定 / 覆盖检查',
-      helpP.includes('使用说明书 v4.01') && helpP.includes('三处价格') && helpP.includes('覆盖检查') && helpP.includes('多材料'));
+    ck('PE', '说明书 v4.05 说明三处价格分工 / 多材料绑定 / 覆盖检查',
+      helpP.includes('使用说明书 v4.05') && helpP.includes('三处价格') && helpP.includes('覆盖检查') && helpP.includes('多材料'));
   }
 
   console.log('\n=== PF. 定额库第 4 批补全：室内装修 / 雨棚 / 维修 / 专门拆除 ===');
@@ -5898,8 +5898,8 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       mig.v === 11 && newCombos.every((n) => mig.combos.some((c) => c.n === n))
       && mig.catalog.some((g) => g.cat === '⑫ 墙面基层材料') && mig.catalog.some((g) => g.cat === '⑬ 室内装修材料')
       && mig.catalog.find((g) => g.cat === '① 制作·门头板材').rows.length === 1);
-    ck('PF', '说明书 v4.01 写明 213 项 / 14 大类与第 4 批补全、室内装修材料自动补',
-      helpP.includes('使用说明书 v4.01') && helpP.includes('213 项施工定额（14 大类）')
+    ck('PF', '说明书 v4.05 写明 213 项 / 14 大类与第 4 批补全、室内装修材料自动补',
+      helpP.includes('使用说明书 v4.05') && helpP.includes('213 项施工定额（14 大类）')
       && helpP.includes('定额库第 4 批补全') && helpP.includes('⑬ 室内装修材料') && helpP.includes('店铺室内装修整套'));
     ck('PF', '新增项在计价库/常用项自动出现（不写死列表，样式无需额外改动）',
       a.includes('Estimate.WORK_GROUPS') && css.includes('.est-cat-kind--auto'));
@@ -5961,8 +5961,8 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       JSON.stringify(newAuto.filter((id) => !autoList(id).length)));
     ck('PG', '原有 26 项自动补料不受影响、类目名仍能取价',
       ['i_wallsticker','i_banner','i_uvboard','i_kt','i_softfilm','i_lightcloth','i_lightbar','i_lightbox','i_truss','i_walllevel','i_putty','i_latex','i_drywall','i_canopy','i_wallpaper','i_tile','i_ceiling','i_aluceiling','i_floorlevel','i_glasspartition','i_cabinet','i_skirting','i_cornice','i_artpaint','i_wallpanel','i_safetyfilm'].every((id) => autoList(id).length > 0 && autoList(id).every((m) => catNames.has(m.cat))));
-    ck('PG', '说明书 v4.01 写明第 5 批补全（识别词覆盖 197/213 + 16 项自动补料）',
-      helpP.includes('使用说明书 v4.01') && helpP.includes('定额库第 5 批补全')
+    ck('PG', '说明书 v4.05 写明第 5 批补全（识别词覆盖 197/213 + 16 项自动补料）',
+      helpP.includes('使用说明书 v4.05') && helpP.includes('定额库第 5 批补全')
       && helpP.includes('213 项中的 197 项') && helpP.includes('钢架/灯箱/广告板/桁架/舞台'));
   }
 
@@ -6031,8 +6031,8 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       m9.v === 11 && m9.combos.length === 38 && NEW20.every((n) => m9.combos.some((c) => c.n === n))
       && m9.combos.find((c) => c.n === '发光字门头整套').q.i_door === 9
       && m9b.v === 11 && m9b.combos.length === 18);
-    ck('PH', '说明书 v4.01 写明 63 套与第 6 批方案补全',
-      helpP.includes('使用说明书 v4.01') && helpP.includes('内置 63 套')
+    ck('PH', '说明书 v4.05 写明 63 套与第 6 批方案补全',
+      helpP.includes('使用说明书 v4.05') && helpP.includes('内置 63 套')
       && helpP.includes('方案库第 6 批补全') && helpP.includes('门头翻新整套') && helpP.includes('活动门楼'));
   }
 
@@ -6116,8 +6116,8 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       ['i_foamword','i_carvefilm','i_highpolem','i_wallbill','i_fencead'].every((id) => autoBlock.includes(id + ':')));
     ck('PI', 'v10 迁移白名单含 8 套新方案，按名字补不复活删掉的',
       a.includes('NEW_IN_V10') && NEW8.every((n) => a.includes('"' + n + '"')));
-    ck('PI', '说明书 v4.01 写明第 7 批补全与雕刻字/广告牌方案',
-      helpP.includes('使用说明书 v4.01') && helpP.includes('第 7 批补全')
+    ck('PI', '说明书 v4.05 写明第 7 批补全与雕刻字/广告牌方案',
+      helpP.includes('使用说明书 v4.05') && helpP.includes('第 7 批补全')
       && helpP.includes('高炮广告牌') && helpP.includes('PVC雕刻字整套') && helpP.includes('围挡广告牌整套'));
   }
 
@@ -6222,10 +6222,193 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       m10.v === 11 && m10.combos.length === 10 && NEW9.every((n) => m10.combos.some((c) => c.n === n))
       && m10.combos.find((c) => c.n === '发光字门头整套').q.i_door === 9 && m11.combos.length === 1);
     ck('PJ', 'v11 迁移白名单含 9 套新方案', a.includes('NEW_IN_V11') && NEW9.every((n) => a.includes('"' + n + '"')));
-    ck('PJ', '说明书 v4.01 写明第 8 批补全与壁布/桁架绷布/文化墙/导视方案',
-      helpP.includes('使用说明书 v4.01') && helpP.includes('第 8 批补全')
+    ck('PJ', '说明书 v4.05 写明第 8 批补全与壁布/桁架绷布/文化墙/导视方案',
+      helpP.includes('使用说明书 v4.05') && helpP.includes('第 8 批补全')
       && helpP.includes('桁架绷布背景整套') && helpP.includes('壁布铺贴整套')
       && helpP.includes('党建文化墙整套') && helpP.includes('医院导视整套') && helpP.includes('园区导视整套'));
+  }
+
+  // PK：快速改期保存失败修复（2026-12-18）
+  {
+    const a2 = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+    ck('PK', '快速改期改用 patchProject 只写变化字段（申请模式仅挂 rescheduleRequest）',
+      a2.includes('const quickPatch = {};') && a2.includes('quickPatch.rescheduleRequest = payload.rescheduleRequest;')
+      && a2.includes('savePromise = repo.patchProject(id, quickPatch);')
+      && !/savePromise = repo\.saveProject\(payload, id\);/.test(a2.slice(a2.indexOf('async function saveQuickEditProjectTime'), a2.indexOf('async function saveProject(id)'))));
+    ck('PK', '全量 saveProject 在 booking_adj 未变化时剔除该列，避免敏感字段触发器拦截',
+      a2.includes('prevBookingAdj = existing.bookingAdj;') && a2.includes('delete row.booking_adj;'));
+    ck('PK', '保存失败提示带出云端具体错误原因',
+      a2.includes('window.__lastCloudError = (error && (error.message || error.code)) || "";')
+      && a2.includes('保存失败，已恢复为云端数据" + (window.__lastCloudError ? "：" + window.__lastCloudError : "")'));
+    ck('PK', '今天已过时段被顺延开始时间时，结束时间同步保持原时长（不再误成次日跨天）',
+      a2.includes('window._quickOrigDurMins') && a2.includes('window._quickAutoBumped = true;')
+      && a2.includes('endEl.value <= startEl.value') && a2.includes('const total = (sh * 60 + sm + durMins) % (24 * 60);'));
+    ck('PK', '改期到未来日期时恢复原预约时间段（保持原时长不变）',
+      a2.includes('} else if (window._quickAutoBumped) {')
+      && a2.includes('if (window._quickOrigStart) timeEl.value = window._quickOrigStart;')
+      && a2.includes('if (window._quickOrigEnd) endEl.value = window._quickOrigEnd;'));
+  }
+
+  // PL：测算器「更方便测算 + 手动选择」三项改造（2026-12-19）
+  {
+    const a2 = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+    const css = fs.readFileSync(path.join(ROOT, 'styles.css'), 'utf8');
+    // 按钮精简：智能拆解/常用施工项/方案库三个主入口 + 更多下拉收纳智能转化/分面算料/历史
+    ck('PL', '顶部按钮精简为三主入口 + 更多下拉（智能转化/分面算料/历史收起）',
+      a2.includes('class="action-more est-btnmore"') && a2.includes('est-btnmore-btn')
+      && a2.includes('closeAllActionMenus();estAiPolish()') && a2.includes('closeAllActionMenus();estOpenMultiDoor()')
+      && a2.includes('closeAllActionMenus();estOpenHistory()'));
+    // 点选时直接填数量：数量框提到顶部，estPickAdd 读取它
+    ck('PL', '每项数量框提到抽屉顶部，点选 chip 读取该数量',
+      a2.includes('class="est-pick-qtybar"') && a2.includes('id="estPickQty"')
+      && a2.includes('const box = document.getElementById("estPickQty");')
+      && a2.includes('const n = Number(qty) || Number(box && box.value) || 1;'));
+    // 最近常用置顶
+    ck('PL', '最近常用：本地存储 12 项 + 置顶分组 + 搜索时隐藏避免重复累加',
+      a2.includes('const EST_RECENT_KEY = "estimate_recent_picks";')
+      && a2.includes('function estRecordRecentPick(id)')
+      && a2.includes('function estPickChipHtml(it, storeId)')
+      && a2.includes('estRecordRecentPick(it.id)')
+      && a2.includes('id="estRecentWrap"')
+      && a2.includes('if (recent) recent.style.display = q ? "none" : "";'));
+    ck('PL', '估算器新样式齐备（数量条/最近常用/更多下拉向下弹）',
+      css.includes('.est-pick-qtybar') && css.includes('.est-recent-wrap')
+      && css.includes('.est-btnrow .est-btnmore .action-more-menu'));
+  }
+
+  // QM：施工组织建议考虑工序最低配合人数（2026-12-19）
+  {
+    const a2 = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+    const es = fs.readFileSync(path.join(ROOT, 'estimate.js'), 'utf8');
+    ck('QM', '定额内核有 CREW_MIN 最低人数映射表（门头/吊装/高空等）',
+      /const CREW_MIN = \{/.test(es) && /i_door:\s*2/.test(es) && /i_highpole:\s*3/.test(es) && /i_basket:\s*2/.test(es));
+    ck('QM', 'calcCrew 接收工序最低人数并取 max（最终人数=工时推算 vs 工序要求的较大者）',
+      /function calcCrew\(H, target, p, minReq\)/.test(es)
+      && es.includes('people = Math.max(people, reqPeople);') && es.includes('boosted: people > byHours'));
+    const cfg = E.defaultConfig();
+    const ctx = { params: cfg.params, height: 'low', wall: 'flat' };
+    const rLight = E.calculate([{ type: 'lib', id: 'i_door', n: '门头', u: '㎡', q: 1 },
+      { type: 'lib', id: 'i_pvcword', n: 'PVC字', u: '字', q: 5 }], ctx);
+    ck('QM', '截图场景（门头1㎡+大字5字，5.2h）建议 2 人且带出配合原因',
+      rLight.crew.people === 2 && rLight.crew.boosted === true && rLight.crew.byHours === 1
+      && (rLight.crew.reasons || []).some((x) => x.n === '门头/招牌整体安装' && x.min === 2),
+      JSON.stringify(rLight.crew));
+    const rSolo = E.calculate([{ type: 'lib', id: 'i_measure', n: '测量', u: '处', q: 2 }], ctx);
+    ck('QM', '纯 1 人活（测量）仍建议 1 人、无配合提示', rSolo.crew.solo === true && rSolo.crew.people === 1 && rSolo.crew.reasons.length === 0);
+    const rHeavy = E.calculate([{ type: 'lib', id: 'i_highpole', n: '高炮', u: '座', q: 1 }], ctx);
+    ck('QM', '高炮(3人约束)工时推算已超3人时取工时人数、仍标注配合原因',
+      rHeavy.crew.people >= 3 && rHeavy.crew.reasons.length > 0);
+    ck('QM', '前端结果面板渲染配合说明 + 文本摘要同步带出',
+      a2.includes('class="est-crew-why"') && a2.includes('r.crew.boosted')
+      && es.includes('含需配合工序：'));
+  }
+
+  // QN：清单工时系数挪到名称旁做徽标入口，数量行不再有第二个数字框（2026-12-19 方案A）
+  {
+    const css = fs.readFileSync(path.join(ROOT, 'styles.css'), 'utf8');
+    ck('QN', '数量行不再有系数数字框（无 data-est-hm / est-work-hm 输入）',
+      !appSrc.includes('data-est-hm=') && !appSrc.includes('class="est-work-hm')
+      && !appSrc.includes('est-work-hm-label'));
+    ck('QN', '系数改成名称旁徽标：默认淡「系数」入口、改过橙色「×N」',
+      appSrc.includes('class="est-hm-badge${hmSet ? " is-set" : ""}"')
+      && appSrc.includes('${hmSet ? "×" + w.hm : "系数"}')
+      && appSrc.includes('const hmSet = !!(w.hm && w.hm !== 1);'));
+    ck('QN', '徽标点开就地编辑（回车/确定提交、Esc 取消）并复用 estWorkHmChange',
+      appSrc.includes('function estWorkHmEdit(i, btn)')
+      && appSrc.includes('class="est-hm-input"') && appSrc.includes('class="est-hm-ok"')
+      && appSrc.includes('ev.key === "Escape"') && appSrc.includes('renderEstimateWorkList();'));
+    ck('QN', '系数徽标样式：默认虚线淡色、改过橙色实线加粗，编辑条独立样式',
+      /\.est-hm-badge \{[^}]*border: 1px dashed/.test(css)
+      && /\.est-hm-badge\.is-set \{[^}]*font-weight: 700/.test(css)
+      && css.includes('.est-hm-edit {') && css.includes('.est-hm-input {'));
+  }
+
+  // QO：工程金额按施工量自动带出 + 手填保护 + 引导（2026-12-19）
+  {
+    ck('QO', '金额框 oninput 改为手改标记（手填价不再被测算覆盖）',
+      appSrc.includes('oninput="onAmountManualEdit()"')
+      && /function onAmountManualEdit\(\)[\s\S]{0,120}window\._wcAmountManual = true/.test(appSrc));
+    ck('QO', '自动填入函数：无权限/手填价/无金额均不写，递归守卫齐全',
+      appSrc.includes('function wcAutoFillAmount()')
+      && appSrc.includes('if (window._wcAutoFilling) return false;')
+      && appSrc.includes('if (!inp || inp.disabled) return false;')
+      && (appSrc.match(/if \(window\._wcAmountManual\) return false;/g) || []).length >= 1
+      && appSrc.includes('if (!(amt > 0)) return false;'));
+    ck('QO', '自动填入复用 wcAmountPlan 口径并联动材料扣项/重算工费',
+      /function wcAutoFillAmount\(\)[\s\S]{0,900}const plan = wcAmountPlan\("wcForm"\)/.test(appSrc)
+      && appSrc.includes('if (plan.kind === "est" && plan.isMat && plan.mat > 0) wcWriteMaterialDeduction(plan.mat);')
+      && appSrc.includes('onContractTypeChange();'));
+    ck('QO', '新建默认自动、已有金额默认手动（保护议价/成交价）',
+      appSrc.includes('window._wcAmountManual = !!(p && p.id && (Number(p.projectAmount) > 0));'));
+    ck('QO', '来源引导三态（自动绿/手动灰含恢复自动/无测算黄/无权限淡）+ 恢复自动入口',
+      appSrc.includes('function renderAmountSourceHint()')
+      && appSrc.includes('function resumeAutoAmount()')
+      && appSrc.includes('p-amount-source-hint is-auto') && appSrc.includes('p-amount-source-hint is-manual')
+      && appSrc.includes('p-amount-source-hint is-empty') && appSrc.includes('p-amount-source-hint is-locked')
+      && appSrc.includes('onclick="resumeAutoAmount()"'));
+    ck('QO', '汇总条刷新/表单打开均触发自动带出 + 引导刷新',
+      /if \(scope === "wcForm"\) \{\s*wcAutoFillAmount\(\);\s*renderAmountSourceHint\(\);\s*\}/.test(appSrc)
+      && appSrc.includes('ggAutoGrowProjectTextareas(); wcAutoFillAmount(); renderAmountSourceHint();'));
+    ck('QO', '测算回填提示改为自动带出 + 手填价提示恢复自动',
+      appSrc.includes('工程金额已按施工量自动带出')
+      && appSrc.includes('当前为手动金额，点来源提示里的「恢复自动」可按测算带出'));
+    ck('QO', '保存校验引导先测算（不再只提示手填）',
+      appSrc.includes('请先做施工费测算（金额按施工量自动带出），或手动填写工程金额'));
+    ck('QO', '引导样式：自动绿/手动灰/无测算黄/无权限淡 + 恢复自动胶囊',
+      (() => { const css = fs.readFileSync(path.join(ROOT, 'styles.css'), 'utf8');
+        return css.includes('.p-amount-source-hint.is-auto') && css.includes('.p-amount-source-hint.is-manual')
+          && css.includes('.p-amount-source-hint.is-empty') && css.includes('.p-amount-source-hint.is-locked')
+          && css.includes('.p-amount-resume'); })());
+  }
+
+  // QR：预约费用明细说明去掉「工人工资」字样（2026-12-19，用户口径：别写关于工人工资的）
+  {
+    const helpSrc = fs.readFileSync(path.join(ROOT, 'help.html'), 'utf8');
+    ck('QR', '预约费用明细弹窗说明改为「门店与工程部对账用」，无工人工资字样',
+      appSrc.includes('label: "说明", value: "独立记账 · 不进工程金额 · 门店与工程部对账用"')
+      && !appSrc.includes('value: "独立记账 · 不进工程金额 · 不影响工人工资"'));
+    ck('QR', '卡片费用标/详情页/保存 toast 的用户可见文案均无「工人工资」',
+      !appSrc.includes('尚未计入工程金额与工人工资')
+      && !appSrc.includes('独立记账 · 不影响工人工资分成')
+      && !appSrc.includes('预约结算已保存（独立记账，不影响工人工资）'));
+    ck('QR', '说明书预约结算两处「工人工资」改为「分成池」',
+      !/不进工人工资分成池|不进工人工资<\/strong>/.test(helpSrc)
+      && helpSrc.includes('不进工程金额、不进分成池'));
+    ck('QR', '老项目卡片不再显示分成池/包活金额标签（仅隐藏，金额口径不变）',
+      !appSrc.includes('<i>包活金额</i><b>¥${pool.toFixed(0)}</b>')
+      && !appSrc.includes('<i>分成池</i><b>¥${pool.toFixed(0)}</b>')
+      && appSrc.includes('心里知道就行'));
+    ck('QR', '按项计件项目卡片标签保留（待认领/金额）',
+      appSrc.includes('<i>按项计件</i><b>待认领</b>')
+      && appSrc.includes('<i>按项计件</i><b>¥${total.toFixed(0)}</b>'));
+    ck('QR', '卡片前边「工程金额」改「预约金额」、后边预约结算行改「实结金额」（数值口径不变）',
+      (appSrc.match(/<i>预约金额<\/i><b>¥\$\{_a\.toFixed\(0\)\}<\/b>/g) || []).length === 2
+      && !appSrc.includes('<i>工程金额</i><b>¥${_a.toFixed(0)}</b>')
+      && appSrc.includes('amtLabel = "实结金额"') && appSrc.includes('amtLabel = "同意后实结"'));
+    // 2026-12-19：改金额弹窗去掉「工人分成池」字样与工费÷2展示块（后台分成计算/数据不动）
+    const qcFn = appSrc.slice(appSrc.indexOf('function onQuickContractChange()'), appSrc.indexOf('/* 解锁预约金额'));
+    ck('QR', '改金额弹窗金额计算块移除「工人分成池」字样与工费÷2展示',
+      !qcFn.includes('<div class="qc-calc__label">工人分成池</div>')
+      && !qcFn.includes('qc-calc__cell--pool')
+      && !qcFn.includes('title="工费 ÷ 2"')
+      && qcFn.includes('工费全额按认领的施工项分配'));
+    ck('QR', '改金额弹窗预览/提示文案无「分成池/分成」用户可见字样',
+      !qcFn.includes('当前人员分成') && !qcFn.includes('分成变化预览')
+      && !qcFn.includes('暂无可展示的分成') && !qcFn.includes('按新分成池'));
+    // 2026-12-19：详情页/完工弹窗金额链与面板标题去「工人分成池/包活分成」字样（后台计算/数据不动）
+    ck('QR', '详情页/完工弹窗金额链标签改「可分配工费」',
+      (appSrc.match(/<i>可分配工费<\/i><b>¥\$\{pool\.toFixed\(2\)\}<\/b>/g) || []).length === 3
+      && (appSrc.match(/<div class="k">可分配工费<\/div>/g) || []).length === 2
+      && !appSrc.includes('<i>工人分成池</i><b>¥${pool.toFixed(2)}</b>'));
+    ck('QR', '分成面板标题「包活分成」改「施工费分配」，保存按钮改「保存分配」',
+      !appSrc.includes('💰 包活分成</h3>')
+      && (appSrc.match(/💰 施工费分配<\/h3>/g) || []).length === 6
+      && !appSrc.includes('>💾 保存分成</button>'));
+    ck('QR', '多天面板/完工提示无「当天池/人员分成/不计工资」可见字样',
+      !appSrc.includes('<i>当天池</i>') && !appSrc.includes('>当天池 <b>')
+      && !appSrc.includes('title="左右拖动调整两侧人员分成"')
+      && !appSrc.includes('跨天施工按天分池')
+      && !appSrc.includes('工时自动考勤 · 不计工资'));
   }
 
   console.log(`\n=== 汇总：${PASS} 通过 / ${FAIL} 失败 ===`);

@@ -505,6 +505,38 @@ const WORK_ITEMS = WORK_GROUPS.flatMap(grp=>grp.rows.map(a=>({
   tr:a[6]||'az', m:a[7]||'', g:grp.g
 })));
 
+/* 工序最低配合人数（2026-12-19）：施工组织建议不能只按总工时÷天数推人数——
+   很多活物理上必须两人以上配合（扶梯/递料/吊装指挥/高空监护/立架配重），
+   1 人干即使工时不长也不现实。这里按定额 id 标注「至少需要几人」，
+   只有清单里确实含该项时才生效；最终建议人数 = max(工时推算人数, 清单各项最低人数)。
+   口径：2=常规需搭档（门头/大字/立架/高空/钢架/玻璃/围挡/挖坑栽柱等）；
+         3=重吊装/大型结构（高炮/精神堡垒/楼顶大字/吊车配合/脚手架大面积等）。
+   注意：只影响「施工组织建议」文案，不改工时、单价、金额链（这些是纯人工口径的参考）。 */
+const CREW_MIN = {
+  // 门头 / 招牌 / 字：整体安装、大字、灯箱、玻璃幕墙字都要人扶/递料/接线配合
+  i_door:2, i_fascia:2, i_led:2, i_ledz:2, i_suction:2, i_hole:2, i_lightbox:2,
+  i_pvcword:2, i_foamword:2, i_roofbig:3, i_canopy:2,
+  // 广告板 / 灯箱 / 标识：成品挂装、吸塑灯箱、墙面大牌、落地牌、指示牌
+  i_board:2, i_lb:2, i_suctionlb:2, i_softfilm:2, i_alusign:2, i_guide:2,
+  i_highpole:3, i_highpolem:3, i_floorbill:2, i_wallbill:2,
+  // 钢结构 / 基层：焊接组对、立柱、挖坑栽柱、围挡、脚手架都要人扶
+  i_steel:2, i_roofsteel:3, i_backframe:2, i_postbase:2, i_pitbase:2,
+  i_pitmach:2, i_pitvol:2, i_pitmachvol:2, i_pitcon:2, i_fence:2,
+  // 高空 / 特殊作业：吊篮/高空车/蜘蛛人/幕墙/吊车/叉车/高空拆焊——法定或安全上需监护配合
+  i_glass:2, i_basket:2, i_aerial:2, i_spider:3, i_roof:2, i_walldril:2,
+  i_safety:2, i_crane:3, i_forklift:2, i_highremove:3, i_highweld:3, i_lifeline:2,
+  // 会场 / 活动：桁架立架配重、舞台、LED 屏、背景墙、灯具架设、会场布线需配合
+  i_truss:2, i_trusscloth:2, i_tension:2, i_trussrm:2, i_stage:2, i_stagerm:2,
+  i_bgt:2, i_signwall:2, i_flag:2, i_ledscreen:2, i_lamp:2, i_audio:2,
+  i_projector:2, i_venueline:2, i_venueout:2, i_monument:3, i_guidesys:2,
+  // 拆除 / 清运：整箱落地、钢架拆除、高空拆除等大件需两人
+  i_lbremove:2, i_steelremove:2, i_boardremove:2,
+  // 室内装修：柜体、玻璃隔断、吊顶大件、石材干挂需配合
+  i_cabinet:2, i_glasspartition:2, i_aluclad:2, i_stone:2, i_ceiling:2, i_drywall:2,
+  // 脚手架搭拆
+  i_scaffold:2, i_mobilescaffold:2, i_safepassage:2
+};
+
 /* 可校准参数：工种工时单价 + 高度/墙面系数 + 设备费
    工种单价口径（三四线 2026，8 小时/天）：普工 260–300/天→36；安装技工 350–420/天→48；
    焊工 450–520/天→60；电工 400–480/天→55；高空持证 550–650/天→75；架子工 450–520/天→60；
@@ -2681,24 +2713,32 @@ const EXTRA_MIN_DEPTH = 0.1;
   }
 
   // ============ 施工组织建议（只建议，不改金额） ============
-  function calcCrew(H, target, p) {
+  // minReq：清单里工序要求的最低配合人数 {people, reasons:[{n,min}]}（见 CREW_MIN）。
+  // 2026-12-19：原来只按总工时÷目标天数推人数，门头/大字/吊装这类活明明要两人配合却算出 1 人。
+  // 现在最终人数 = max(工时推算, 工序最低人数)，工期按实际人数重算，并把"因为哪几项要几个人"带出来。
+  function calcCrew(H, target, p, minReq) {
     if (!H || H <= 0) return null;
     const dh = (p.dayHours > 0 ? p.dayHours : 8);
     const isAuto = (target === 'auto');
     const T = isAuto ? 1.5 : (parseFloat(target) || 1);
     const perDay = H / T;
     const level = H <= 2 ? '零星小活' : H <= 8 ? '轻活' : H <= 19 ? '一般活' : H <= 38 ? '较复杂' : H <= 70 ? '复杂活' : '大工程';
-    if (H <= 2) {
-      const planDays = Math.round(H / dh * 10) / 10;
-      return { people: 1, perDay, otHrs: 0, planDays, dh, target, crewCap: dh, level, solo: true };
-    }
+    const reqPeople = Math.max(1, Number(minReq && minReq.people) || 1);
+    const reasons = (minReq && Array.isArray(minReq.reasons)) ? minReq.reasons : [];
     let people = Math.max(1, Math.ceil(perDay / dh - 1e-9));
+    let byHours = people; // 工时推算的人数（用于提示"因工序需加到 N 人"）
+    people = Math.max(people, reqPeople);
     if (people > 30) people = 30;
     const crewCap = people * dh;
     const planDays = Math.round(H / crewCap * 10) / 10;
     let otHrs = 0;
     if (!isAuto && H > dh * T) otHrs = Math.round(Math.max(0, (H - dh * T) / T) * 10) / 10;
-    return { people, perDay, otHrs, planDays, dh, target, crewCap, level };
+    // 只有清单里没有工序最低人数约束、且工时推算也是 1 人时，才判"1 人即可"
+    const solo = people === 1 && reasons.length === 0;
+    return { people, perDay, otHrs, planDays, dh, target, crewCap, level, solo,
+      byHours, minPeople: reqPeople, reasons,
+      // 因为工序配合而比工时推算多要人（前端据此给一句解释）
+      boosted: people > byHours && reasons.length > 0 };
   }
 
   // ============ 核心：测算一张清单（纯函数，无 DOM） ============
@@ -2715,9 +2755,24 @@ const EXTRA_MIN_DEPTH = 0.1;
       else { totalHours += r.hours; labor += r.fee; }
       rows.push(r);
     });
+    // 工序最低配合人数（2026-12-19）：扫描清单，取含工序要求的最高最低人数；
+    // 只统计有工程量的施工项（材料行不参与）。同一最低人数只记一个代表项，避免文案冗长。
+    const crewMinReq = (() => {
+      let mp = 1; const byP = {};
+      rows.forEach((r) => {
+        if (!r || r.isMat || !r.it || !r.it.id) return;
+        const need = CREW_MIN[r.it.id] || 1;
+        if (need <= 1) return;
+        if (!byP[need]) byP[need] = r.n || r.it.n;
+        if (need > mp) mp = need;
+      });
+      const reasons = Object.keys(byP).map((k) => ({ n: byP[k], min: Number(k) }))
+        .sort((a, b) => b.min - a.min);
+      return { people: mp, reasons };
+    })();
     // 施工组织建议先算：设备天数要跟着建议工期走（2026-11-22 修：此前固定 1 天，
     // 中空项目按建议干 3 天也只算 1 天吊篮）。
-    const crew = calcCrew(totalHours, p.crewTarget || 'auto', p);
+    const crew = calcCrew(totalHours, p.crewTarget || 'auto', p, crewMinReq);
     // 设备天数：equipAuto=1 时取建议工期向上取整（至少 1 天）；否则用配置的固定天数。
     const autoEquipDays = !!Number(p.equipAuto) && crew && crew.planDays > 0;
     // 本单设备天数覆盖（ctx.equipDays>0 时优先，测算器「施工条件」可填；0/空=沿用自动或配置）
@@ -2803,7 +2858,13 @@ const EXTRA_MIN_DEPTH = 0.1;
     if (r.matFee > 0) L.push('材料费：' + money(r.matFee));
     if (r.auxFee > 0) L.push('辅材费：' + money(r.auxFee) + '（材料 ' + r.auxRatio + '%）');
     if (r.matTotal > 0 || r.auxFee > 0) L.push('总计：' + money(r.grand));
-    if (r.crew) L.push('施工组织建议：' + (r.crew.solo ? '1 人即可' : '建议 ' + r.crew.people + ' 人，约 ' + r.crew.planDays + ' 天'));
+    if (r.crew) {
+      let cs = r.crew.solo ? '1 人即可' : '建议 ' + r.crew.people + ' 人，约 ' + r.crew.planDays + ' 天';
+      if (r.crew.reasons && r.crew.reasons.length) {
+        cs += '（含需配合工序：' + r.crew.reasons.map((x) => x.n + ' 需' + x.min + '人').join('、') + '）';
+      }
+      L.push('施工组织建议：' + cs);
+    }
     if (r.compare) {
       const baseName = r.compare.baseLabel === 'construction' ? '测算施工费' : '测算合计';
       L.push('工程部报价 ' + money(r.compare.quote) + '：' + (r.compare.over

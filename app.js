@@ -1876,10 +1876,24 @@ function refreshProjectQuickTimeMin() {
   const todayStr = dateKey(new Date());
   const isToday = dateEl.value === todayStr;
   const startEl = document.getElementById("pTime");
+  const beforeStart = startEl ? startEl.value : "";
   const startTime = startEl ? startEl.value : "08:00";
 
   const pTimeMin = isToday ? currentRoundedUpTime() : null;
   disablePastTimeOptions(startEl, pTimeMin);
+  // 开始时间因「今天早于现在的时段被禁用」被自动顺延时（2026-12-18 修复）：
+  // 结束时间同步顺延并保持原时长，避免结束时间小于开始时间被误判成次日跨天
+  // （例：08:00~10:00 被顺延成 15:50~次日10:00，时长暴涨到 18h+）。
+  if (startEl && beforeStart && startEl.value !== beforeStart) {
+    window._quickAutoBumped = true;
+    const endEl = document.getElementById("pEnd");
+    if (endEl && !window._quickOrigOvernight && endEl.value <= startEl.value) {
+      const durMins = Math.max(30, Number(window._quickOrigDurMins) || 120);
+      const [sh, sm] = startEl.value.split(":").map(Number);
+      const total = (sh * 60 + sm + durMins) % (24 * 60);
+      endEl.value = `${String(Math.floor(total / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
+    }
+  }
 
   /* 结束时间不强制 ≥ 开始：结束 ≤ 开始 视为次日凌晨（夜间跨天施工）。故结束时间最小可选值放开。 */
   const pEndMin = null;
@@ -1903,6 +1917,7 @@ function refreshProjectQuickTimeMin() {
 
 /* 开始时间变化时：同步刷新结束时间的最小可选值 */
 function onStartTimeChange() {
+  window._quickAutoBumped = false;
   refreshProjectQuickTimeMin();
   updateSpanHint();
 }
@@ -1944,6 +1959,12 @@ function onDateChange() {
     
     timeEl.value = startTime;
     endEl.value = endTime;
+    window._quickAutoBumped = false;
+  } else if (window._quickAutoBumped) {
+    // 之前因「今天已过时段」被自动顺延：改到未来日期时恢复原预约时间段，保持原时长不变
+    if (window._quickOrigStart) timeEl.value = window._quickOrigStart;
+    if (window._quickOrigEnd) endEl.value = window._quickOrigEnd;
+    window._quickAutoBumped = false;
   }
   
   refreshProjectQuickTimeMin();
@@ -2831,14 +2852,14 @@ function bookingCardChip(p) {
   const adj = bookingAdjNormalize((p && p.bookingAdj) || {});
   const status = bookingApprovalStatus(adj, adj.level);
   let state, amtLabel;
-  if (d.pending) { state = "待工程部审批"; amtLabel = "同意后应付"; }
-  else if (adj.waived) { state = "爽约免单"; amtLabel = "应付施工费"; }
-  else if (status === "rejected") { state = "加急已被拒绝"; amtLabel = "应付施工费"; }
-  else if (d.r.delayFee || d.r.onsiteFee) { state = "已生效"; amtLabel = "应付施工费"; }
-  else { state = "已生效"; amtLabel = "应付施工费"; }
+  if (d.pending) { state = "待工程部审批"; amtLabel = "同意后实结"; }
+  else if (adj.waived) { state = "爽约免单"; amtLabel = "实结金额"; }
+  else if (status === "rejected") { state = "加急已被拒绝"; amtLabel = "实结金额"; }
+  else if (d.r.delayFee || d.r.onsiteFee) { state = "已生效"; amtLabel = "实结金额"; }
+  else { state = "已生效"; amtLabel = "实结金额"; }
   const tip = d.pending
-    ? "加急待工程部审批，尚未计入工程金额与工人工资；这里显示的是同意后门店应付工程部的施工费，点开看明细"
-    : "预约结算后门店应付工程部的施工费（独立记账，不影响工人工资），点开看明细";
+    ? "加急待工程部审批，尚未计入；这里显示的是同意后门店应付工程部的施工费，点开看明细"
+    : "预约结算后门店应付工程部的施工费（独立记账，不进工程金额），点开看明细";
   return `<div class="card-booking-amt${pend}" onclick="showBookingFeeDetail('${esc(p.id || "")}',event)" title="${tip}">
     <span class="card-booking-amt__label">📅 预约结算 · ${state}</span>
     <span class="card-booking-amt__val">${amtLabel} <b>${yuan(d.amount)}</b>${d.pending ? "<i>待</i>" : ""}<em>明细 ›</em></span>
@@ -2864,7 +2885,7 @@ function showBookingFeeDetail(id, ev) {
     });
   }
   items.push({ label: d.pending ? "工程部同意后应付" : "应付施工费（门店 → 工程部）", value: yuan(d.amount), variant: "highlight" });
-  items.push({ label: "说明", value: "独立记账 · 不进工程金额 · 不影响工人工资", icon: "ℹ️" });
+  items.push({ label: "说明", value: "独立记账 · 不进工程金额 · 门店与工程部对账用", icon: "ℹ️" });
   showKVModal("预约费用明细", items);
 }
 
@@ -2926,7 +2947,7 @@ function bookingSettleBlockHtml(p) {
       : r.onsiteFee ? `<span style="padding:1px 7px;border-radius:4px;font-size:11px;background:#ede9fe;color:#6d28d9;">到场 ${adj.onsiteHours}h</span>` : "";
     body = `
       <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:6px;">${badge}
-        <span style="font-size:11px;color:var(--muted);">独立记账 · 不影响工人工资分成</span></div>
+        <span style="font-size:11px;color:var(--muted);">独立记账 · 不进工程金额</span></div>
       <div style="font-size:12px;line-height:1.7;">
         ${r.lines.map((l) => `<div style="display:flex;justify-content:space-between;gap:8px;">
           <span style="color:var(--muted);">${esc(l.label)}</span>
@@ -3055,7 +3076,7 @@ function openBookingAdjForm(id) {
       if (p) p.bookingAdj = next;
       if (typeof renderAll === "function") renderAll();
       logOperation("PROJECT_EDIT", id, "预约结算更新：" + detail);
-      toast("预约结算已保存（独立记账，不影响工人工资）");
+      toast("预约结算已保存（独立记账，不进工程金额）");
     },
   });
 }
@@ -8603,7 +8624,7 @@ function updateLeaveDuration() {
   if (remainingHours > 0) durationText += `${remainingHours} 小时`;
   if (!durationText) durationText = `${totalHours} 小时`;
   
-  textEl.textContent = `${durationText.trim()}（${startTime}–${endTime}，仅作考勤参考，不影响包活分成）`;
+  textEl.textContent = `${durationText.trim()}（${startTime}–${endTime}，仅作考勤参考）`;
   textEl.style.color = "#10b981";
   hintEl.style.borderColor = "#10b981";
   hintEl.style.background = "#f0fdf4";
@@ -11669,7 +11690,7 @@ function virtualRepairCardHtml(p) {
   const workerNames = (p.assignedWorkerIds || []).map((wid) => (getWorker(wid) || {}).name).filter(Boolean).join("、");
   const contractHtml = _a > 0 ? `
         <div class="card-contract">
-          <span class="card-contract__amt"><i>工程金额</i><b>¥${_a.toFixed(0)}</b></span>
+          <span class="card-contract__amt"><i>预约金额</i><b>¥${_a.toFixed(0)}</b></span>
           ${_m > 0 ? `<span class="card-contract__mat"><i>扣项</i><b>−¥${_m.toFixed(0)}</b></span>` : ""}
           ${cardSettlementChip(p)}
         </div>` : "";
@@ -12002,7 +12023,7 @@ function renderProjects() {
           return `
         <div class="card-contract${canEditContract ? " is-editable" : ""}"${canEditContract ? ` onclick="openQuickContractEdit('${p.id}')" title="点击修改项目金额"` : ""}>
           ${_a > 0
-            ? `<span class="card-contract__amt"><i>工程金额</i><b>¥${_a.toFixed(0)}</b></span>`
+            ? `<span class="card-contract__amt"><i>预约金额</i><b>¥${_a.toFixed(0)}</b></span>`
             : `<span class="card-contract__unfilled">未填金额</span>`}
           ${_a > 0 && _m > 0 ? `<span class="card-contract__mat"><i>扣项</i><b>−¥${_m.toFixed(0)}</b>${_mn ? `<em class="card-contract__mat-note">${esc(_mn)}</em>` : ""}</span>` : ""}
           ${cardSettlementChip(p)}
@@ -12356,6 +12377,11 @@ function wcUpdateTotal(scope) {
   el.innerHTML = scope === "wcEdit"
     ? wcSummaryHtml("wcEdit", { canFill: false, money: false, tip: "仅记录施工量与工时，不改变工程金额与分成" })
     : wcSummaryHtml(scope);
+  // 预约表单：明细变化后自动带出工程金额 + 刷新来源引导（自动模式才写，手填价不碰）
+  if (scope === "wcForm") {
+    wcAutoFillAmount();
+    renderAmountSourceHint();
+  }
 }
 
 /* ---------- 施工明细汇总条：合计工时 + 测算金额 + 「填入工程金额」 ----------
@@ -12474,6 +12500,86 @@ function wcFillProjectAmount() {
   setTimeout(() => { if (inp && inp.classList) inp.classList.remove("wc-amount-flash"); }, 1800);
   toast(`已填入工程金额 ¥${amt.toFixed(2)}${matNote}，核对后保存`);
 }
+
+/* ===== 金额自动跟随测算（2026-12-19）：按施工量自动算、不用手填 =====
+   需求：既然按施工量算钱，测算/明细确定后工程金额应自动带出，不必手填。
+   边界（v429 铁律，不损害高频正常路径）：
+     · 只在金额框可编辑（有 editContract 权限）时自动写入；禁用框一律不碰。
+     · 用户手改过金额 = 手动定价（议价/成交价），此后自动逻辑不再覆盖，除非点「恢复自动」。
+     · 手写金额快照口径与 wcFillProjectAmount 完全一致（wcAmountPlan），材料扣项联动照旧。
+     · 只写 #pProjectAmount 这个 DOM 值，saveProject 照旧重算 laborFee（金额链铁律）。 */
+function onAmountManualEdit() {
+  // 用户手动改金额 → 进入手动模式，不再被测算自动覆盖（保护议价/成交价）
+  window._wcAmountManual = true;
+  if (typeof updateContractCalc === "function") updateContractCalc();
+  renderAmountSourceHint();
+}
+/* 把当前测算金额自动写入工程金额框（静默，无确认弹窗）。
+   返回 true 表示写入成功；返回 false 表示受保护（禁用/手动/无金额）未写入。 */
+function wcAutoFillAmount() {
+  // 递归守卫：本函数经 onContractTypeChange→wcUpdateTotal 再回到这里，写入后值已变，靠此标志+值相等双重终止
+  if (window._wcAutoFilling) return false;
+  const inp = document.getElementById("pProjectAmount");
+  if (!inp || inp.disabled) return false;                 // 无权限：不碰
+  if (window._wcAmountManual) return false;                // 手填价：不覆盖
+  const plan = wcAmountPlan("wcForm");
+  const amt = Math.round((Number(plan.amt) || 0) * 100) / 100;
+  if (!(amt > 0)) return false;                            // 无测算金额：不写 0
+  const cur = Number(inp.value) || 0;
+  if (Math.abs(cur - amt) < 0.005) return false;           // 已是该值：无需重写（避免重复闪烁）
+  window._wcAutoFilling = true;
+  try {
+    inp.value = amt;
+    window._wcAmountAutoVal = amt;
+    if (plan.kind === "est" && plan.isMat && plan.mat > 0) wcWriteMaterialDeduction(plan.mat);
+    if (typeof onContractTypeChange === "function") onContractTypeChange();
+    else if (typeof updateContractCalc === "function") updateContractCalc();
+    inp.classList.remove("wc-amount-flash");
+    void inp.offsetWidth;
+    inp.classList.add("wc-amount-flash");
+    setTimeout(() => { if (inp && inp.classList) inp.classList.remove("wc-amount-flash"); }, 1800);
+    renderAmountSourceHint();
+    return true;
+  } finally {
+    window._wcAutoFilling = false;
+  }
+}
+/* 金额来源引导：自动=测算带出（黄底）/ 手动=自定义（灰底，可一键恢复自动） */
+function renderAmountSourceHint() {
+  const el = document.getElementById("pAmountSourceHint");
+  if (!el) return;
+  const inp = document.getElementById("pProjectAmount");
+  if (!inp || inp.disabled) {
+    el.className = "p-amount-source-hint is-locked";
+    el.innerHTML = "🔒 金额由有权限的人员测算或填写";
+    return;
+  }
+  const plan = wcAmountPlan("wcForm");
+  if (window._wcAmountManual) {
+    const autoAmt = plan.amt > 0 ? wcMoneyText(plan.amt) : "";
+    el.className = "p-amount-source-hint is-manual";
+    el.innerHTML = `✏️ 手动金额（不随施工量变化）${autoAmt ? `<button type="button" class="p-amount-resume" onclick="resumeAutoAmount()" title="放弃手填价，改回按测算金额自动带出">↻ 恢复自动 ${autoAmt}</button>` : ""}`;
+  } else if (plan.amt > 0) {
+    el.className = "p-amount-source-hint is-auto";
+    el.innerHTML = `🤖 按施工量自动算出 <b>${wcMoneyText(plan.amt)}</b>（${esc(plan.label)}口径，手动改金额即转为自定义）`;
+  } else {
+    el.className = "p-amount-source-hint is-empty";
+    el.innerHTML = "💡 填施工内容后点「智能拆解 / 方案库 / 常用施工项」测算，工程金额会按施工量自动带出，不用手填";
+  }
+}
+/* 恢复自动：清掉手填标记，重新按测算带出金额 */
+function resumeAutoAmount() {
+  window._wcAmountManual = false;
+  const ok = wcAutoFillAmount();
+  if (!ok) {
+    const plan = wcAmountPlan("wcForm");
+    if (!(plan.amt > 0)) toast("还没有施工量测算结果，请先做施工费测算");
+    else renderAmountSourceHint();
+  } else {
+    toast("已恢复：金额按施工量自动带出");
+  }
+}
+
 /* 包工包料填「含料合计」时，把测算材料费（含辅材）写成一条成本扣项并展开扣项区。
    同名扣项已存在则改金额，不重复加行；返回给 toast 的补充说明。 */
 function wcWriteMaterialDeduction(amount) {
@@ -12971,6 +13077,10 @@ function projectForm(p = {}, opts = {}) {
   };
   // 施工明细会话状态：每次打开表单从项目快照重置，避免上一单残留
   window._wcFormItems = getWorkItems(p);
+  // 金额自动跟随测算（2026-12-19）：新建/金额为空=自动模式（测算后自动带出金额，不用手填）；
+  // 已有项目且已填金额=手动模式（保护议价/成交价，自动逻辑绝不覆盖手填值）。
+  window._wcAmountManual = !!(p && p.id && (Number(p.projectAmount) > 0));
+  window._wcAmountAutoVal = window._wcAmountManual ? 0 : (Number(p && p.projectAmount) || 0);
   const selectedStore = p.storeId || (storeLocked ? myStore() : "");
   const storeOpts = `<option value="">未指定门店</option>` +
     cache.stores.map((s) =>
@@ -13021,13 +13131,15 @@ function projectForm(p = {}, opts = {}) {
         <!-- 2026-10-22：标签与输入框合并为一行（原来标签独占一行，窄屏浪费高度）。
              桌面端包活方式与金额同排更紧凑；窄屏（≤480px）contract-grid 变单列，
              金额标签仍与输入框同行（标签固定宽度，剩余空间给输入框）。 -->
-        <div class="form-row contract-amount-row" style="margin:0;grid-column:1/-1;">
+        <div class="form-row contract-amount-row" style="margin:0;grid-column:1/-1;flex-wrap:wrap;">
           <label><span style="color:#16a34a;">💵</span> 工程金额 *</label>
           <!-- 内联兜底：flex/width 直接写在标签上，外部 CSS 链即使因任何原因没生效，输入框也能撑满（不再依赖 .contract-grid .contract-amount-row>div>.input 那条选择器）。 -->
           <div style="display:flex;align-items:center;gap:6px;flex:1 1 auto;min-width:0;width:100%;">
             <span style="color:#64748b;flex-shrink:0;">¥</span>
-            <input class="input" type="number" min="0" step="0.01" id="pProjectAmount" value="${esc(p.projectAmount != null ? p.projectAmount : "")}" placeholder="应付总金额" oninput="updateContractCalc()" ${contractDisabled ? "disabled" : ""} style="flex:1 1 0;min-width:0;width:100%;" />
+            <input class="input" type="number" min="0" step="0.01" id="pProjectAmount" value="${esc(p.projectAmount != null ? p.projectAmount : "")}" placeholder="测算后自动带出，或手动填写" oninput="onAmountManualEdit()" ${contractDisabled ? "disabled" : ""} style="flex:1 1 0;min-width:0;width:100%;" />
           </div>
+          <!-- 金额来源引导（2026-12-19）：标识自动/手动来源，无测算时引导先测算；窄屏整行显示 -->
+          <div id="pAmountSourceHint" class="p-amount-source-hint" style="flex:1 1 100%;"></div>
         </div>
         <div class="form-row" id="pMaterialFeeRow" style="grid-column:1/-1;margin:0;${hideCostAtBooking ? "display:none;" : ""}">
           <label id="pMaterialFeeLabel"><span style="color:#16a34a;">📦</span> 成本扣项（多行）</label>
@@ -13204,7 +13316,7 @@ function costDeductionRowHTML(prefix, d, readonly) {
   return `<div class="cd-row${isOut ? " cd-row--out" : ""}${roCls}" data-cd-id="${esc(id)}" data-cd-kind="${d.kind}" data-cd-name="${nameEsc}" data-cd-note="${noteEsc}">`
     + (isOut
       // 外协行：徽标+姓名包进一个格子（.cd-who），保证单行 3 列不换行；金额框写「外协费用」
-      ? `<span class="cd-who"><span class="cd-badge cd-badge--out">🤝</span><span class="cd-name-static">${nameEsc}</span></span><input class="input cd-amount" type="number" min="0" step="0.01" value="${Number(d.amount) || 0}" placeholder="外协费用" title="外协费用（计入成本扣项，不从分成池扣）" oninput="onCostDeductionChange('${prefix}')"${dis} /><button type="button" class="cd-x" title="在派单区移除外协即可删除此项" disabled>✕</button>`
+      ? `<span class="cd-who"><span class="cd-badge cd-badge--out">🤝</span><span class="cd-name-static">${nameEsc}</span></span><input class="input cd-amount" type="number" min="0" step="0.01" value="${Number(d.amount) || 0}" placeholder="外协费用" title="外协费用（计入成本扣项，不重复扣减）" oninput="onCostDeductionChange('${prefix}')"${dis} /><button type="button" class="cd-x" title="在派单区移除外协即可删除此项" disabled>✕</button>`
       : `<input class="input cd-name" type="text" value="${nameEsc}" placeholder="名称（如：板材/吊车费）" maxlength="30" oninput="onCostDeductionChange('${prefix}')"${dis} /><input class="input cd-amount" type="number" min="0" step="0.01" value="${Number(d.amount) || 0}" placeholder="金额" oninput="onCostDeductionChange('${prefix}')"${dis} />${readonly ? "" : `<button type="button" class="cd-x" onclick="removeCostDeductionRow('${prefix}', '${esc(id)}')" title="删除">✕</button>`}`)
     + `</div>`;
 }
@@ -13426,7 +13538,7 @@ function openQuickContractEdit(id) {
   const isCounted = typeof isCommissionCounted === "function" && isCommissionCounted(p);
   const callout = isCounted
     ? `<div class="qc-callout qc-callout--done">⚠️ <b>已验收项目，提成已计入统计</b>——保存后立即按新金额重算，请确认后再保存。</div>`
-    : `<div class="qc-callout">改金额后分成按新分成池<b>重算（比例不变）</b>，下方「分成变化预览」可看清每人前后差额。</div>`;
+    : `<div class="qc-callout">改金额后各人金额按新工费<b>重算（比例不变）</b>，下方「金额变化预览」可看清每人前后差额。</div>`;
   const body = `<div class="quick-contract">
     <input type="hidden" id="qcProjectId" value="${esc(id)}" />
     <!-- 2026-12-18：费用按工程量计算，不再区分包工/包工包料——包活方式单选行移除，扣项恒显示 -->
@@ -13487,7 +13599,7 @@ function openQuickContractEdit(id) {
       // 已验收/已审核：金额已计入提成统计，改动会直接改变工人已落袋的钱，需二次确认
       if (changes.length && typeof isCommissionCounted === "function" && isCommissionCounted(_ex)) {
         const okEdit = await confirmDialog(
-          `⚠️ 该项目<b>已验收，提成已计入统计</b>。<br><br>${changes.join("<br>")}<br><br>保存后会立即按新金额重算分成，工人已统计的提成会随之变化。确认修改吗？`,
+          `⚠️ 该项目<b>已验收，提成已计入统计</b>。<br><br>${changes.join("<br>")}<br><br>保存后会立即按新金额重算各人金额，工人已统计的提成会随之变化。确认修改吗？`,
           "确认修改金额"
         );
         if (!okEdit) return false;
@@ -13567,18 +13679,15 @@ function onQuickContractChange() {
   if (cdLabel) cdLabel.textContent = "成本扣项（材料/现场成本/外协工钱）";
   const mat = costDeductionSum("qc");
   const labor = Math.max(0, amt - mat);
-  // 池取整到分，与 getCommissionPool 同口径（表单预览与保存后详情一致）
-  const pool = Math.round(labor / 2 * 100) / 100;
+  // 2026-12-19：取消按人分成口径，改金额弹窗不再展示「工人分成池」字样与「工费÷2」计算块。
+  // 只改可见展示；后台分成计算、金额与落库数据一行不动（老项目仍按原口径算钱）。
+  const isPiece = !!(src && typeof isPieceMode === "function" && isPieceMode(src));
   calcEl.innerHTML = `<div class="qc-calc">
       <div class="qc-calc__cell">
         <div class="qc-calc__label">工费</div>
         <div class="qc-calc__value">¥${labor.toFixed(2)}</div>
         ${mat > 0 ? `<div class="qc-calc__sub">工程金额 ¥${amt.toFixed(2)} − 成本扣项 ¥${mat.toFixed(2)}</div>` : ""}
-      </div>
-      <div class="qc-calc__op" title="工费 ÷ 2">÷</div>
-      <div class="qc-calc__cell qc-calc__cell--pool">
-        <div class="qc-calc__label">工人分成池</div>
-        <div class="qc-calc__value is-pool">¥${pool.toFixed(2)}</div>
+        <div class="qc-calc__sub">${isPiece ? "工费全额按认领的施工项分配" : "工费为金额调整后的可分配额"}</div>
       </div>
     </div>`;
   // 当前弹窗对应的项目 id：由 openQuickContractEdit 挂到弹窗容器上。
@@ -13622,7 +13731,7 @@ function renderQuickAllocPreview(id, newType, amt, cdSum) {
       const doneHint = isCommissionCounted(p)
         ? `<div class="qc-alloc-preview__warn" style="background:#fff7ed;border-color:#fdba74;color:#9a3412;">本项目已验收（提成已计入统计），保存后以下提成会立即按新金额重算。</div>`
         : "";
-      box.innerHTML = `<div class="qc-alloc-preview__title">当前人员分成（金额未变化）</div><div class="qc-alloc-preview__list">${rowsHtml}</div>${doneHint}`;
+      box.innerHTML = `<div class="qc-alloc-preview__title">当前人员金额（金额未变化）</div><div class="qc-alloc-preview__list">${rowsHtml}</div>${doneHint}`;
       return;
     }
     // 无可展示分成：按真实原因分开提示。注意不能用 resolveCommissionAlloc().items 判断
@@ -13632,13 +13741,13 @@ function renderQuickAllocPreview(id, newType, amt, cdSum) {
     const newPool = pv.pool || 0;
     let why;
     if (assignedCount && newPool <= 0.005) {
-      why = "当前分成池为 0（工程金额被成本扣项占完），已分配人员暂无分成";
+      why = "当前可分配金额为 0（工程金额被成本扣项占完），已分配人员暂无金额";
     } else if (!assignedCount && newPool <= 0.005) {
-      why = "尚未分配施工人员且分成池为 0，分配人员时将按新分成池计算";
+      why = "尚未分配施工人员且可分配金额为 0，分配人员时将按新金额计算";
     } else {
-      why = `尚未分配施工人员：分配人员时将直接按新分成池 ¥${newPool.toFixed(2)} 计算`;
+      why = `尚未分配施工人员：分配人员时将直接按可分配金额 ¥${newPool.toFixed(2)} 计算`;
     }
-    box.innerHTML = `<div class="qc-alloc-preview__none">暂无可展示的分成（${why}）</div>`;
+    box.innerHTML = `<div class="qc-alloc-preview__none">暂无可展示的金额（${why}）</div>`;
     return;
   }
   const rowsHtml = changed.map((r) => {
@@ -13649,7 +13758,7 @@ function renderQuickAllocPreview(id, newType, amt, cdSum) {
   const doneHint = isCommissionCounted(p)
     ? `<div class="qc-alloc-preview__warn" style="background:#fff7ed;border-color:#fdba74;color:#9a3412;">本项目已验收（提成已计入统计），保存后以下提成会立即按新金额重算。</div>`
     : "";
-  box.innerHTML = `<div class="qc-alloc-preview__title">分成变化预览（验收后才计入统计）</div><div class="qc-alloc-preview__list">${rowsHtml}</div>${doneHint}`;
+  box.innerHTML = `<div class="qc-alloc-preview__title">金额变化预览（验收后才计入统计）</div><div class="qc-alloc-preview__list">${rowsHtml}</div>${doneHint}`;
 }
 
 /* 项目卡片施工内容摘要（2026-11-23）：施工内容填写越来越多，原来在卡片上把所有 chip
@@ -14248,12 +14357,12 @@ function switchAssignType(btn) {
 
 function newProject() {
   modal.open("新建项目预约", projectForm({ status: STATUS.BOOKED }, { isNew: true }), { wide: true });
-  setTimeout(() => { refreshProjectQuickTimeMin(); updateSpanHint(); renderFormPhotos(); renderCostDeductionEditor("pf", []); window.onCDChange_pf = updateContractCalc; updateContractCalc(); refreshSegTargetMark(); ggAutoGrowProjectTextareas(); }, 100);
+  setTimeout(() => { window._quickAutoBumped = false; window._quickOrigOvernight = false; window._quickOrigDurMins = 0; window._quickOrigStart = ""; window._quickOrigEnd = ""; refreshProjectQuickTimeMin(); updateSpanHint(); renderFormPhotos(); renderCostDeductionEditor("pf", []); window.onCDChange_pf = updateContractCalc; updateContractCalc(); refreshSegTargetMark(); ggAutoGrowProjectTextareas(); wcAutoFillAmount(); renderAmountSourceHint(); }, 100);
 }
 function editProject(id) {
   const _ep = getProject(id);
   modal.open("编辑项目", projectForm(_ep), { wide: true });
-  setTimeout(() => { refreshProjectQuickTimeMin(); updateSpanHint(); renderFormPhotos(); renderCostDeductionEditor("pf", (_ep && _ep.costDeductions) || []); window.onCDChange_pf = updateContractCalc; updateContractCalc(); refreshSegTargetMark(); ggAutoGrowProjectTextareas(); }, 100);
+  setTimeout(() => { window._quickAutoBumped = false; window._quickOrigOvernight = false; window._quickOrigDurMins = 0; window._quickOrigStart = ""; window._quickOrigEnd = ""; refreshProjectQuickTimeMin(); updateSpanHint(); renderFormPhotos(); renderCostDeductionEditor("pf", (_ep && _ep.costDeductions) || []); window.onCDChange_pf = updateContractCalc; updateContractCalc(); refreshSegTargetMark(); ggAutoGrowProjectTextareas(); wcAutoFillAmount(); renderAmountSourceHint(); }, 100);
 }
 
 /* ============================================================
@@ -14700,6 +14809,18 @@ function quickEditProjectTimeForm(p = {}) {
   })();
   const endDate = p.endTime ? new Date(p.endTime) : new Date();
   const sameDay = dateKey(startDate) === dateKey(endDate);
+  // 记录原预约时间段（2026-12-18）：开始时间若因「今天已过时段」被自动顺延，
+  // 改到未来日期时要能恢复原时间段，避免时长被误改成跨天 21h+。
+  (() => {
+    const [oh, om] = startTimeStr.split(":").map(Number);
+    const [eh, em] = defaultEndTimeStr.split(":").map(Number);
+    const sMin = oh * 60 + om, eMin = eh * 60 + em;
+    window._quickOrigStart = startTimeStr;
+    window._quickOrigEnd = defaultEndTimeStr;
+    window._quickOrigOvernight = eMin <= sMin;
+    window._quickOrigDurMins = eMin > sMin ? (eMin - sMin) : (24 * 60 - sMin + eMin);
+    window._quickAutoBumped = false;
+  })();
   return `
     <div class="form-row">
       <div class="seg-title-row">
@@ -15085,7 +15206,11 @@ async function saveProject(id) {
   const materialFeeNote = costDeductionNoteSummary(costDeductions);
   const laborFee = Math.max(0, projectAmount - materialFee);
   // 新建项目必须填写工程金额（包活制下工资来自工程金额分成）
-  if (!id && projectAmount <= 0) { toast("请填写工程金额（包活制下工资按工程金额分成）"); return; }
+  // 2026-12-19：引导优先——金额可由施工量测算自动带出，不用手填
+  if (!id && projectAmount <= 0) {
+    toast("请先做施工费测算（金额按施工量自动带出），或手动填写工程金额");
+    return;
+  }
 
   const payload = {
     name,
@@ -16407,13 +16532,13 @@ function renderCommissionMultiDayPanel(p, da, opts) {
       <span class="money-chain__arrow">→</span>
       <span class="money-chain__step"><i>工费</i><b>¥${getLaborFee(p).toFixed(2)}</b></span>
       <span class="money-chain__arrow">→</span>
-      <span class="money-chain__step is-pool"><i>工人分成池</i><b>¥${pool.toFixed(2)}</b></span>
+      <span class="money-chain__step is-pool"><i>可分配工费</i><b>¥${pool.toFixed(2)}</b></span>
     </div>
-    <div class="money-chain__note">跨天施工按天分池：每人默认按当日出勤工时占比分摊当天池，含已移除但当天在场的工人</div>` : `
+    <div class="money-chain__note">跨天施工按天分配：每人默认按当日出勤工时占比分摊当天金额，含已移除但当天在场的工人</div>` : `
     <div class="info-grid">
       <div class="info-item"><div class="k">工程金额</div><div class="v">¥${(Number(p.projectAmount) || 0).toFixed(2)}</div></div>
       <div class="info-item"><div class="k">工费</div><div class="v">¥${getLaborFee(p).toFixed(2)}</div></div>
-      <div class="info-item"><div class="k">工人分成池</div><div class="v" style="color:#16a34a;font-weight:600">¥${pool.toFixed(2)}</div></div>
+      <div class="info-item"><div class="k">可分配工费</div><div class="v" style="color:#16a34a;font-weight:600">¥${pool.toFixed(2)}</div></div>
     </div>`;
   // 多天按天分池：分配方式下沉到「每天」独立选择（默认按当日出勤工时），不再用项目级单选
   const COMM_COLORS = ['#16a34a', '#2563eb', '#d97706', '#db2777', '#7c3aed', '#0891b2', '#dc2626', '#65a30d', '#ca8a04', '#0d9488'];
@@ -16437,7 +16562,7 @@ function renderCommissionMultiDayPanel(p, da, opts) {
         : "¥" + m.amt.toFixed(2);
       const seg = `<div class="comm-day-seg${m.removed ? " is-removed" : ""}" data-wid="${m.wid}" style="width:${w}%;background:${m.removed ? "#cbd5e1" : COMM_COLORS[i % COMM_COLORS.length]}"><span class="comm-seg-name">${esc(surname(m.name))}</span><span class="comm-seg-amt">${segLabel}</span></div>`;
       const hd = canEdit && i < parts.length - 1
-        ? `<div class="comm-day-hd" data-i="${i}" title="左右拖动调整两侧人员分成" onpointerdown="commDayHandleDown(event, this)"></div>`
+        ? `<div class="comm-day-hd" data-i="${i}" title="左右拖动调整两侧人员金额" onpointerdown="commDayHandleDown(event, this)"></div>`
         : "";
       return seg + hd;
     }).join("");
@@ -16471,14 +16596,14 @@ function renderCommissionMultiDayPanel(p, da, opts) {
         <span class="comm-legend-name">${esc(m.name)}${m.removed ? '<i class="comm-removed-tag">已移除</i>' : ""}</span>
         ${hrsTxt}
         <input class="input comm-day-pratio" type="number" min="0" max="100" step="0.1" value="${ratioVal}" data-def="${ratioVal}" title="当天比例%（改动后其余人自动补齐100%）" oninput="onCommDayPersonInput(this)"${day.mode === "custom" ? "" : ' style="display:none"'} />
-        <input class="input comm-day-pamt" type="number" min="0" step="0.01" value="${amtVal}" data-def="${amtVal}" title="当天金额¥（改动后其余人自动补齐当天池）" oninput="onCommDayPersonInput(this)"${day.mode === "custom_amount" ? "" : ' style="display:none"'} />
+        <input class="input comm-day-pamt" type="number" min="0" step="0.01" value="${amtVal}" data-def="${amtVal}" title="当天金额¥（改动后其余人自动补齐当天金额）" oninput="onCommDayPersonInput(this)"${day.mode === "custom_amount" ? "" : ' style="display:none"'} />
         <span class="comm-legend-pct">${pctTxt}%</span>
         <span class="comm-legend-amt">¥${m.amt.toFixed(2)}</span>
       </div>`;
     }).join("");
     const dayPoolCtrl = canEdit
-      ? `<span class="comm-day-pool-edit"><i>当天池</i> ¥<input class="input comm-day-amt" type="number" min="0" step="0.01" value="${dayPool.toFixed(2)}" data-date="${day.date}" data-def="${dayPool.toFixed(2)}" style="text-align:right;" oninput="onCommDayPoolInput(this)" /><span class="comm-day-pct-show">${day.pct}%</span></span>`
-      : `<span class="comm-day-pool">当天池 <b>¥${dayPool.toFixed(2)}</b>（${day.pct}%）</span>`;
+      ? `<span class="comm-day-pool-edit"><i>当天金额</i> ¥<input class="input comm-day-amt" type="number" min="0" step="0.01" value="${dayPool.toFixed(2)}" data-date="${day.date}" data-def="${dayPool.toFixed(2)}" style="text-align:right;" oninput="onCommDayPoolInput(this)" /><span class="comm-day-pct-show">${day.pct}%</span></span>`
+      : `<span class="comm-day-pool">当天金额 <b>¥${dayPool.toFixed(2)}</b>（${day.pct}%）</span>`;
     const modeBtns = canEdit ? `<span class="comm-day-mode">` + [
       ["hours", "工时"], ["avg", "均分"], ["custom", "比例"], ["custom_amount", "金额"],
     ].map(([m, label]) => `<button type="button" class="day-mode-btn${day.mode === m ? " active" : ""}" data-m="${m}" onclick="setCommDayMode(this)">${label}</button>`).join("") + `</span>` : "";
@@ -16493,16 +16618,16 @@ function renderCommissionMultiDayPanel(p, da, opts) {
     </div>`;
   }).join("");
   const dayHint = canEdit
-    ? `<p class="hint" style="margin:6px 0 0;color:#64748b;">每人默认按<b>当日出勤工时</b>占比分摊当天池（含已移除但在场者）；每天可切换「工时/均分/比例/金额」并逐人调节，未改动的天保持按工时分摊，${isDetail ? "点「保存分成」生效" : "确认完工时生效"}。</p>`
-    : `<p class="hint" style="margin:6px 0 0;color:#64748b;">跨天施工按天分池，每天池分给当天在场人员（默认按当日出勤工时占比）。</p>`;
+    ? `<p class="hint" style="margin:6px 0 0;color:#64748b;">每人默认按<b>当日出勤工时</b>占比分摊当天金额（含已移除但在场者）；每天可切换「工时/均分/比例/金额」并逐人调节，未改动的天保持按工时分摊，${isDetail ? "点「保存分配」生效" : "确认完工时生效"}。</p>`
+    : `<p class="hint" style="margin:6px 0 0;color:#64748b;">跨天施工按天分配，每天金额分给当天在场人员（默认按当日出勤工时占比）。</p>`;
   const footHtml = `<div class="commission-foot">
     <span>合计 <b class="comm-total-amt">¥${pool.toFixed(2)}</b> · ${da.days.length} 天</span>
-    <span class="commission-foot-note">${da.items.filter((i) => i.removed).length > 0 ? "含已移除人员当天在场分成" : ""}</span>
+    <span class="commission-foot-note">${da.items.filter((i) => i.removed).length > 0 ? "含已移除人员当天在场" : ""}</span>
   </div>`;
-  const saveBtn = (isDetail && canEdit) ? `<button class="btn small primary comm-save-btn" id="commSaveBtn" onclick="saveCommissionAlloc('${p.id}')">💾 保存分成</button>` : "";
+  const saveBtn = (isDetail && canEdit) ? `<button class="btn small primary comm-save-btn" id="commSaveBtn" onclick="saveCommissionAlloc('${p.id}')">💾 保存分配</button>` : "";
   const headHtml = isDetail
-    ? `<div class="commission-head"><h3>💰 包活分成</h3>${saveBtn}</div>`
-    : `<h3>💰 包活分成</h3>`;
+    ? `<div class="commission-head"><h3>💰 施工费分配</h3>${saveBtn}</div>`
+    : `<h3>💰 施工费分配</h3>`;
   return `<div class="detail-block commission-panel" id="${isDetail ? "commissionPanelWrap" : ""}">
     ${headHtml}
     ${isDetail ? payModeSwitcherHtml(p, canEdit) : ""}
@@ -16838,7 +16963,7 @@ function payModeSwitcherHtml(p, canEdit) {
     <span style="font-size:11px;color:var(--muted);">结算方式</span>
     <button type="button" class="btn small ${piece ? "outline" : "primary"}" ${piece ? `onclick="switchPayMode('${p.id}','labor')"` : "disabled"}>包活分成</button>
     <button type="button" class="btn small ${piece ? "primary" : "outline"}" ${piece ? "disabled" : `onclick="switchPayMode('${p.id}','piece')"`}>按项计件</button>
-    <span class="hint" style="font-size:10.5px;color:var(--muted);margin-left:4px;">${piece ? "工费全额按认领的施工项分，无分成池" : "逐项认领，工费全额按施工项分（老分成数据保留）"}</span>
+    <span class="hint" style="font-size:10.5px;color:var(--muted);margin-left:4px;">${piece ? "工费全额按认领的施工项分，无单独分配池" : "逐项认领，工费全额按施工项分（原数据保留）"}</span>
   </div>`;
 }
 
@@ -16852,8 +16977,10 @@ function cardSettlementChip(p) {
     if (!(total > 0)) return `<span class="card-contract__pool is-pending"><i>按项计件</i><b>待认领</b></span>`;
     return `<span class="card-contract__pool"><i>按项计件</i><b>¥${total.toFixed(0)}</b></span>`;
   }
-  const pool = getCommissionPool(p);
-  return pool > 0 ? `<span class="card-contract__pool"><i>分成池</i><b>¥${pool.toFixed(0)}</b></span>` : "";
+  // 老项目（包活分成）的分成池金额标签彻底不显示：用户口径 2026-12-19「心里知道就行」。
+  // 施工人员也能看到卡片，不在卡片上暴露任何分成/工资字样。金额口径、详情页展示均不变，
+  // 只是这一处卡片标签不再渲染；按项计件项目（上面分支）的标签保留。
+  return "";
 }
 
 /* 当前用户能否认领本项目的施工项：本人是派工人员之一，或有分成编辑权（店长复核） */
@@ -17094,15 +17221,15 @@ function renderCommissionPanel(p) {
       <span class="money-chain__arrow">→</span>
       <span class="money-chain__step"><i>工费</i><b>¥${getLaborFee(p).toFixed(2)}</b></span>
       <span class="money-chain__arrow">→</span>
-      <span class="money-chain__step is-pool"><i>工人分成池</i><b>¥${pool.toFixed(2)}</b></span>
+      <span class="money-chain__step is-pool"><i>可分配工费</i><b>¥${pool.toFixed(2)}</b></span>
     </div>
-    <div class="money-chain__note">分成池 = 工费 ÷ 2；工费 = 工程金额${cdSum > 0 ? ` − 成本扣项（¥${cdSum.toFixed(2)}）` : `（无成本扣项）`}${lockedTotal > 0 ? `；已移除人员按出勤工时分走 ¥${lockedTotal.toFixed(2)}，剩余 ¥${Math.max(0, Math.round((pool - lockedTotal) * 100) / 100).toFixed(2)} 由在场人员分配` : ""}</div>`;
+    <div class="money-chain__note">可分配工费 = 工费 ÷ 2；工费 = 工程金额${cdSum > 0 ? ` − 成本扣项（¥${cdSum.toFixed(2)}）` : `（无成本扣项）`}${lockedTotal > 0 ? `；已移除人员按出勤工时分走 ¥${lockedTotal.toFixed(2)}，剩余 ¥${Math.max(0, Math.round((pool - lockedTotal) * 100) / 100).toFixed(2)} 由在场人员分配` : ""}</div>`;
   if (!workers.length && !outsourcedNames.length && !alloc.items.length) {
     return `<div class="detail-block commission-panel">
-      <h3>💰 包活分成</h3>
+      <h3>💰 施工费分配</h3>
       ${payModeSwitcherHtml(p, canEditCommission)}
       ${infoGrid}
-      <p class="hint" style="margin:6px 0 0">尚未分配安装人员，分配人员后可设置分成。</p>
+      <p class="hint" style="margin:6px 0 0">尚未分配安装人员，分配人员后可设置金额分配。</p>
     </div>`;
   }
   const COMM_COLORS = ['#16a34a', '#2563eb', '#d97706', '#db2777', '#7c3aed', '#0891b2', '#dc2626', '#65a30d', '#ca8a04', '#0d9488'];
@@ -17212,9 +17339,9 @@ function renderCommissionPanel(p) {
       : `<p class="hint" style="margin:6px 0 0;color:#64748b;">拖动分隔点调整相邻两人占比（1% 刻度），松手自动补到 100%。</p>`)
     : (mode === "hours"
       ? `<p class="hint" style="margin:6px 0 0;color:#64748b;">按每人本项目出勤工时占比分配（右侧 <b>h</b> 为工时）；工时在下方「施工记录」登记，变动后比例自动重算。</p>`
-      : `<p class="hint" style="margin:6px 0 0;color:#64748b;">工人分成 = 工费 ÷ 2，按上方方式分摊给已派工人${canEditCommission ? "" : "（仅经理/店长可调整）"}。</p>`);
+      : `<p class="hint" style="margin:6px 0 0;color:#64748b;">可分配工费 = 工费 ÷ 2，按上方方式分摊给已派工人${canEditCommission ? "" : "（仅经理/店长可调整）"}。</p>`);
   return `<div class="detail-block commission-panel" id="commissionPanelWrap">
-    <div class="commission-head"><h3>💰 包活分成</h3>${canEditCommission ? `<button class="btn small primary comm-save-btn" id="commSaveBtn" onclick="saveCommissionAlloc('${p.id}')">💾 保存分成</button>` : ""}</div>
+    <div class="commission-head"><h3>💰 施工费分配</h3>${canEditCommission ? `<button class="btn small primary comm-save-btn" id="commSaveBtn" onclick="saveCommissionAlloc('${p.id}')">💾 保存分配</button>` : ""}</div>
     ${payModeSwitcherHtml(p, canEditCommission)}
     ${infoGrid}
     ${modeBtns}
@@ -17426,7 +17553,7 @@ function repairFeeBlockHtml(ro) {
       <span class="money-chain__arrow">→</span>
       <span class="money-chain__step"><i>工费</i><b>¥${labor.toFixed(2)}</b></span>
       <span class="money-chain__arrow">→</span>
-      <span class="money-chain__step is-pool"><i>工人分成池</i><b>¥${pool.toFixed(2)}</b></span>
+      <span class="money-chain__step is-pool"><i>可分配工费</i><b>¥${pool.toFixed(2)}</b></span>
     </div>
     <div class="repair-fee__row"><b>成本扣项</b>（材料/现场/外协）：${cdHtml}</div>
     <div class="repair-fee__row"><b>工人分成</b>：${allocHtml}</div>
@@ -17523,13 +17650,13 @@ function renderCompleteCommission(p) {
     <div class="info-grid">
       <div class="info-item"><div class="k">工程金额</div><div class="v">¥${(Number(p.projectAmount) || 0).toFixed(2)}</div></div>
       <div class="info-item"><div class="k">工费</div><div class="v">¥${getLaborFee(p).toFixed(2)}</div></div>
-      <div class="info-item"><div class="k">工人分成池</div><div class="v" style="color:#16a34a;font-weight:600">¥${pool.toFixed(2)}</div></div>
+      <div class="info-item"><div class="k">可分配工费</div><div class="v" style="color:#16a34a;font-weight:600">¥${pool.toFixed(2)}</div></div>
     </div>`;
   if (!workers.length && !outsourcedNames.length && !alloc.items.length) {
     return `<div class="detail-block commission-panel">
-      <h3>💰 包活分成</h3>
+      <h3>💰 施工费分配</h3>
       ${infoGrid}
-      <p class="hint" style="margin:6px 0 0">尚未分配安装人员，分配人员后可设置分成。</p>
+      <p class="hint" style="margin:6px 0 0">尚未分配安装人员，分配人员后可设置金额分配。</p>
     </div>`;
   }
   const COMM_COLORS = ['#16a34a', '#2563eb', '#d97706', '#db2777', '#7c3aed', '#0891b2', '#dc2626', '#65a30d', '#ca8a04', '#0d9488'];
@@ -17629,7 +17756,7 @@ function renderCompleteCommission(p) {
   const attTotal = Object.keys(attMap).reduce((s, k) => s + (Number(attMap[k]) || 0), 0);
   const footHtml = `<div class="commission-foot">
     <span>合计 <b class="comm-total-amt">¥${(alloc.total > 0 ? alloc.total : pool).toFixed(2)}</b>${attTotal > 0 ? ` · ${attTotal.toFixed(1)}h` : ""}</span>
-    <span class="commission-foot-note">工时自动考勤 · 不计工资</span>
+    <span class="commission-foot-note">工时自动考勤 · 仅作参考</span>
   </div>`;
   const modeBtns = canEditCommission ? `
     <div class="commission-mode">
@@ -17644,9 +17771,9 @@ function renderCompleteCommission(p) {
       : `<p class="hint" style="margin:6px 0 0;color:#64748b;">拖动分隔点调整相邻两人占比（1% 刻度），松手自动补到 100%。</p>`)
     : (mode === "hours"
       ? `<p class="hint" style="margin:6px 0 0;color:#64748b;">按每人本项目出勤工时占比分配（右侧「考勤」列为工时）；各人工时不同则分得比例不同。</p>`
-      : `<p class="hint" style="margin:6px 0 0;color:#64748b;">工人分成 = 工费 ÷ 2，按上方方式分摊${canEditCommission ? "（可切到自定义比例调整）" : "（仅经理/店长可调整）"}。</p>`);
+      : `<p class="hint" style="margin:6px 0 0;color:#64748b;">可分配工费 = 工费 ÷ 2，按上方方式分摊${canEditCommission ? "（可切到自定义比例调整）" : "（仅经理/店长可调整）"}。</p>`);
   return `<div class="detail-block commission-panel">
-    <h3>💰 包活分成</h3>
+    <h3>💰 施工费分配</h3>
     ${infoGrid}
     ${modeBtns}
     <div class="commission-list">${bar}${legendHead}${legend}${lockedLegend}</div>
@@ -35122,9 +35249,9 @@ if ("serviceWorker" in navigator && window.location.protocol !== "file:") {
   }, true);
 
   // 当前前端版本号，由 release.js 按源文件内容自动计算并与 sw.js 的 VERSION 保持同步。
-  const APP_VERSION = "vfcb2808c";
+  const APP_VERSION = "v246c790f";
   // 展示用发布序号（每次内容变化 +1）；只给界面看，缓存/更新判断仍用上面的内容指纹。
-  const BUILD_NO = 130;
+  const BUILD_NO = 142;
   // 暴露给全局（「我的」页版本块 / 关于弹窗 / 版本状态查询使用）
   window.__APP_VERSION__ = APP_VERSION;
   window.__BUILD_NO__ = BUILD_NO;
@@ -38866,11 +38993,16 @@ function openEstimateModal(opts) {
             <textarea id="estInput" class="input est-input" placeholder="例：5个1.2×2.4米无框画，门头 6米×2米，20个门牌" style="min-height:58px;" oninput="estDoorExtrasTyping()">${esc(prefill)}</textarea>
             <div class="est-btnrow">
               <button class="btn small est-parse-btn" onclick="estSmartParse()" title="按施工内容自动拆解：识别尺寸/数量/材质，匹配定额工时与材料"><span class="est-parse-ico" aria-hidden="true">✨</span>智能拆解</button>
-              <button class="btn small ghost est-ai-btn" id="estAiPolishBtn" onclick="estAiPolish()" title="AI 按内置标准施工项转写口语描述（不编数字，只提醒补尺寸/字数），回填输入框、不自动拆解、不改金额">✨ 智能转化</button>
-              <button class="btn small ghost" onclick="estOpenMultiDoor()" title="立体门头分面算料：前/上/底/左/右各填尺寸，自动按面展开算料；也可按展开面积快录">分面算料</button>
+              <button class="btn small ghost" onclick="estOpenQuickAdd()" title="手动点选施工项（可直接填数量）+ 搜索联想 + 批量加入">常用施工项</button>
               <button class="btn small ghost" onclick="estOpenScenes('combo')" title="整套方案 + 专项测算（脚手架 / 土建 / 精神堡垒）">方案库</button>
-              <button class="btn small ghost" onclick="estOpenQuickAdd()" title="从常用施工项里勾选加入清单">常用施工项</button>
-              <button class="btn small ghost" onclick="estOpenHistory()" title="最近的测算记录">历史</button>
+              <div class="action-more est-btnmore">
+                <button type="button" class="action-more-btn est-btnmore-btn" onclick="toggleActionMore(this,event)" title="智能转化 / 分面算料 / 历史记录">更多 ▾</button>
+                <div class="action-more-menu">
+                  <button class="action-more-item" onclick="closeAllActionMenus();estAiPolish()" id="estAiPolishBtn">✨ 智能转化（口语转标准项）</button>
+                  <button class="action-more-item" onclick="closeAllActionMenus();estOpenMultiDoor()">📐 分面算料（立体门头）</button>
+                  <button class="action-more-item" onclick="closeAllActionMenus();estOpenHistory()">🕘 历史记录</button>
+                </div>
+              </div>
             </div>
             <div class="est-store-row">
               <label for="estStoreSel" title="协议价按门店设置：选了门店后，有协议价的施工项按协议价计价，其余按定额工时计价">🏪 协议价门店</label>
@@ -41106,15 +41238,20 @@ function renderEstimateWorkList() {
     const tag = w.isMat ? '<span class="est-mat-tag">材料</span>'
       : (w.mode === "equip" ? '<span class="est-work-tag">设备</span>'
       : (w.custom ? '<span class="est-work-tag">施工</span>' : (w.cid ? '<span class="est-work-tag">专项</span>' : '')));
-    const nameHtml = renamable
-      ? `<div class="est-work-name"><input class="est-work-name-in" value="${esc(w.n)}" placeholder="填写名称" list="estMatNameDl" title="点击直接改名称；自定义施工项打定额名会自动带出单位/工时/工种" onchange="estWorkNameChange(${i},this.value)"/>${tag}</div>`
-      : `<div class="est-work-name" title="${esc(w.calc || w.n)}">${esc(w.n)}</div>`;
     // 行级调整（2026-11-22）：定额项可设「本单工时系数」；受高度影响的项可单独标「高空」。
     // 只影响本单快照，不写全局 WH——老墙/夜间/搭架等特殊情况不再污染以后所有单。
+    // 2026-12-19 方案A：系数从数量行挪到名称旁——默认淡「系数」入口，改过显示橙色 ×N 徽标，点开就地填；
+    // 数量行不再出现第二个数字框，避免与「数量」混淆。
     const libIt = (!isHours && !w.isMat && w.id && window.Estimate && Estimate.getWorkItem) ? Estimate.getWorkItem(w.id) : null;
-    const adjustHtml = libIt
-      ? `<label class="est-work-hm-wrap" title="本单工时系数：老墙/夜间/搭架等特殊情况，只影响本单，不改全局定额"><span>×</span><input class="est-work-hm" type="number" min="0.1" max="3" step="0.1" value="${w.hm || 1}" data-est-hm="${i}" onchange="estWorkHmChange(${i},this.value)"/></label>`
-        + (libIt.hf ? `<button type="button" class="est-work-hh${w.hh ? " is-on" : ""}" onclick="estWorkHighToggle(${i})" title="本行按高空作业计（工时系数+高空工价），只影响本单">高</button>` : "")
+    const hmSet = !!(w.hm && w.hm !== 1);
+    const hmBadge = libIt
+      ? `<button type="button" class="est-hm-badge${hmSet ? " is-set" : ""}" onclick="estWorkHmEdit(${i},this)" title="本单工时系数（点这里设置，不是数量）：默认 1＝不调整；老墙/夜间/搭架填 1.2~1.5，只影响本单">${hmSet ? "×" + w.hm : "系数"}</button>`
+      : "";
+    const nameHtml = renamable
+      ? `<div class="est-work-name"><input class="est-work-name-in" value="${esc(w.n)}" placeholder="填写名称" list="estMatNameDl" title="点击直接改名称；自定义施工项打定额名会自动带出单位/工时/工种" onchange="estWorkNameChange(${i},this.value)"/>${tag}${hmBadge}</div>`
+      : `<div class="est-work-name" title="${esc(w.calc || w.n)}">${esc(w.n)}${hmBadge}</div>`;
+    const highOnly = (libIt && libIt.hf)
+      ? `<button type="button" class="est-work-hh${w.hh ? " is-on" : ""}" onclick="estWorkHighToggle(${i})" title="本行按高空作业计（工时系数+高空工价），只影响本单">高</button>`
       : "";
     // 数量区：按工时行给「工时/单位 + 工种 + 金额 + 切换」，其余给「单价」
     const qHtml = isHours
@@ -41127,7 +41264,7 @@ function renderEstimateWorkList() {
           <span class="est-work-amt" data-est-amt="${i}" title="${esc(estHoursTitle(w))}">≈ ${fmtEstMoney(estCustomHoursInfo(w).fee)}</span>
           <button type="button" class="est-work-switch" data-est-switch="${i}" onclick="estWorkModeToggle(${i})" title="${esc(estHoursTitle(w))}；点这里改成按金额计价">⇄</button>
         </div>`
-      : `<div class="est-work-q"><input type="number" min="0" step="0.1" value="${w.q}" data-est-q="${i}" onchange="estWorkQtyChange(${i},this.value)" oninput="estWorkQtyChange(${i},this.value)"/>${(w.isMat || w.cid) ? `<input type="number" class="est-work-price" data-est-price="${i}" min="0" step="1" value="${w.p || 0}" title="${w.isMat ? '材料' : '专项'}单价(元)" onchange="estWorkPriceChange(${i},this.value)" oninput="estWorkPriceChange(${i},this.value)"/>` : ''}<span>${w.isMat ? '元/' + esc(w.u || '项') : esc(w.u || '')}</span>${adjustHtml}</div>`;
+      : `<div class="est-work-q"><input type="number" min="0" step="0.1" value="${w.q}" data-est-q="${i}" onchange="estWorkQtyChange(${i},this.value)" oninput="estWorkQtyChange(${i},this.value)"/>${(w.isMat || w.cid) ? `<input type="number" class="est-work-price" data-est-price="${i}" min="0" step="1" value="${w.p || 0}" title="${w.isMat ? '材料' : '专项'}单价(元)" onchange="estWorkPriceChange(${i},this.value)" oninput="estWorkPriceChange(${i},this.value)"/>` : ''}<span>${w.isMat ? '元/' + esc(w.u || '项') : esc(w.u || '')}</span>${highOnly}</div>`;
     let calcHtml = "";
     if (w.custom && !isHours && w.mode !== "equip") {
       const amt = (Number(w.q) || 0) * (Number(w.p) || 0);
@@ -41184,9 +41321,31 @@ function estWorkHmChange(i, v) {
   n = Math.min(3, Math.max(0.1, Math.round(n * 10) / 10));
   const w = _estUI.work[i];
   if (n === 1) delete w.hm; else w.hm = n;
-  const el = document.querySelector(`#estWorkList [data-est-hm="${i}"]`);
-  if (el) el.value = n;
+  // 重绘整行：编辑条收起、名称旁徽标按新值刷新（默认1＝淡「系数」，非1＝橙色「×N」）
+  renderEstimateWorkList();
   estRecalc();
+}
+
+/* 系数徽标就地编辑（2026-12-19 方案A）：点名称旁的「系数/×N」→ 展开一个输入框，回车或点确定提交，Esc 取消 */
+function estWorkHmEdit(i, btn) {
+  if (!_estUI || !_estUI.work[i] || !btn) return;
+  const cur = _estUI.work[i].hm || 1;
+  const wrap = document.createElement("span");
+  wrap.className = "est-hm-edit";
+  wrap.innerHTML = `<span>工时系数×</span><input type="number" class="est-hm-input" min="0.1" max="3" step="0.1" value="${cur}" title="本单工时系数，默认 1＝不调整"/>`
+    + `<button type="button" class="est-hm-ok" title="确定">✓</button>`;
+  btn.parentNode.replaceChild(wrap, btn);
+  const inp = wrap.querySelector("input");
+  const ok = wrap.querySelector("button");
+  if (inp) { inp.focus(); inp.select(); }
+  const commit = () => estWorkHmChange(i, inp ? inp.value : 1);
+  if (ok) ok.addEventListener("click", commit);
+  if (inp) {
+    inp.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") { ev.preventDefault(); commit(); }
+      else if (ev.key === "Escape") { ev.preventDefault(); renderEstimateWorkList(); }
+    });
+  }
 }
 
 /* 行级「高空」标记：一单里门头 4 米 + 楼顶字 25 米时，只给楼顶字这行标高空 */
@@ -41373,6 +41532,11 @@ function renderEstimateResult(r, ctx) {
       <td class="est-row-act"><button class="est-row-del" onclick="estRemoveWork(${validIdx[j]})" title="从清单删掉这一项">×</button></td>
     </tr>`).join("");
   const crewTxt = r.crew ? (r.crew.solo ? "1 人即可" : `建议 <b>${r.crew.people} 人</b>，约 <b>${r.crew.planDays} 天</b>（${esc(r.crew.level || '')}）`) : "—";
+  // 施工组织建议配合说明（2026-12-19）：门头/大字/吊装这类活物理上要两人以上，
+  // 不能只按工时算成 1 人。列出"因为哪几项要几人"，纯建议不改金额。
+  const crewWhy = (r.crew && r.crew.reasons && r.crew.reasons.length)
+    ? `<div class="est-crew-why">需配合：${r.crew.reasons.map((x) => esc(x.n) + ' ' + x.min + '人').join('、')}${r.crew.boosted ? `，工时只够 ${r.crew.byHours} 人，按工序加到 ${r.crew.people} 人` : ''}</div>`
+    : "";
   // 工艺增项占比护栏（2026-11-22）：工艺是把双刃剑，全勾能把小门头翻倍。
   // 单独列一行让用户看到"这笔钱是包边/雨棚加的"，占比 >60% 提醒核对重复勾选。
   let exFee = 0, baseFee = 0, exCnt = 0;
@@ -41406,7 +41570,8 @@ function renderEstimateResult(r, ctx) {
       ${r.matFee ? `<div class="est-total-line"><span>材料费</span><b>${fmtEstMoney(r.matFee)}</b></div>` : ''}
       ${r.auxFee ? `<div class="est-total-line"><span>辅材费（材料 ${r.auxRatio}%）</span><b>${fmtEstMoney(r.auxFee)}</b></div>` : ''}
       <div class="est-total-line grand"><span>合计</span><b>${fmtEstMoney(r.grand)}</b></div>
-      <div class="est-total-line"><span>施工组织建议</span><b>${crewTxt}</b></div>
+      <div class="est-total-line est-crew-line"><span>施工组织建议</span><b>${crewTxt}</b></div>
+      ${crewWhy}
       ${exWarn ? `<div class="est-ex-warn">⚠ 工艺增项已占主干 ${Math.round(exRatio * 100)}%：包边/檐口/雨棚/底板这类多为可选项，核对是否重复勾选或计量方式不合适（门头工艺在拆解面板可取消）。</div>` : ''}
     </div>
     ${estDoorCraftNote()}
@@ -41569,6 +41734,34 @@ function estUnitPrice(it, params, WH) {
   const rate = Estimate && Estimate.tradeRate ? Estimate.tradeRate(it, p) : 36;
   return Math.round(h * rate);
 }
+/* ===== 最近常用施工项（2026-12-19）：只记手动点选过的项，本地存储，最多 12 项。
+   目的：常用的活不用每次翻 14 个分类找。纯本地使用习惯，不进 estimate_config、不全员共享。 */
+const EST_RECENT_KEY = "estimate_recent_picks";
+function estRecentPicks() {
+  try {
+    const a = JSON.parse(localStorage.getItem(EST_RECENT_KEY) || "[]");
+    return Array.isArray(a) ? a.filter((x) => typeof x === "string") : [];
+  } catch (_) { return []; }
+}
+function estRecordRecentPick(id) {
+  if (!id) return;
+  const prev = estRecentPicks().filter((x) => x !== id);
+  const next = [id, ...prev].slice(0, 12);
+  try { localStorage.setItem(EST_RECENT_KEY, JSON.stringify(next)); } catch (_) {}
+}
+/* 单个施工项 chip（分类区与「最近常用」共用同一套价格/协议价标注） */
+function estPickChipHtml(it, storeId) {
+  if (!it) return "";
+  const p = estCfg().params || {};
+  const TRADES = Estimate.TRADES || {};
+  const tr = TRADES[it.tr] ? TRADES[it.tr].n : "";
+  const price = estUnitPrice(it, p, estCfg().WH || {});
+  const ap = estAgreementFor(it.id, storeId || "");
+  const priceTag = ap ? (ap.tiered ? `协议 阶梯¥${ap.p}起` : `协议 ¥${ap.p}`) : (price !== "" ? " ≈¥" + price : "");
+  const apTip = ap ? (ap.tiered ? ` ｜ ${ap.scope} 阶梯价 ${estAgreementText(ap)}` : ` ｜ ${ap.scope} ¥${ap.p}/${it.u}`) : "";
+  const tip = (it.m || "") + (tr ? " ｜ " + tr + " " + price + "元/" + it.u : "") + apTip;
+  return `<button class="est-pick-chip${ap ? " is-agreement" : ""}" data-id="${esc(it.id)}" title="${esc(tip)}" onclick="estPickAdd('${esc(it.id)}')">${esc(it.n)}<span>${esc(it.u || '')}${priceTag}</span></button>`;
+}
 function estOpenQuickAdd() {
   if (!window.Estimate) return;
   const groups = Estimate.WORK_GROUPS || [];
@@ -41576,19 +41769,25 @@ function estOpenQuickAdd() {
   const TRADES = Estimate.TRADES || {};
   // 折合人工单价（工时×工种单价）：直接标在选项上，选的时候就能对照本地市场价
   const priceOf = (it) => estUnitPrice(it, p, estCfg().WH || {});
+  const storeId = _estUI ? _estUI.storeId : "";
   const rows = groups.map((grp) => `
     <div class="est-pick-cat">${esc(grp.g)}</div>
     <div class="est-pick-chips">${grp.rows.map((a) => {
       const it = Estimate.WORK_ITEMS.find((x) => x.id === a[0]);
-      const tr = it && TRADES[it.tr] ? TRADES[it.tr].n : "";
-      const price = priceOf(it);
-      // 协议价（2026-12-18）：当前门店有协议价的项直接标「协议 ¥x/单位」，阶梯价标「协议 阶梯¥x起」
-      const ap = it ? estAgreementFor(it.id, _estUI ? _estUI.storeId : "") : null;
-      const priceTag = ap ? (ap.tiered ? `协议 阶梯¥${ap.p}起` : `协议 ¥${ap.p}`) : (price !== "" ? " ≈¥" + price : "");
-      const apTip = ap ? (ap.tiered ? ` ｜ ${ap.scope} 阶梯价 ${estAgreementText(ap)}` : ` ｜ ${ap.scope} ¥${ap.p}/${it.u}`) : "";
-      const tip = (it && it.m ? it.m : "") + (tr ? " ｜ " + tr + " " + price + "元/" + (it ? it.u : "") : "") + apTip;
-      return `<button class="est-pick-chip${ap ? " is-agreement" : ""}" data-id="${esc(a[0])}" title="${esc(tip)}" onclick="estPickAdd('${esc(a[0])}')">${esc(a[1])}<span>${esc(it ? it.u : '')}${priceTag}</span></button>`;
+      return estPickChipHtml(it, storeId);
     }).join("")}</div>`).join("");
+  // 最近常用（独立容器，搜索时隐藏，避免「一键全加」把置顶项重复累加）
+  const recentWrap = (() => {
+    const ids = estRecentPicks();
+    if (!ids.length) return "";
+    const chips = ids.map((id) => Estimate.WORK_ITEMS.find((x) => x.id === id))
+      .filter(Boolean).map((it) => estPickChipHtml(it, storeId)).join("");
+    if (!chips) return "";
+    return `<div class="est-recent-wrap" id="estRecentWrap">
+      <div class="est-pick-cat est-recent-cat">🕘 最近常用 <span class="est-pick-desc">最近点过的施工项，置顶免翻分类</span></div>
+      <div class="est-pick-chips">${chips}</div>
+    </div>`;
+  })();
   // 校准 + 施工项增删入口（有测算管理权限者可见）
   const adminBar = estCanManage()
     ? `<div class="est-pick-admin"><span>施工项可增删改 / 全员共享</span><span class="est-pick-admin-btns"><button class="btn small outline" onclick="estOpenWhCalib()">✏️ 校准工时</button><button class="btn small outline" onclick="estOpenCfgHub('items')">⚙️ 管理施工项</button></span></div>`
@@ -41600,10 +41799,16 @@ function estOpenQuickAdd() {
       <div class="est-batch-bar"><label>默认数量 <input type="number" id="estBatchQty" value="1" min="1" step="1"/></label><button class="btn small primary" onclick="estBatchAdd()">批量加入</button></div>
     </div>
   </div>`;
+  // 每项数量提到抽屉顶部（2026-12-19）：点分类 chip / 搜索全加 / 加入勾选 都按这个数，
+  // 不必先加进清单再逐行改；加进清单后仍可在清单里单独改某一行。
+  const qtyBar = `<div class="est-pick-qtybar">
+    <label for="estPickQty">每项数量</label>
+    <input type="number" id="estPickQty" class="est-qty-input" value="1" min="0.5" step="0.5" title="点选 / 搜索 / 批量加入都按这个数量；加入后还能在清单里逐行改"/>
+    <span class="est-tip">点选、搜索、批量都按这个数，加入后可逐行改</span>
+  </div>`;
   const search = `<div class="est-pick-search">
     <input class="input" id="estPickSearch" placeholder="搜名称加入（一键全加）…" oninput="estFilterPick(this.value)"/>
-    <input type="number" id="estPickQty" class="est-qty-input" value="1" min="1" step="1" title="每项加入数量"/>
-    <button class="btn small primary" onclick="estAddMatched()" title="把搜索到的施工项一次全加进清单（每项数量取上面填的数）">一键全加</button>
+    <button class="btn small primary" onclick="estAddMatched()" title="把搜索到的施工项一次全加进清单（每项数量取顶部「每项数量」）">一键全加</button>
   </div>
   <div id="estMatchBar" class="est-match-bar" hidden>
     <label><input type="checkbox" id="estMatchAll" onchange="estToggleMatchAll(this.checked)"/> 全选</label>
@@ -41611,7 +41816,7 @@ function estOpenQuickAdd() {
     <button class="btn small" onclick="estAddSelected()" title="只加入下面勾选的项，没勾就先勾几个">加入勾选</button>
   </div>
   <div id="estMatchList" class="est-match-list" hidden></div>`;
-  estShowDrawer("常用施工项（点选 / 联想 / 批量）", `${adminBar}${batch}${search}<div id="estPickList">${rows}</div>`);
+  estShowDrawer("常用施工项（点选 / 联想 / 批量）", `${adminBar}${qtyBar}${batch}${search}${recentWrap}<div id="estPickList">${rows}</div>`);
 }
 
 /* ===== 多面门头录入（2026-12-10）=====
@@ -42395,6 +42600,9 @@ async function estSaveWhCalib() {
 
 function estFilterPick(q) {
   q = (q || "").trim().toLowerCase();
+  // 搜索时隐藏「最近常用」，避免它与分类区同名项被「一键全加」重复累加
+  const recent = document.getElementById("estRecentWrap");
+  if (recent) recent.style.display = q ? "none" : "";
   let visible = 0;
   document.querySelectorAll("#estPickList .est-pick-chip").forEach((b) => {
     const show = !q || (b.textContent || "").toLowerCase().includes(q);
@@ -42441,7 +42649,7 @@ function estAddByIds(ids, q) {
   let ok = 0;
   ids.forEach((id) => {
     const it = (Estimate.WORK_ITEMS || []).find((x) => x.id === id);
-    if (it) { estAddWork({ type: "lib", id: it.id, n: it.n, u: it.u, q }); ok++; }
+    if (it) { estAddWork({ type: "lib", id: it.id, n: it.n, u: it.u, q }); estRecordRecentPick(it.id); ok++; }
   });
   const equip = estAutoLinkEquip(1); // 机械工序自动关联设备租赁（台班/进场费）
   renderEstimateWorkList(); estRecalc();
@@ -42450,8 +42658,12 @@ function estAddByIds(ids, q) {
 function estPickAdd(id, qty) {
   const it = (Estimate.WORK_ITEMS || []).find((x) => x.id === id);
   if (!it) return;
-  const n = Number(qty) || 1;
+  // 数量来源优先级：显式传入 > 抽屉顶部「每项数量」框 > 默认 1。
+  // 不传数量时读取顶部框，让"点选前先定数量"成为默认路径（2026-12-19）。
+  const box = document.getElementById("estPickQty");
+  const n = Number(qty) || Number(box && box.value) || 1;
   estAddWork({ type: "lib", id: it.id, n: it.n, u: it.u, q: n });
+  estRecordRecentPick(it.id); // 记录到「最近常用」
   const equip = estAutoLinkEquip(1); // 机械工序自动关联设备租赁
   renderEstimateWorkList(); estRecalc();
   toast("已添加：" + it.n + "×" + n + "（数量可在清单里改）" + (equip.length ? "；自动关联设备 " + equip.length + " 项" : ""));
@@ -45102,9 +45314,10 @@ function estFromProjectForm(kind) {
         customEl.value = merged.join("、");
         ggAutoGrowTextarea(customEl, 72, 260);
       }
-      // 快照已写隐藏字段，随 saveProject 一起落库（不改工程金额）
-      // 详情/表单内即时反馈：明确告诉用户金额已现、点按钮才进报价
-      const amtTxt = snapshot.grand > 0 ? `，测算合计 ${wcMoneyText(snapshot.grand)}（点「填入工程金额」才写进报价）` : "";
+      // 快照已写隐藏字段，随 saveProject 一起落库。金额自动带出（自动模式才写，手填价不碰）。
+      const amtTxt = snapshot.grand > 0
+        ? (window._wcAmountManual ? `，测算合计 ${wcMoneyText(snapshot.grand)}（当前为手动金额，点来源提示里的「恢复自动」可按测算带出）` : `，工程金额已按施工量自动带出 ${wcMoneyText(wcAmountPlan("wcForm").amt)}`)
+        : "";
       toast(`已回填 ${workNames.length} 项施工内容与工时明细${amtTxt}`);
       closeEstimateModal(); // 恢复预约表单，明细已回填到表单状态
     }
