@@ -980,7 +980,7 @@ function showRescheduleInfo(projectId) {
     if (!up && !down) {
       feeHtml = `<div class="reschedule-info__fee is-flat">💰 费用影响：档位未变（${esc(rd.toLabel)}），施工费无变化</div>`;
     } else {
-      const fee = Math.round(Math.abs(getLaborFee(p) * rd.deltaRate) * 100) / 100;
+      const fee = Math.round(Math.abs(bookingBase(p) * rd.deltaRate) * 100) / 100;
       const pctTxt = Math.round(Math.abs(rd.deltaRate) * 100);
       const approved = p.bookingAdj && p.bookingAdj.approved;
       feeHtml = `<div class="reschedule-info__fee ${up ? "is-up" : "is-down"}">
@@ -2748,6 +2748,14 @@ function getLaborFee(p) {
  *     爽约免单：到预约点工程部既没协商也没开工 → 施工费归零
  *     到场客户原因：按实际出场工时×工价计应付施工费（如出场2h付2h）
  * ============================================================ */
+/* 门店付工程部的「应付施工费」基准（2026-12-21 修正）：= 预约金额（客户付门店的总价），
+   **不减成本扣项**。成本扣项（材料/外协/现场成本）是工程部垫付支出，结算时门店须连本归还；
+   旧实现误用工费（预约金额−扣项）作基准，等于让工程部倒贴材料钱，已废止。
+   与 getLaborFee（工费，用于施工人分成池）是两条独立口径，切勿混用。 */
+function bookingBase(p) {
+  if (!p) return 0;
+  return Math.max(0, Number(p.projectAmount) || 0);
+}
 const BOOKING_LEVELS = {
   standard: { label: "提前2天（标准）", rate: 0 },
   rush1:    { label: "提前1天（加急）", rate: 0.10 },
@@ -2849,7 +2857,7 @@ function bookingRescheduleDiff(origDate, curDate, todayStr) {
    待同意时把潜在加急补回 amount，让用户看到"同意后会付多少"，并标 pending。纯函数。 */
 function bookingCardPayable(p) {
   const adj = bookingAdjNormalize((p && p.bookingAdj) || {});
-  const base = getLaborFee(p);
+  const base = bookingBase(p);
   const r = bookingFeeCalc({
     amount: base, level: adj.level, approved: bookingApprovalIsEffective(adj, adj.level),
     delayDays: adj.delayDays, waived: !!adj.waived,
@@ -2927,6 +2935,9 @@ function settlementSummary(projects) {
 
 /* 门店结算汇总 HTML：两张独立口径的账，明确不混加。 */
 function settlementSummaryHtml(projects) {
+  // 导出按钮复用当前筛选口径：渲染时把筛选后的项目缓存下来，导出函数直接读取，
+  // 避免重新拼接筛选逻辑导致「看到的」与「导出的」不一致。纯内存缓存，不写库。
+  try { if (typeof window !== "undefined") window.__settleSummaryProjects = projects || []; } catch (e) {}
   const s = settlementSummary(projects);
   const money = (v) => "¥" + (Number(v) || 0).toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const row = (g) => `<tr>
@@ -2939,7 +2950,10 @@ function settlementSummaryHtml(projects) {
   </tr>`;
   const empty = `<tr><td colspan="6" style="text-align:center;color:var(--muted);padding:12px;">所选范围内暂无项目</td></tr>`;
   return `
-    <h3 class="stats-subhead">🏬 门店结算汇总</h3>
+    <div class="stats-subhead" style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+      <span>🏬 门店结算汇总</span>
+      <button class="btn small" onclick="exportSettlementSummary()" title="导出当前筛选口径的门店结算汇总（含两套账 + 项目明细）">⬇ 导出结算汇总</button>
+    </div>
     <div class="stats-analysis info" style="line-height:1.7;">两笔账<b>分开统计、互不混加</b>：① <b>预约结算</b>＝门店付工程部的施工费（工费±加急/延期/免单/到场，标准预约即工费）；② <b>结算单</b>＝按测算快照生成的逐项结算凭证金额。两笔账都<b>不进提成统计、不进工费、不进分成池</b>。按当前筛选的门店与周期统计。</div>
     <div class="detail-block" style="padding:0;overflow:hidden;margin-top:4px;">
       <table class="data settle-summary-table">
@@ -2955,6 +2969,126 @@ function settlementSummaryHtml(projects) {
         </tr></tfoot>
       </table>
     </div>`;
+}
+
+/* 导出门店结算汇总（2026-12-21）：纯展示层导出，读渲染时缓存的筛选项目，
+   生成「门店汇总 + 项目明细」两张表，两套账分列、互不混加。
+   铁律：只读 settlementSummary / bookingCardPayable / settlementSheet，
+   不写库、不碰 projectAmount / laborFee / 分成池 / booking_adj。 */
+async function exportSettlementSummary() {
+  let projects = (typeof window !== "undefined" && window.__settleSummaryProjects) || null;
+  if (!projects || !projects.length) { toast("当前筛选下暂无可导出的结算汇总"); return; }
+  const s = settlementSummary(projects);
+  const month = (() => { const el = document.getElementById("statsMonth"); return el && el.value ? el.value : "全部"; })();
+  const period = (() => { const el = document.getElementById("statsPeriod"); return el && el.value ? el.value : ""; })();
+  const periodLabel = period === "quarter" ? "季度" : period === "year" ? "年度" : "月度";
+  const sheetStatusCn = { pending: "待确认", locked: "已锁定", void: "已作废", rejected: "已退回" };
+  const yuan = (v) => Math.round((Number(v) || 0) * 100) / 100;
+
+  try {
+    const ExcelJS = await ensureExcelJS();
+    const wb = new ExcelJS.Workbook();
+    wb.creator = "广告施工预约系统";
+    wb.created = new Date();
+    wb.modified = new Date();
+    const moneyFmt = '¥#,##0.00';
+    const headFill = { type: "pattern", pattern: "solid", fgColor: { argb: "FFE2E8F0" } };
+    const headFont = { bold: true, color: { argb: "FF1E293B" } };
+    const titleFont = { bold: true, size: 12, color: { argb: "FF1E293B" } };
+    const noteFont = { italic: true, color: { argb: "FF64748B" }, size: 10 };
+    const moneyNum = { numFmt: moneyFmt, alignment: { horizontal: "right" } };
+    const intNum = { numFmt: '0', alignment: { horizontal: "right" } };
+    const styleHead = (sheet, rowNo) => {
+      sheet.getRow(rowNo).eachCell((cell) => { cell.fill = headFill; cell.font = headFont; cell.alignment = { horizontal: "center", vertical: "middle" }; });
+    };
+
+    /* ---- Sheet 1：门店汇总（与界面表格同口径） ---- */
+    const sum = wb.addWorksheet("门店汇总");
+    sum.columns = [
+      { header: "门店", key: "name", width: 20 },
+      { header: "项目数", key: "projectCount", width: 10 },
+      { header: "① 应付施工费", key: "bookingTotal", width: 16 },
+      { header: "有调整单数", key: "changedCount", width: 12 },
+      { header: "待批单数", key: "pendingCount", width: 11 },
+      { header: "待批金额", key: "pendingTotal", width: 15 },
+      { header: "② 结算单金额", key: "sheetTotal", width: 16 },
+      { header: "结算单数", key: "sheetCount", width: 11 },
+      { header: "已锁定单数", key: "lockedCount", width: 12 },
+    ];
+    // 口径说明（第一行标题 + 第二行说明），表头下移到第 3 行
+    sum.insertRows(1, [[`门店结算汇总 · ${month}（${periodLabel}）`], ["两笔账分开统计、互不混加；均不进提成统计、不进工费、不进分成池。"]]);
+    sum.mergeCells("A1:I1"); sum.getCell("A1").font = titleFont;
+    sum.mergeCells("A2:I2"); sum.getCell("A2").font = noteFont;
+    styleHead(sum, 3); // 插入两行说明后，表头下移到第 3 行
+    s.stores.forEach((g) => {
+      const row = sum.addRow({
+        name: g.name, projectCount: g.projectCount,
+        bookingTotal: yuan(g.booking.total), changedCount: g.booking.changedCount,
+        pendingCount: g.booking.pendingCount, pendingTotal: yuan(g.booking.pendingTotal),
+        sheetTotal: yuan(g.sheet.total), sheetCount: g.sheet.count, lockedCount: g.sheet.lockedCount,
+      });
+      ["bookingTotal", "pendingTotal", "sheetTotal"].forEach((k) => Object.assign(row.getCell(k), moneyNum));
+      ["projectCount", "changedCount", "pendingCount", "sheetCount", "lockedCount"].forEach((k) => Object.assign(row.getCell(k), intNum));
+    });
+    const totalRow = sum.addRow({
+      name: "合计", projectCount: s.projectCount,
+      bookingTotal: yuan(s.totals.booking.total), changedCount: s.totals.booking.changedCount,
+      pendingCount: s.totals.booking.pendingCount, pendingTotal: yuan(s.totals.booking.pendingTotal),
+      sheetTotal: yuan(s.totals.sheet.total), sheetCount: s.totals.sheet.count, lockedCount: s.totals.sheet.lockedCount,
+    });
+    totalRow.eachCell((cell) => { cell.font = { bold: true }; });
+    ["bookingTotal", "pendingTotal", "sheetTotal"].forEach((k) => Object.assign(totalRow.getCell(k), moneyNum));
+    ["projectCount", "changedCount", "pendingCount", "sheetCount", "lockedCount"].forEach((k) => Object.assign(totalRow.getCell(k), intNum));
+
+    /* ---- Sheet 2：项目明细（逐单，方便门店对账追溯） ---- */
+    const detail = wb.addWorksheet("项目明细");
+    detail.columns = [
+      { header: "门店", key: "store", width: 18 },
+      { header: "项目", key: "name", width: 26 },
+      { header: "客户", key: "customer", width: 16 },
+      { header: "预约时间", key: "time", width: 20 },
+      { header: "状态", key: "status", width: 12 },
+      { header: "① 应付施工费", key: "booking", width: 16 },
+      { header: "预约结算状态", key: "bookingState", width: 14 },
+      { header: "② 结算单金额", key: "sheet", width: 16 },
+      { header: "结算单状态", key: "sheetState", width: 12 },
+    ];
+    detail.insertRows(1, [["项目明细 · 两套账分列，均不进提成/工费/分成池"]]);
+    detail.mergeCells("A1:I1"); detail.getCell("A1").font = titleFont;
+    styleHead(detail, 2); // 插入一行说明后，表头下移到第 2 行
+    projects.forEach((p) => {
+      if (!p || p.status === STATUS.CANCELLED) return;
+      let bp = null;
+      try { bp = (typeof bookingCardPayable === "function") ? bookingCardPayable(p) : null; } catch (e) { bp = null; }
+      const adj = (p.bookingAdj && typeof p.bookingAdj === "object") ? p.bookingAdj : {};
+      let bookingState = "—";
+      if (bp && bp.pending) bookingState = "待批";
+      else if (adj.waived) bookingState = "爽约免单";
+      else if (bp && bp.hasChange) bookingState = "已生效";
+      const sh = p.settlementSheet;
+      const shValid = sh && sh.status !== "void" && sh.status !== "rejected";
+      const row = detail.addRow({
+        store: (() => { try { return (typeof storeName === "function" && storeName(p.storeId)) || "未分配门店"; } catch (e) { return "未分配门店"; } })(),
+        name: p.name || "(未命名项目)", customer: p.customer || "",
+        time: p.appointmentTime || "", status: p.status || "",
+        booking: bp ? yuan(bp.amount) : "", bookingState,
+        sheet: shValid ? yuan(sh.grand) : "", sheetState: sh ? (sheetStatusCn[sh.status] || sh.status) : "",
+      });
+      ["booking", "sheet"].forEach((k) => { if (row.getCell(k).value !== "") Object.assign(row.getCell(k), moneyNum); });
+    });
+
+    const buf = await wb.xlsx.writeBuffer();
+    const blob = new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `门店结算汇总_${month}.xlsx`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    toast("已导出结算汇总 Excel");
+  } catch (e) {
+    console.error("导出结算汇总失败:", e);
+    toast("导出失败，请重试");
+  }
 }
 
 /* 卡片预约结算行（独立一行，不塞进绿色工程金额条）：
@@ -3050,7 +3184,7 @@ function bookingSettleBlockHtml(p) {
   const has = !!(adj.level && adj.level !== "standard") || adj.waived || (Number(adj.delayDays) > 0) || (Number(adj.onsiteHours) > 0);
   const approvalStatus = bookingApprovalStatus(adj, adj.level);
   const r = bookingFeeCalc({
-    amount: getLaborFee(p), level: adj.level, approved: bookingApprovalIsEffective(adj, adj.level),
+    amount: bookingBase(p), level: adj.level, approved: bookingApprovalIsEffective(adj, adj.level),
     delayDays: adj.delayDays, waived: !!adj.waived,
     onsiteHours: adj.onsiteHours, hourlyRate: adj.hourlyRate,
   });
@@ -3065,26 +3199,44 @@ function bookingSettleBlockHtml(p) {
     `<option value="${v}" ${v === offsetVal ? "selected" : ""}>${l}</option>`).join("");
   const apprOpts = [["none", "未设置"], ["pending", "待审批"], ["approved", "已同意（计入加价/优惠）"], ["rejected", "已拒绝（均不计入）"]]
     .map(([v, l]) => `<option value="${v}" ${approvalStatus === v ? "selected" : ""}>${l}</option>`).join("");
+  /* 2026-12-21 审批流改造：状态只读展示（待审批/已同意/已拒绝），有权限者用「同意/拒绝」按钮审批，
+     不再让发起人自己下拉选状态。发起＝档位/延期变动后自动置 pending（见预约/改期写入处）。
+     爽约免单/到场费用仍是低频特殊情形，收进「更多」弹窗。 */
+  const hasOffset = (adj.level && adj.level !== "standard") || dDays > 0;
+  // 三态展示：标准档=无需审批，加急/延期档=待审批/已同意/已拒绝（none 归为待审批，不再显示含糊的「未设置」）
+  const shownStatus = !hasOffset ? "none" : (approvalStatus === "none" ? "pending" : approvalStatus);
+  const statusMeta = {
+    approved: ["✓ 已同意", "ok"],
+    pending:  ["⏳ 待审批", "warn"],
+    rejected: ["✗ 已拒绝", "bad"],
+    none:     ["无需审批", "mute"],
+  }[shownStatus] || ["无需审批", "mute"];
+  const statusLabel = `<span class="ba-status ba-status--${statusMeta[1]}">${statusMeta[0]}</span>`;
+  // 审批按钮：仅待审批 + 有 setBookingSettle 权限（工程部/总经理）显示；点按钮走 bookingApprove
+  const approveBtns = (canEdit && hasOffset && shownStatus === "pending")
+    ? `<span class="ba-approve-btns"><button type="button" class="btn small primary" onclick="bookingApprove('${esc(p.id)}','approved')">同意</button><button type="button" class="btn small outline" onclick="bookingApprove('${esc(p.id)}','rejected')">拒绝</button></span>`
+    : "";
+  const statusFlags = [
+    adj.waived ? `<span class="ba-flag ba-flag--bad">爽约免单</span>` : "",
+    Number(adj.onsiteHours) > 0 ? `<span class="ba-flag ba-flag--info">到场 ${Number(adj.onsiteHours)}h 计费</span>` : "",
+  ].filter(Boolean).join("");
   const inlineEdit = canEdit ? `
     <div class="ba-inline" data-pid="${esc(p.id)}">
       <div class="ba-inline__row">
         <label>时间偏差（提前 / 延后）<select id="baiOffset" class="input" onchange="bookingAdjInlinePreview()">${offsetOpts}</select></label>
-        <label>工程部审批<select id="baiApproval" class="input" onchange="bookingAdjInlinePreview()">${apprOpts}</select></label>
+        <div class="ba-inline__flags"><span class="ba-inline__status-label">审批状态</span>${statusLabel}${approveBtns}${statusFlags ? `<span class="ba-inline__flags-extra">${statusFlags}</span>` : ""}</div>
       </div>
       <input type="hidden" id="baiOffsetOrig" value="${offsetVal}" />
       <input type="hidden" id="baiOrigLevel" value="${esc(adj.level)}" />
       <input type="hidden" id="baiOrigDelay" value="${dDays}" />
-      <div class="ba-inline__row">
-        <label class="ba-inline__check"><input type="checkbox" id="baiWaived" ${adj.waived ? "checked" : ""} onchange="bookingAdjInlinePreview()" /> 爽约免单</label>
-        <span class="ba-inline__onsite">
-          <span class="ba-inline__onsite-label">到场·客户原因</span>
-          <input type="number" id="baiHours" class="input" min="0" step="0.5" value="${Number(adj.onsiteHours) || 0}" onchange="bookingAdjInlinePreview()" /><em>h ×</em>
-          <input type="number" id="baiRate" class="input" min="0" step="1" value="${Number(adj.hourlyRate) || 0}" onchange="bookingAdjInlinePreview()" /><em>元</em>
-        </span>
-      </div>
+      <!-- 审批状态以只读标签展示、按钮审批；hidden 字段供保存读取（值对齐展示态） -->
+      <select id="baiApproval" class="hidden" aria-hidden="true">${apprOpts}</select>
+      <input type="checkbox" id="baiWaived" class="hidden" aria-hidden="true" ${adj.waived ? "checked" : ""} />
+      <input type="number" id="baiHours" class="hidden" aria-hidden="true" value="${Number(adj.onsiteHours) || 0}" />
+      <input type="number" id="baiRate" class="hidden" aria-hidden="true" value="${Number(adj.hourlyRate) || 0}" />
       <div class="ba-inline__foot">
-        <span id="baInlineTotal" class="ba-inline__total">实结 <b>${money(r.total)}</b></span>
-        <button type="button" class="btn small outline" onclick="openBookingAdjForm('${esc(p.id)}')" title="协商/留痕说明">更多</button>
+        <span id="baInlineTotal" class="ba-inline__total" data-pid="${esc(p.id)}">实结 <b>${money(r.total)}</b></span>
+        <button type="button" class="btn small outline" onclick="openBookingAdjForm('${esc(p.id)}')" title="审批 / 爽约免单 / 到场费用 / 留痕说明">更多设置</button>
         <button type="button" class="btn small primary" onclick="saveBookingAdjInline('${esc(p.id)}')">保存结算</button>
       </div>
     </div>` : "";
@@ -3134,7 +3286,10 @@ function bookingSettleBlockHtml(p) {
 function bookingAdjInlinePreview() {
   const host = document.getElementById("baInlineTotal");
   if (!host) return;
-  const p = getProject(host.dataset.pid);
+  // 项目 id 从最近的 .ba-inline 容器取（span 上的 data-pid 为兼容兜底）
+  const wrap = host.closest ? host.closest(".ba-inline") : null;
+  const pid = (wrap && wrap.dataset.pid) || host.dataset.pid;
+  const p = getProject(pid);
   if (!p) return;
   const v = document.getElementById("baiOffset").value;
   const orig = document.getElementById("baiOffsetOrig").value;
@@ -3143,7 +3298,7 @@ function bookingAdjInlinePreview() {
   const lvl = (v === orig) ? (document.getElementById("baiOrigLevel").value || "standard") : split.level;
   const dly = (v === orig) ? (Number(document.getElementById("baiOrigDelay").value) || 0) : split.delayDays;
   const r = bookingFeeCalc({
-    amount: getLaborFee(p),
+    amount: bookingBase(p),
     level: lvl,
     approved: document.getElementById("baiApproval").value === "approved",
     delayDays: dly,
@@ -3196,6 +3351,31 @@ async function saveBookingAdjInline(id) {
   toast("预约结算已保存（独立记账，不进工程金额）");
 }
 
+/* 预约结算审批（2026-12-21）：有权限的人（工程部/总经理）对已发起的加急/延期申请点「同意/拒绝」。
+   只改 approvalStatus/approved + 记日志，不碰 level/delayDays/waived/到场/金额链（v429 铁律）。
+   发起：档位/延期变动后审批状态为 pending；审批后 approved=true 才计入加价/优惠。 */
+async function bookingApprove(id, decision) {
+  const p = getProject(id);
+  if (!p) return;
+  if (!perm.setBookingSettle(p)) { toast("只有109广告工程部可审批预约结算"); return; }
+  if (isReviewed(p)) { toast("已审核项目不可再审批"); return; }
+  if (decision !== "approved" && decision !== "rejected") return;
+  const before = bookingAdjNormalize(p.bookingAdj || {});
+  const hasOffset = (before.level && before.level !== "standard") || before.delayDays > 0;
+  if (!hasOffset) { toast("标准预约无需审批"); return; }
+  if (before.approvalStatus === decision) { toast(decision === "approved" ? "已同意，无需重复操作" : "已拒绝，无需重复操作"); return; }
+  const next = { ...before, approvalStatus: decision, approved: decision === "approved" };
+  const actor = (currentProfile && (currentProfile.name || currentProfile.email)) || "系统";
+  const detail = `审批 ${BOOKING_APPROVAL_STATUS[bookingApprovalStatus(before, before.level)]}→${BOOKING_APPROVAL_STATUS[decision]}（${decision === "approved" ? "加急加价/延期优惠计入" : "均不计入"}）`;
+  next.logs = [...before.logs, { t: new Date().toISOString(), by: actor, action: "booking_approve", before: { approvalStatus: bookingApprovalStatus(before, before.level) }, after: { approvalStatus: decision }, desc: detail }];
+  const ok = await repo.patchProject(id, { bookingAdj: next });
+  if (ok === false || ok === undefined) { await repo.loadAll(true); renderAll(); return; }
+  if (p) p.bookingAdj = next;
+  if (typeof renderAll === "function") renderAll();
+  logOperation("PROJECT_EDIT", id, "预约结算审批：" + detail);
+  toast(decision === "approved" ? "已同意：加急加价 / 延期优惠计入结算" : "已拒绝：加价与优惠均不计入");
+}
+
 /* 打开预约结算设置弹窗（仅 109 工程部/总经理）：加急档/同意/延期/免单/到场工时，一步到位。
    所有字段写入 bookingAdj，保存时仅 patch booking_adj —— 不写金额字段。 */
 function openBookingAdjForm(id) {
@@ -3216,14 +3396,17 @@ function openBookingAdjForm(id) {
       <div class="hint" style="font-size:11px;color:var(--muted);">提前2天为标准（不加价）；提前1天 +10%、当天 +20% 需工程部同意后生效</div>
     </div>
     <div class="form-row">
-      <label>工程部审批</label>
-      <select id="baApproval" class="input">
+      <label>审批状态</label>
+      <div style="display:flex;align-items:center;gap:8px;min-height:32px;">
+        <span class="ba-status ba-status--${({ approved: "ok", pending: "warn", rejected: "bad", none: "mute" })[approvalStatus] || "mute"}">${({ approved: "✓ 已同意", pending: "⏳ 待审批", rejected: "✗ 已拒绝", none: "无需审批" })[approvalStatus] || "无需审批"}</span>
+        <span class="hint" style="font-size:11px;color:var(--muted);">审批请在详情「预约结算」区点「同意 / 拒绝」，此处只设置档位与费用</span>
+      </div>
+      <select id="baApproval" class="hidden" aria-hidden="true">
         <option value="none" ${approvalStatus === "none" ? "selected" : ""}>未设置</option>
         <option value="pending" ${approvalStatus === "pending" ? "selected" : ""}>待审批</option>
-        <option value="approved" ${approvalStatus === "approved" ? "selected" : ""}>已同意（计入加价/优惠）</option>
-        <option value="rejected" ${approvalStatus === "rejected" ? "selected" : ""}>已拒绝（均不计入）</option>
+        <option value="approved" ${approvalStatus === "approved" ? "selected" : ""}>已同意</option>
+        <option value="rejected" ${approvalStatus === "rejected" ? "selected" : ""}>已拒绝</option>
       </select>
-      <div class="hint" style="font-size:11px;color:var(--muted);">加急加价与延期优惠统一由工程部审批：选「已同意」才计入，未同意/拒绝均不计</div>
     </div>
     <div class="form-row">
       <label>工程部原因延期</label>
@@ -3259,7 +3442,7 @@ function openBookingAdjForm(id) {
     onOpen: () => {
       const upd = () => {
         const r = bookingFeeCalc({
-          amount: getLaborFee(p), level: document.getElementById("baLevel").value,
+          amount: bookingBase(p), level: document.getElementById("baLevel").value,
           approved: document.getElementById("baApproval").value === "approved",
           delayDays: Number(document.getElementById("baDelay").value) || 0,
           waived: document.getElementById("baWaived").checked,
@@ -13626,21 +13809,11 @@ function cmCalc() {
   } else {
     window._cmDraft = { pid: p.id, amount: amtVal, items: readCostDeductions("cm") };
   }
-  // 本单实际金额实时汇总（只展示，不写任何金额字段）：工费 = 工程金额 − 成本扣项。
-  // 让用户不再把「扣项合计 ¥0」误读成「这单才 0 元」，一眼看到工程金额与可结算工费。
-  const laborEl = document.getElementById("cmActualLabor");
-  if (laborEl) {
-    const amt = Number(amtVal) || 0;
-    const cd = costDeductionSum("cm");
-    const labor = Math.round(Math.max(0, amt - cd) * 100) / 100;
-    laborEl.textContent = "¥" + labor.toFixed(2);
-    const amtLbl = document.getElementById("cmActualAmt");
-    const cdLbl = document.getElementById("cmActualCd");
-    const foldLbl = document.getElementById("cmFoldSum"); // 折叠摘要里的扣项合计（折叠态也可见）
-    if (amtLbl) amtLbl.textContent = "¥" + amt.toFixed(2);
-    if (cdLbl) cdLbl.textContent = "¥" + cd.toFixed(2);
-    if (foldLbl) foldLbl.textContent = "¥" + cd.toFixed(2);
-  }
+  // 2026-12-21：预约金额行只显示总预约金额，不再展示「− 扣项 = 工费」公式。
+  // 这里只实时刷新成本扣项明细合计（折叠摘要折叠态也可见），工费口径在下方「施工费分配」面板展示。
+  // 全程只展示，不写任何金额字段。
+  const foldLbl = document.getElementById("cmFoldSum");
+  if (foldLbl) foldLbl.textContent = "¥" + costDeductionSum("cm").toFixed(2);
 }
 function cmOnChange() {
   onCostDeductionChange("cm");
@@ -17253,9 +17426,8 @@ function renderPiecePanel(p) {
 
   if (!rows.length) {
     return `<div class="detail-block"><h3>🧮 按项计件</h3>${switcher}
-      <div class="hint" style="padding:14px;background:var(--hover,#f8fafc);border-radius:8px;line-height:1.7;">
-        该项目还没有可计件的施工项。按项计件依赖「施工费测算」拆出的明细行（含金额、非材料）。<br>
-        请先在项目里点「🧮 施工费测算」生成测算快照，再回来认领施工项。
+      <div class="hint" style="padding:12px;background:var(--hover,#f8fafc);border-radius:8px;line-height:1.6;">
+        还没有可计件施工项 → 先做「🧮 施工费测算」生成明细，再回来认领。
       </div></div>`;
   }
 
@@ -18926,7 +19098,6 @@ function renderConstruction() {
         <h3>💰 费用总览</h3>
         <span class="fee-overview__hint">一条链看清钱的去向</span>
       </div>
-      <div class="fee-overview__step">① 客户付门店 · 预约金额</div>
     ${(() => {
       // 费用管理 板块：工程金额=审核前预约人（建单人）可改 + 管理员（包活金额权限，带门店兜底）
       // 随时可改，两者都走 perm.editContract；成本扣项（材料/现场成本/外协工钱）仅成本扣项权限
@@ -18950,22 +19121,12 @@ function renderConstruction() {
         : (bookerName ? `只读：本单预约人为「${bookerName}」，当前角色无「修改全部项目金额」权限` : "当前角色只读");
       const amt = Number(p.projectAmount) || 0;
       const cdInit = ((Number(p.materialFee) || 0)).toFixed(2);
-      const laborInit = (Math.max(0, amt - (Number(p.materialFee) || 0))).toFixed(2);
       // 2026-12-21 紧凑化：①金额汇总并入标题行（省一整行）；②预约金额 label 与输入框同行；
       // ③成本扣项用原生 <details> 折叠（默认收起，点开才展开明细表）。.cd-row 始终在 DOM，
       // 只是被 details 隐藏——costDeductionSum/readCostDeductions/草稿保护全部不受影响。
       return `
+        <div class="fee-overview__step">① 预约金额 <span class="cm-actual-bar"><span class="cm-actual-bar__amt-input"><input class="input" type="number" min="0" step="0.01" id="cmProjectAmount" value="${amt.toFixed(2)}" ${canAmt ? "" : "disabled"} oninput="cmCalc()" title="总预约金额（预约人/管理员可改）" /></span> <span class="cm-actual-bar__total-tag">总预约金额</span></span>${isReviewed(p) ? `<span class="hint" style="margin:0 0 0 8px;color:var(--warn)">🔒 已审核，费用不可改</span>` : (!canAmt && !canCost ? `<span class="hint" style="margin:0 0 0 8px">${readOnlyWhy}</span>` : "")}</div>
         <div class="detail-block cost-mgmt-block">
-          <div class="assign-head cm-head" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 10px;">
-            <h3>💰 费用管理</h3>
-            <div class="cm-actual-bar">
-              <span>本单实际金额</span>
-              <span class="cm-actual-bar__formula">预约金额 <b id="cmActualAmt" style="display:none;">¥${amt.toFixed(2)}</b><span class="cm-actual-bar__amt-input"><input class="input" type="number" min="0" step="0.01" id="cmProjectAmount" value="${amt.toFixed(2)}" ${canAmt ? "" : "disabled"} oninput="cmCalc()" title="预约金额（预约人/管理员可改）" /></span> − 扣项 <b id="cmActualCd">¥${cdInit}</b></span>
-              <span class="cm-actual-bar__eq">=</span>
-              <span class="cm-actual-bar__labor">工费 <b id="cmActualLabor">¥${laborInit}</b></span>
-            </div>
-            ${isReviewed(p) ? `<span class="hint" style="margin:0;color:var(--warn)">🔒 已审核，费用不可改</span>` : (!canAmt && !canCost ? `<span class="hint" style="margin:0">${readOnlyWhy}</span>` : "")}
-          </div>
           <details class="cm-deduct-fold">
             <summary>成本扣项明细<span class="cm-fold-sum">合计 <b id="cmFoldSum">¥${cdInit}</b></span><span class="cm-fold-tip">${canCost ? "点开添加/修改" : "只读"}</span></summary>
             <div class="cm-fold-body">
@@ -35534,9 +35695,9 @@ if ("serviceWorker" in navigator && window.location.protocol !== "file:") {
   }, true);
 
   // 当前前端版本号，由 release.js 按源文件内容自动计算并与 sw.js 的 VERSION 保持同步。
-  const APP_VERSION = "v7341b27a";
+  const APP_VERSION = "va7859f6e";
   // 展示用发布序号（每次内容变化 +1）；只给界面看，缓存/更新判断仍用上面的内容指纹。
-  const BUILD_NO = 158;
+  const BUILD_NO = 166;
   // 暴露给全局（「我的」页版本块 / 关于弹窗 / 版本状态查询使用）
   window.__APP_VERSION__ = APP_VERSION;
   window.__BUILD_NO__ = BUILD_NO;

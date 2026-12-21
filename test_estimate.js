@@ -5119,7 +5119,7 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
   {
     const a = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
     const coreSrc = a.slice(a.indexOf('const BOOKING_LEVELS'), a.indexOf('/* 预约结算展示块'));
-    const bc = { console, Math, Number, Array, getLaborFee: (p) => Number(p && p.laborFee) || 0, esc: (s) => String(s == null ? "" : s) };
+    const bc = { console, Math, Number, Array, getLaborFee: (p) => Number(p && p.laborFee) || 0, bookingBase: (p) => Number(p && p.projectAmount) || 0, esc: (s) => String(s == null ? "" : s) };
     vm.createContext(bc);
     // const 是词法作用域，不挂 context，手动导出
     vm.runInContext(coreSrc + '\nthis.__calc = bookingFeeCalc; this.__rate = bookingDelayRate; this.__levels = BOOKING_LEVELS; this.__lvlForDate = bookingLevelForDate; this.__dayDiff = bookingDayDiff; this.__resched = bookingRescheduleDiff; this.__cardChip = bookingCardChip; this.__cardPayable = bookingCardPayable;', bc);
@@ -5207,7 +5207,7 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     ck('BZ', '按项计件未认领显示「待认领」而非 ¥0（防白干误读）',
       a.includes('if (!(total > 0)) return `<span class="card-contract__pool is-pending"><i>按项计件</i><b>待认领</b></span>`'));
     // 13b) 卡片显示【变动后应付金额】（真跑 bookingCardChip / bookingCardPayable）
-    const chipObj = (adj) => ({ id: 'p1', laborFee: 1000, bookingAdj: adj });
+    const chipObj = (adj) => ({ id: 'p1', projectAmount: 1000, laborFee: 1000, bookingAdj: adj });
     const chipUp = cardChip(chipObj({ level: 'rush1', approved: true }));       // 加急已同意 → 1100
     const chipPending = cardChip(chipObj({ level: 'rush1', approved: false })); // 待同意 → 潜在 1100 + 待角标
     const chipSame = cardChip(chipObj({ level: 'sameday', approved: true }));   // 当天 → 1200
@@ -6419,19 +6419,20 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     ck('QS', '扣项表格合计改「扣项合计」避免误读为工程总额',
       appSrc.includes('扣项合计 <b id="${prefix}CostDeductionsSum">')
       && !appSrc.includes('>合计 <b id="${prefix}CostDeductionsSum">'));
-    ck('QS', '费用管理板块加「本单实际金额」汇总条（预约金额 − 扣项 = 工费）',
+    ck('QS', '费用管理板块显示总预约金额（去掉 − 扣项 = 工费 公式）',
       appSrc.includes('class="cm-actual-bar"')
-      && appSrc.includes('id="cmActualLabor"')
-      && appSrc.includes('预约金额 <b id="cmActualAmt"')
-      && appSrc.includes('扣项 <b id="cmActualCd">'));
-    ck('QS', '输入金额/扣项时实时刷新本单实际金额汇总',
-      appSrc.includes('const laborEl = document.getElementById("cmActualLabor");')
-      && appSrc.includes('laborEl.textContent = "¥" + labor.toFixed(2);')
-      && appSrc.includes('const cd = costDeductionSum("cm");'));
+      && appSrc.includes('id="cmProjectAmount"')
+      && appSrc.includes('cm-actual-bar__total-tag">总预约金额')
+      && !appSrc.includes('id="cmActualLabor"')
+      && !appSrc.includes('id="cmActualCd"'));
+    ck('QS', '输入扣项时实时刷新成本扣项明细合计',
+      appSrc.includes('const foldLbl = document.getElementById("cmFoldSum");')
+      && appSrc.includes('foldLbl.textContent = "¥" + costDeductionSum("cm").toFixed(2);')
+      && !appSrc.includes('laborEl.textContent'));
     ck('QS', '预约结算标准预约时也显示实结金额（不再只有一句文字）',
       appSrc.includes('标准预约也显示实结金额')
       && appSrc.includes('实结金额（门店 → 工程部）')
-      && css.includes('.cm-actual-bar__labor b'));
+      && css.includes('.cm-actual-bar__total-tag'));
   }
 
   // QT：完工云端写入失败不再假成功（2026-12-21）
@@ -6471,7 +6472,7 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     const css = fs.readFileSync(path.join(ROOT, 'styles.css'), 'utf8');
     ck('CV', '详情页用 fee-overview 外壳包住三块',
       appSrc.includes('<div class="fee-overview">')
-      && appSrc.includes('class="fee-overview__step">① 客户付门店')
+      && appSrc.includes('class="fee-overview__step">① 预约金额')
       && appSrc.includes('class="fee-overview__step">② 工费 → 施工人')
       && appSrc.includes('class="fee-overview__step">③ 门店付工程部'));
     ck('CV', '三块内部函数入口全保留且挂在外壳内',
@@ -6491,10 +6492,11 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
   // CW：费用总览四项优化（2026-12-21）
   {
     // P0 术语统一：费用总览块内「工程金额」→「预约金额」，与分区①标题一致
-    ck('CW', 'P0 费用管理 label 改「预约金额」（已并入顶部汇总条）',
-      appSrc.includes('预约金额 <b id="cmActualAmt"'));
-    ck('CW', 'P0 本单实际金额汇总条用「预约金额 − 扣项 = 工费」',
-      appSrc.includes('预约金额 <b id="cmActualAmt"')
+    ck('CW', 'P0 费用管理 label 为「预约金额」（已并入①标题行）',
+      appSrc.includes('class="fee-overview__step">① 预约金额 <span class="cm-actual-bar"'));
+    ck('CW', 'P0 预约金额行显示总预约金额，不再显示扣项/工费公式',
+      appSrc.includes('cm-actual-bar__total-tag">总预约金额')
+      && !appSrc.includes('− 扣项 <b id="cmActualCd">')
       && !appSrc.includes('工程金额 <b id="cmActualAmt">'));
     // P1 切换条说明：选中包活分成时描述当前模式，不再误显示按项计件说明
     ck('CW', 'P1 结算方式说明随当前模式（包活分成不再显示逐项认领说明）',
@@ -6585,11 +6587,13 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
   // CZ 组（2026-12-21）：预约结算就地编辑版面整理——到场横排、金额不重复
   {
     const settleFn = appSrc.slice(appSrc.indexOf("function bookingSettleBlockHtml("), appSrc.indexOf("function bookingAdjInlinePreview("));
-    ck('CZ', '到场·客户原因改为横排（span + em，不再是被 column 的 label）',
-      settleFn.includes('<span class="ba-inline__onsite">')
-      && settleFn.includes('<em>h ×</em>')
-      && settleFn.includes('<em>元</em>')
-      && !settleFn.includes('<label>到场·客户原因'));
+    // 2026-12-21 版面精简：到场费用从主区移入「更多」弹窗（openBookingAdjForm 内仍横排），
+    // 主区只保留 hidden 字段供预览/保存读取 + 只读状态角标。
+    ck('CZ', '到场·客户原因收进「更多」弹窗（横排 label+em），主区不再有可见到场控件',
+      settleFn.includes('<input type="number" id="baiHours" class="hidden"')
+      && settleFn.includes('<input type="number" id="baiRate" class="hidden"')
+      && !settleFn.includes('<span class="ba-inline__onsite">')
+      && !settleFn.includes('<em>h ×</em>'));
     ck('CZ', '有编辑权限时金额只在编辑区显示一次（body 两处金额行按 canEdit 隐藏）',
       (settleFn.match(/canEdit \? "" : `<div style="display:flex;justify-content:space-between/g) || []).length >= 2
       && cssSrc.includes('.ba-inline__onsite'));
@@ -6606,7 +6610,7 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
   {
     const near = (x, y) => Math.abs(x - y) < 0.005;
     const daSrc = appSrc.slice(appSrc.indexOf('const BOOKING_LEVELS'), appSrc.indexOf('/* 预约结算展示块'));
-    const dc = { console, Math, Number, Array, getLaborFee: () => 0 };
+    const dc = { console, Math, Number, Array, getLaborFee: () => 0, bookingBase: () => 0 };
     vm.createContext(dc);
     vm.runInContext(daSrc + '\nthis.__calc = bookingFeeCalc; this.__status = bookingApprovalStatus;', dc);
     const coreCalc = (o) => dc.__calc(o);
@@ -6626,15 +6630,19 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       && normStatus({ level: 'standard', delayDays: 1, approvalStatus: 'rejected' }, 'standard') === 'rejected'
       && normStatus({ level: 'standard', delayDays: 1, approved: false }, 'standard') === 'none');
     const settleFn = appSrc.slice(appSrc.indexOf("function bookingSettleBlockHtml("), appSrc.indexOf("function bookingAdjInlinePreview("));
-    ck('DA', '界面：档位(提前)与延期(延后)合并为单一「时间偏差」下拉 + 工程部审批',
-      settleFn.includes('>工程部审批<select id="baiApproval"')
-      && settleFn.includes('时间偏差（提前 / 延后）<select id="baiOffset"')
+    // 2026-12-21 版面精简：审批下拉从主区移入 hidden（编辑走「更多」弹窗），
+    // 主区改只读状态角标；下拉仍在 DOM 供预览/保存读取，档位合并逻辑不变。
+    ck('DA', '界面：时间偏差单一合并下拉 + 审批下拉保留在 hidden 供读取 + 只读状态角标',
+      settleFn.includes('时间偏差（提前 / 延后）<select id="baiOffset"')
+      && settleFn.includes('<select id="baiApproval" class="hidden"')
+      && settleFn.includes('ba-inline__flags')
+      && !settleFn.includes('<label>工程部审批<select')
       && !settleFn.includes('id="baiLevel"')
-      && !settleFn.includes('id="baiDelay"')
-      && settleFn.indexOf('id="baiOffset"') < settleFn.indexOf('id="baiApproval"'));
-    ck('DA', '审批选项文案覆盖加价/优惠双口径（就地+弹窗一致）',
-      (appSrc.match(/已同意（计入加价\/优惠）/g) || []).length >= 2
-      && (appSrc.match(/已拒绝（均不计入）/g) || []).length >= 2);
+      && !settleFn.includes('id="baiDelay"'));
+    ck('DA', '审批流文案覆盖加价/优惠双口径（审批按钮 toast + 日志）',
+      appSrc.includes('已同意：加急加价 / 延期优惠计入结算')
+      && appSrc.includes('已拒绝：加价与优惠均不计入')
+      && appSrc.includes('加急加价/延期优惠计入'));
     ck('DA', '改期流程写延期时显式落 approvalStatus=approved + approved=true',
       /adj\.approvalStatus = "approved";\s*\n\s*adj\.approved = true;/.test(appSrc));
     ck('DA', '待审批/拒绝提示文案涵盖加急与延期双口径',
@@ -6647,7 +6655,7 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
   {
     // DD 组（2026-12-21）：预约档位(提前)与工程部延期(延后)合并为单一「时间偏差」下拉（展示层）
     const ddSrc = appSrc.slice(appSrc.indexOf('const BOOKING_LEVELS'), appSrc.indexOf('/* 预约结算展示块'));
-    const dc = { console, Math, Number, Array, getLaborFee: () => 0 };
+    const dc = { console, Math, Number, Array, getLaborFee: () => 0, bookingBase: () => 0 };
     vm.createContext(dc);
     vm.runInContext(ddSrc + '\nthis.__offVal = bookingOffsetValue; this.__offSplit = bookingOffsetSplit; this.__calc = bookingFeeCalc;', dc);
     const offVal = (lvl, d) => dc.__offVal(lvl, d);
@@ -6685,12 +6693,10 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
   {
     // CE 组（2026-12-21）：费用管理紧凑化（A 排版 + B 折叠），纯展示层
     const ceCss = fs.readFileSync(path.join(ROOT, 'styles.css'), 'utf8');
-    ck('CE', '金额汇总并入标题行：cm-head 内含 cm-actual-bar，三个实时更新 id 保留',
-      appSrc.includes('class="assign-head cm-head"')
-      && appSrc.includes('<div class="cm-actual-bar">')
-      && appSrc.includes('预约金额 <b id="cmActualAmt"')
-      && appSrc.includes('− 扣项 <b id="cmActualCd">')
-      && appSrc.includes('工费 <b id="cmActualLabor">'));
+    ck('CE', '金额并入①标题行：cm-actual-bar 在 step 内，总预约金额 + 成本扣项明细保留',
+      appSrc.includes('class="fee-overview__step">① 预约金额 <span class="cm-actual-bar"')
+      && appSrc.includes('cm-actual-bar__total-tag">总预约金额')
+      && appSrc.includes('id="cmFoldSum"'));
     ck('CE', '预约金额输入框并入顶部汇总条（无独占行），输入框 id 不变',
       appSrc.includes('cm-actual-bar__amt-input')
       && appSrc.includes('id="cmProjectAmount"')
@@ -6740,24 +6746,26 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
 
   // CG 组（2026-12-21）：预约金额并入顶部汇总条，去掉独占行
   {
-    const cgCss = cssSrc.slice(cssSrc.indexOf('预约金额并入顶部汇总条'));
-    const cgFeeBlock = appSrc.slice(appSrc.indexOf('<div class="cm-actual-bar">'), appSrc.indexOf('<details class="cm-deduct-fold">'));
+    const cgCss = cssSrc.slice(cssSrc.indexOf('预约金额并入①标题行'));
+    const cgFeeBlock = appSrc.slice(appSrc.indexOf('class="fee-overview__step">① 预约金额'), appSrc.indexOf('<details class="cm-deduct-fold">'));
     ck('CG', '预约金额输入框内联进顶部汇总条（cm-actual-bar__amt-input + cmProjectAmount）',
       cgFeeBlock.includes('class="cm-actual-bar__amt-input"')
       && cgFeeBlock.includes('id="cmProjectAmount"')
-      && cgFeeBlock.indexOf('cm-actual-bar__amt-input') < cgFeeBlock.indexOf('cmActualCd'));
+      && cgFeeBlock.indexOf('cm-actual-bar__amt-input') < cgFeeBlock.indexOf('cm-actual-bar__total-tag'));
     ck('CG', '已删除独占的 cm-amt-row 行（预约金额不再独占一行）',
       !appSrc.includes('class="cost-mgmt__row cm-amt-row"')
       && !cssSrc.includes('.fee-overview .cm-amt-row'));
-    ck('CG', 'cmActualAmt 保留为隐藏镜像（cmCalc 继续更新，兼容保存/草稿/断言）',
-      appSrc.includes('id="cmActualAmt" style="display:none;"')
-      && appSrc.includes('if (amtLbl) amtLbl.textContent = "¥" + amt.toFixed(2);'));
+    ck('CG', '公式镜像已移除（cmActualAmt/cmActualCd/cmActualLabor 均不在 DOM）',
+      !appSrc.includes('id="cmActualAmt"')
+      && !appSrc.includes('id="cmActualCd"')
+      && !appSrc.includes('id="cmActualLabor"'));
     ck('CG', '输入框仍是实时计算与保存的数据源（oninput=cmCalc、saveCostMgmt 读它）',
       appSrc.includes('id="cmProjectAmount" value="${amt.toFixed(2)}" ${canAmt ? "" : "disabled"} oninput="cmCalc()"')
       && appSrc.includes('const amtEl = document.getElementById("cmProjectAmount");'));
-    ck('CG', '顶部输入框 CSS 限定 fee-overview 作用域、醒目尺寸（不影响完工弹窗）',
+    ck('CG', '顶部输入框 CSS 限定 fee-overview 作用域、文字样式（不影响完工弹窗）',
       cgCss.includes('.fee-overview .cm-actual-bar__amt-input .input')
-      && cgCss.includes('width: 96px; height: 27px; padding: 2px 9px; font-size: 16px'));
+      && cgCss.includes('font-size: 17px; font-weight: 700; color: var(--primary, #4f46e5)')
+      && cgCss.includes('border: none; border-bottom: 1px dashed transparent'));
   }
 
   // CH 组（2026-12-21）：预约金额醒目化 + 结算排版紧凑化，纯展示层
@@ -6765,17 +6773,18 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     ck('CH', '预约金额输入框去掉字面 ¥、保留 id（避免双 ¥、数据链不变）',
       appSrc.includes('<span class="cm-actual-bar__amt-input"><input class="input"')
       && !appSrc.includes('cm-actual-bar__amt-input" style="display:inline-flex'));
-    ck('CH', '预约金额输入框放大醒目：16px 主色边框（仅 fee-overview 作用域）',
+    ck('CH', '预约金额改文字样式无填充框：17px 主色大字、无实边框（仅 fee-overview 作用域）',
       cssSrc.includes('.fee-overview .cm-actual-bar__amt-input .input {')
-      && cssSrc.includes('font-size: 16px;')
-      && cssSrc.includes('border: 1px solid var(--primary, #4f46e5)'));
+      && cssSrc.includes('font-size: 17px; font-weight: 700; color: var(--primary, #4f46e5)')
+      && cssSrc.includes('border: none; border-bottom: 1px dashed transparent')
+      && !cssSrc.includes('border: 1px solid var(--primary, #4f46e5)'));
     const baLabelCss = cssSrc.slice(cssSrc.indexOf('.ba-inline__row label {'), cssSrc.indexOf('/* 到场·客户原因'));
     ck('CH', '结算下拉固定 210px 靠左、不再各占一半撑满整行',
       baLabelCss.includes('flex: 0 1 210px; min-width: 0;')
       && !baLabelCss.includes('flex: 1 1 120px'));
-    ck('CH', '结算排版仅改 width/flex，未动任何 id、onchange 与保存函数',
+    ck('CH', '结算排版未动时间偏差 id/onchange 与保存函数（审批下拉改 hidden 但 id 保留供读取）',
       appSrc.includes('id="baiOffset" class="input" onchange="bookingAdjInlinePreview()"')
-      && appSrc.includes('id="baiApproval" class="input" onchange="bookingAdjInlinePreview()"')
+      && appSrc.includes('id="baiApproval" class="hidden"')
       && appSrc.includes('async function saveBookingAdjInline('));
     ck('CH', '铁律：醒目化/紧凑化未碰金额计算与 booking_adj 独立记账',
       appSrc.includes('function bookingFeeCalc(')
@@ -6829,6 +6838,208 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     ck('DH', '铁律：汇总函数只读不写金额链（无 laborFee= / projectAmount= / booking_adj 写入）',
       !/laborFee\s*=/.test(slice('function settlementSummary(', 'function settlementSummaryHtml('))
       && !/projectAmount\s*=/.test(slice('function settlementSummary(', 'function settlementSummaryHtml(')));
+  }
+
+  // ===== DI 导出结算汇总（2026-12-21）：纯展示层，两套账分表、不碰金额链 =====
+  {
+    const expFn = slice('async function exportSettlementSummary()', '/* 卡片预约结算行');
+    ck('DI', '导出函数存在且异步加载 ExcelJS（沿用 ensureExcelJS，不额外打包）',
+      typeof expFn === 'string' && expFn.includes('async function exportSettlementSummary()')
+      && expFn.includes('await ensureExcelJS()') && expFn.includes('new ExcelJS.Workbook()'));
+    ck('DI', '导出按钮挂在门店结算汇总标题旁、单按钮调用',
+      appSrc.includes('<button class="btn small" onclick="exportSettlementSummary()"')
+      && appSrc.includes('⬇ 导出结算汇总'));
+    ck('DI', '渲染时缓存当前筛选项目供导出复用（看到=导出）',
+      appSrc.includes('window.__settleSummaryProjects = projects || []')
+      && expFn.includes('window.__settleSummaryProjects'));
+    ck('DI', '两张表：门店汇总 + 项目明细，两套账分列不混加',
+      expFn.includes('addWorksheet("门店汇总")') && expFn.includes('addWorksheet("项目明细")')
+      && expFn.includes('① 应付施工费') && expFn.includes('② 结算单金额'));
+    ck('DI', '表头行号正确：汇总插入2行说明→表头第3行，明细插入1行→表头第2行',
+      expFn.includes('styleHead(sum, 3)') && expFn.includes('styleHead(detail, 2)'));
+    ck('DI', '明细排除已取消单、结算单排除作废/退回（与汇总同口径）',
+      expFn.includes('p.status === STATUS.CANCELLED')
+      && expFn.includes('sh.status !== "void" && sh.status !== "rejected"'));
+    ck('DI', '铁律：导出只读不写金额链（无 laborFee= / projectAmount= / booking_adj 写入）',
+      !/laborFee\s*=(?!=)/.test(expFn) && !/projectAmount\s*=(?!=)/.test(expFn)
+      && !/booking_adj\s*=(?!=)/.test(expFn) && !/bookingAdj\s*=(?!=)/.test(expFn));
+    ck('DI', '文件名带筛选周期、导出后提示成功',
+      expFn.includes('门店结算汇总_${month}.xlsx') && expFn.includes('已导出结算汇总 Excel'));
+  }
+
+  // ===== DJ 预约结算版面精简 + 汇总列对齐（2026-12-21）：主区只留高频项，低频项收「更多」，状态角标 =====
+  {
+    const settleFn = appSrc.slice(appSrc.indexOf("function bookingSettleBlockHtml("), appSrc.indexOf("function bookingAdjInlinePreview("));
+    const previewFn = appSrc.slice(appSrc.indexOf("function bookingAdjInlinePreview("), appSrc.indexOf("async function saveBookingAdjInline("));
+    ck('DJ', '主区只留时间偏差一个可见编辑项，审批/爽约/到场均为 hidden 字段',
+      settleFn.includes('时间偏差（提前 / 延后）<select id="baiOffset"')
+      && settleFn.includes('<select id="baiApproval" class="hidden"')
+      && settleFn.includes('<input type="checkbox" id="baiWaived" class="hidden"')
+      && settleFn.includes('<input type="number" id="baiHours" class="hidden"')
+      && settleFn.includes('<input type="number" id="baiRate" class="hidden"'));
+    ck('DJ', '审批流改造：标准档「无需审批」，加急/延期档展示三态状态标签',
+      settleFn.includes('const shownStatus = !hasOffset ? "none" : (approvalStatus === "none" ? "pending" : approvalStatus);')
+      && settleFn.includes('none:     ["无需审批", "mute"]')
+      && settleFn.includes('class="ba-status ba-status--${statusMeta[1]}"'));
+    ck('DJ', '审批三态标签 + 就地「同意/拒绝」按钮（仅待审批且有权限时出现），爽约/到场各有角标',
+      ['approved: ["✓ 已同意", "ok"]', 'pending:  ["⏳ 待审批", "warn"]',
+       'rejected: ["✗ 已拒绝", "bad"]'].every((s) => settleFn.includes(s))
+      && settleFn.includes('shownStatus === "pending")')
+      && settleFn.includes("bookingApprove('${esc(p.id)}','approved')")
+      && settleFn.includes("bookingApprove('${esc(p.id)}','rejected')")
+      && settleFn.includes('ba-flag--bad">爽约免单')
+      && settleFn.includes('到场 ${Number(adj.onsiteHours)}h 计费'));
+    ck('DJ', '「更多」按钮改为「更多设置」并提示审批/爽约/到场入口',
+      settleFn.includes('>更多设置</button>') && settleFn.includes('审批 / 爽约免单 / 到场费用 / 留痕说明'));
+    ck('DJ', '预览取项目 id 从 .ba-inline 容器读（修 host.dataset.pid 取不到的 bug）',
+      previewFn.includes('host.closest(".ba-inline")')
+      && previewFn.includes('(wrap && wrap.dataset.pid) || host.dataset.pid')
+      && settleFn.includes('id="baInlineTotal" class="ba-inline__total" data-pid='));
+    ck('DJ', '汇总表对齐：表头与数据的金额列(3/5)右对齐、计数列(2/4/6)居中',
+      [2, 3, 4, 5, 6].every((n) => cssSrc.includes(`th:nth-child(${n})`))
+      && cssSrc.includes('td:nth-child(2),\ntable.data.settle-summary-table td:nth-child(4),\ntable.data.settle-summary-table td:nth-child(6) { text-align: center; }'));
+    ck('DJ', '铁律：版面精简未碰金额计算与 booking_adj 写入（只改展示与 hidden 字段）',
+      !/laborFee\s*=(?!=)/.test(settleFn) && !/projectAmount\s*=(?!=)/.test(settleFn)
+      && appSrc.includes('async function saveBookingAdjInline(')
+      && appSrc.includes('repo.patchProject(id, { bookingAdj: next })'));
+  }
+
+  // ===== DK 费用总览文案收口（2026-12-21）：① 去歧义标签、② piece 空提示压一行 =====
+  {
+    ck('DK', '① 去掉「本单实际金额」歧义标签，金额并入①标题行',
+      !appSrc.includes('<span>本单实际金额</span>')
+      && appSrc.includes('class="fee-overview__step">① 预约金额 <span class="cm-actual-bar"')
+      && appSrc.includes('cm-actual-bar__total-tag">总预约金额'));
+    ck('DK', '② piece 空提示压成一行、去掉「依赖…明细行（含金额、非材料）」冗述',
+      !appSrc.includes('该项目还没有可计件的施工项')
+      && !appSrc.includes('拆出的明细行（含金额、非材料）')
+      && appSrc.includes('还没有可计件施工项 → 先做「🧮 施工费测算」生成明细，再回来认领'));
+    ck('DK', '铁律：两处均为纯展示改动，金额链/保存函数/按钮交互未动',
+      appSrc.includes('function cmCalc()')
+      && appSrc.includes('id="cmProjectAmount" value="${amt.toFixed(2)}"')
+      && appSrc.includes('async function saveCostMgmt('));
+  }
+
+  // ===== DL 二级标题收口（2026-12-21）：① 文案去「客户付门店」、标题样式加强 =====
+  {
+    ck('DL', '① 分区标题改为「预约金额」（去掉有歧义的「客户付门店」）',
+      appSrc.includes('class="fee-overview__step">① 预约金额')
+      && !appSrc.includes('class="fee-overview__step">① 客户付门店'));
+    ck('DL', '②③ 分区标题文案不变',
+      appSrc.includes('class="fee-overview__step">② 工费 → 施工人 · 施工费分配')
+      && appSrc.includes('class="fee-overview__step">③ 门店付工程部 · 预约结算（独立记账 · 不进工费）'));
+    const stepStyle = cssSrc.slice(cssSrc.indexOf('.fee-overview__step {'), cssSrc.indexOf('.fee-overview__step:first-of-type'));
+    ck('DL', '二级标题样式加强：字号 12.5px / 加粗 700 / 深色 --text / 左侧主色竖条',
+      stepStyle.includes('font-size: 12.5px')
+      && stepStyle.includes('font-weight: 700')
+      && stepStyle.includes('color: var(--text)')
+      && stepStyle.includes('border-left: 3px solid var(--primary)')
+      && !stepStyle.includes('var(--muted-foreground)'));
+    ck('DL', '铁律：纯展示层改动，金额链/内部函数未动',
+      appSrc.includes('cm-actual-bar__total-tag">总预约金额')
+      && appSrc.includes('${renderSettlementPanel(p)}')
+      && appSrc.includes('${bookingSettleBlockHtml(p)}')
+      && appSrc.includes('async function saveCostMgmt('));
+  }
+
+  // ===== DM 应付施工费基准修正（2026-12-21）：门店付工程部按预约金额，不扣成本扣项 =====
+  {
+    ck('DM', '新增 bookingBase(p) = 预约金额 projectAmount（不减成本扣项）',
+      appSrc.includes('function bookingBase(p)')
+      && /return Math\.max\(0, Number\(p\.projectAmount\) \|\| 0\);/.test(appSrc)
+      && appSrc.indexOf('function bookingBase(p)') < appSrc.indexOf('const BOOKING_LEVELS'));
+    // 真跑：门店付工程部基准改用 bookingBase，奖惩同步按预约金额算
+    const a = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+    function dSlice(s, e) { const i = a.indexOf(s), j = a.indexOf(e, i); return a.slice(i, j); }
+    const BL = { standard: { label: '标准', rate: 0 }, rush1: { label: '加急', rate: 0.10 }, sameday: { label: '特急', rate: 0.20 } };
+    const BAS = { none: '未设置', pending: '待审批', approved: '已同意', rejected: '已拒绝' };
+    const BDR = { 1: 0.10, 2: 0.20 };
+    var bdr = function (d) { return d >= 2 ? 0.20 : (d === 1 ? 0.10 : 0); };
+    const ctx = { Math, Number, Array, Object, console, BOOKING_LEVELS: BL, BOOKING_APPROVAL_STATUS: BAS, BOOKING_DELAY_RATES: BDR, bookingDelayRate: bdr };
+    vm.createContext(ctx);
+    vm.runInContext(dSlice('function bookingBase(p)', '/* 应付施工费结算'), ctx);
+    vm.runInContext(dSlice('function bookingFeeCalc(', '/* 预约结算展示块'), ctx);
+    const p = { projectAmount: 1300, materialFee: 560, laborFee: 740 };
+    const base = ctx.bookingBase(p);
+    const std = ctx.bookingFeeCalc({ amount: base, level: 'standard' });
+    const rush = ctx.bookingFeeCalc({ amount: base, level: 'rush1', approved: true });
+    const delay = ctx.bookingFeeCalc({ amount: base, level: 'standard', delayDays: 1, approved: true });
+    const waive = ctx.bookingFeeCalc({ amount: base, level: 'standard', waived: true });
+    const near = (x, y) => Math.abs(x - y) < 0.005;
+    ck('DM', '截图单据：基准1300(非740)、标准1300、加急1430、延期1170、免单0',
+      near(base, 1300) && near(std.total, 1300) && near(rush.total, 1430)
+      && near(delay.total, 1170) && near(waive.total, 0));
+    ck('DM', '四处应付施工费基准 + 改期费用提示全部改走 bookingBase',
+      (appSrc.match(/amount:\s*bookingBase\(p\)/g) || []).length === 3
+      && appSrc.includes('const base = bookingBase(p);')
+      && appSrc.includes('Math.abs(bookingBase(p) * rd.deltaRate)')
+      && !/amount:\s*getLaborFee\(p\)/.test(appSrc));
+    ck('DM', '铁律：getLaborFee（工费/分成池/提成）一行未动，施工人分成仍用工费÷2',
+      appSrc.includes('function getLaborFee(p)')
+      && appSrc.includes('return Math.round((getLaborFee(p) / 2) * 100) / 100;')
+      && appSrc.includes('const pool = getLaborFee(p);')
+      && near((p.projectAmount - p.materialFee) / 2, 370));
+  }
+
+  // ===== DN 审批流改造（2026-12-21）：状态只读标签 + 就地同意/拒绝按钮，不再下拉选状态 =====
+  {
+    const approveFn = appSrc.slice(appSrc.indexOf('async function bookingApprove('), appSrc.indexOf('/* 打开预约结算设置弹窗'));
+    ck('DN', '新增 bookingApprove(id, decision)：仅 approved/rejected 两态，权限+审核双重校验',
+      appSrc.includes('async function bookingApprove(id, decision)')
+      && approveFn.includes('decision !== "approved" && decision !== "rejected"')
+      && approveFn.includes('if (!perm.setBookingSettle(p))')
+      && approveFn.includes('if (isReviewed(p))'));
+    ck('DN', '审批只改 approvalStatus/approved + 日志，铁律：不碰 level/delayDays/金额链',
+      /const next = \{ \.\.\.before, approvalStatus: decision, approved: decision === "approved" \};/.test(approveFn)
+      && approveFn.includes('action: "booking_approve"')
+      && !/level\s*[:=]/.test(approveFn)
+      && !/delayDays\s*[:=]/.test(approveFn)
+      && !/bookingBase\s*\(/.test(approveFn)
+      && !/projectAmount\s*=(?!=)/.test(approveFn));
+    ck('DN', '审批按钮接线到主区（同意/拒绝各一），仅待审批且有权限时出现',
+      appSrc.includes(`bookingApprove('\${esc(p.id)}','approved')`)
+      && appSrc.includes(`bookingApprove('\${esc(p.id)}','rejected')`)
+      && appSrc.includes('canEdit && hasOffset && shownStatus === "pending"'));
+    ck('DN', '弹窗审批下拉改只读（hidden 保留供保存读取），文案明确"审批请在详情区点按钮"',
+      appSrc.includes('<select id="baApproval" class="hidden" aria-hidden="true">')
+      && appSrc.includes('审批请在详情「预约结算」区点「同意 / 拒绝」'));
+    ck('DN', '状态标签 CSS 三态齐全（ok/warn/bad/mute）+ 按钮组样式',
+      cssSrc.includes('.ba-status--ok')
+      && cssSrc.includes('.ba-status--warn')
+      && cssSrc.includes('.ba-status--bad')
+      && cssSrc.includes('.ba-status--mute')
+      && cssSrc.includes('.ba-approve-btns'));
+  }
+
+  // ===== DQ 预约金额行改为「总预约金额」口径（2026-12-21）=====
+  {
+    const dqBlock = appSrc.slice(appSrc.indexOf('class="fee-overview__step">① 预约金额'), appSrc.indexOf('<details class="cm-deduct-fold">'));
+    ck('DQ', '① 预约金额并入①标题行、文字样式，去掉「− 扣项 = 工费」公式',
+      dqBlock.includes('class="fee-overview__step">① 预约金额 <span class="cm-actual-bar"')
+      && dqBlock.includes('cm-actual-bar__total-tag">总预约金额')
+      && !dqBlock.includes('− 扣项')
+      && !dqBlock.includes('cm-actual-bar__eq')
+      && !dqBlock.includes('cm-actual-bar__labor'));
+    ck('DQ', '① 旧公式镜像 id 全部移除，金额数据源 cmProjectAmount 仍保留',
+      !appSrc.includes('id="cmActualAmt"')
+      && !appSrc.includes('id="cmActualCd"')
+      && !appSrc.includes('id="cmActualLabor"')
+      && dqBlock.includes('id="cmProjectAmount"')
+      && dqBlock.includes('oninput="cmCalc()"'));
+    ck('DQ', '② 成本扣项明细独立成第二行（details 折叠，合计实时刷新）',
+      appSrc.includes('<details class="cm-deduct-fold">')
+      && appSrc.includes('<summary>成本扣项明细<span class="cm-fold-sum">合计 <b id="cmFoldSum">')
+      && appSrc.includes('foldLbl.textContent = "¥" + costDeductionSum("cm").toFixed(2);'));
+    ck('DQ', 'cmCalc 不再计算工费/laborInit，草稿同步仍在',
+      !appSrc.includes('const laborInit =')
+      && !appSrc.includes('laborEl.textContent')
+      && appSrc.includes('window._cmDraft = { pid: p.id, amount: amtVal, items: readCostDeductions("cm") };'));
+    ck('DQ', '铁律：纯展示层改动，金额链/保存函数/施工费分配/预约结算未动',
+      appSrc.includes('async function saveCostMgmt(')
+      && appSrc.includes('${renderSettlementPanel(p)}')
+      && appSrc.includes('${bookingSettleBlockHtml(p)}')
+      && appSrc.includes('function bookingFeeCalc(')
+      && !/laborFee\s*=(?!=)/.test(dqBlock));
   }
 
   console.log(`\n=== 汇总：${PASS} 通过 / ${FAIL} 失败 ===`);

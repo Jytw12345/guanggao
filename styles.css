@@ -7882,10 +7882,9 @@ body.modal-open {
 }
 .cm-actual-bar > span:first-child { font-weight: 600; color: #15803d; }
 .cm-actual-bar__formula { color: #64748b; }
-.cm-actual-bar__formula b { color: #334155; font-variant-numeric: tabular-nums; }
-.cm-actual-bar__eq { color: #94a3b8; font-weight: 700; }
-.cm-actual-bar__labor { font-weight: 600; color: #14532d; }
-.cm-actual-bar__labor b { font-size: 15px; color: #15803d; font-variant-numeric: tabular-nums; }
+/* 2026-12-21：预约金额行只显示总预约金额，「− 扣项 = 工费」公式已移除。
+   口径标注用低调灰色，避免和输入框金额抢视觉。 */
+.cm-actual-bar__total-tag { color: #64748b; font-size: 11px; font-weight: 400; }
 
 /* 费用总览（2026-12-21）：把费用管理/施工费分配/预约结算三块合成一块，
    内部三块保留全部函数与交互，仅在此去掉各自的卡片外壳，改成分区。 */
@@ -7904,9 +7903,10 @@ body.modal-open {
 .fee-overview__head h3 { margin: 0; font-size: 16px; }
 .fee-overview__hint { font-size: 11px; color: var(--muted-foreground); }
 .fee-overview__step {
-  font-size: 11px; font-weight: 600; color: var(--muted-foreground);
-  letter-spacing: .02em; padding: 12px 0 2px;
+  font-size: 12.5px; font-weight: 700; color: var(--text);
+  letter-spacing: .02em; padding: 12px 0 2px 9px;
   border-top: 1px dashed var(--border); margin-top: 6px;
+  border-left: 3px solid var(--primary); line-height: 1.4;
 }
 .fee-overview__step:first-of-type { border-top: none; margin-top: 0; padding-top: 4px; }
 /* 内部三块去外壳：无边框/背景/阴影/圆角、取消外边距，padding 归零靠总览统一留白 */
@@ -7929,7 +7929,7 @@ body.modal-open {
 /* 收紧纵向间距：分区标签、金额行、分配方式、彩条间距 */
 .fee-overview { padding: 14px 16px; }
 .fee-overview__head { margin-bottom: 0; }
-.fee-overview__step { padding: 9px 0 2px; margin-top: 4px; }
+.fee-overview__step { padding: 9px 0 3px 9px; margin-top: 8px; }
 .fee-overview > .detail-block { padding: 2px 0 6px; }
 .fee-overview .cost-mgmt__row { margin: 7px 0; }
 .fee-overview .commission-mode { padding: 6px 0 8px; }
@@ -8004,6 +8004,33 @@ body.modal-open {
 }
 .ba-inline__total { flex: 1 1 auto; font-size: 12px; color: var(--muted-foreground); }
 .ba-inline__total b { font-size: 16px; color: var(--primary, #4f46e5); font-variant-numeric: tabular-nums; }
+/* 只读状态角标（2026-12-21）：主区精简后，审批/爽约/到场以角标展示，不占编辑控件。
+   与 .ba-inline__row 的 label 同行，flex 撑满剩余空间、可折行，手机端不溢出。 */
+.ba-inline__flags {
+  flex: 1 1 200px; min-width: 0; display: flex; flex-wrap: wrap;
+  gap: 4px 6px; align-items: center; align-self: flex-end; padding-bottom: 4px;
+}
+.ba-flag {
+  display: inline-block; padding: 2px 8px; border-radius: 5px;
+  font-size: 11px; font-weight: 600; line-height: 1.5; white-space: nowrap;
+}
+.ba-flag--ok   { background: #dcfce7; color: #15803d; }
+.ba-flag--warn { background: #fef3c7; color: #b45309; }
+.ba-flag--bad  { background: #fee2e2; color: #b91c1c; }
+.ba-flag--info { background: #ede9fe; color: #6d28d9; }
+.ba-flag--mute { background: var(--hover, #f1f5f9); color: var(--muted-foreground); font-weight: 400; }
+/* 审批流改造（2026-12-21）：状态只读标签 + 就地「同意/拒绝」按钮，不再下拉选状态 */
+.ba-inline__status-label { font-size: 11px; color: var(--muted-foreground); font-weight: 400; }
+.ba-inline__flags-extra { display: inline-flex; flex-wrap: wrap; gap: 4px 6px; }
+.ba-status {
+  display: inline-flex; align-items: center; padding: 3px 9px; border-radius: 5px;
+  font-size: 11.5px; font-weight: 700; line-height: 1.5; white-space: nowrap;
+}
+.ba-status--ok   { background: #dcfce7; color: #15803d; }
+.ba-status--warn { background: #fef3c7; color: #b45309; }
+.ba-status--bad  { background: #fee2e2; color: #b91c1c; }
+.ba-status--mute { background: var(--hover, #f1f5f9); color: var(--muted-foreground); font-weight: 400; }
+.ba-approve-btns { display: inline-flex; gap: 5px; }
 
 /* 选项控件收窄（2026-12-21）：费用总览内四类选项统一缩小一档，去掉纯空白高度。
    全部限定 .fee-overview 作用域，完工弹窗/维修单/多天面板复用同一批函数的地方不受影响。 */
@@ -8019,15 +8046,18 @@ body.modal-open {
 .fee-overview .piece-mode-switch .hint { font-size: 10px !important; }
 /* ④复选/到场数字：复选框微缩 */
 .fee-overview .ba-inline__check input[type="checkbox"] { width: 13px; height: 13px; }
-/* 预约金额并入顶部汇总条（2026-12-21）：去掉独占行，输入框内联在「预约金额」后。
-   紧凑高度/宽度，cmActualAmt 作为隐藏镜像保留供 cmCalc 更新与断言兼容。 */
+/* 预约金额并入①标题行（2026-12-21）：改成文字样式，去掉填充框（无边框/无背景）。
+   仍是可编辑 input（点击即可改），仅视觉上像主色大字段；hover 给淡下划线提示可点。 */
+.fee-overview__step .cm-actual-bar { display: inline-flex; align-items: baseline; gap: 6px; margin-left: 4px; }
 .fee-overview .cm-actual-bar__amt-input .input {
-  width: 96px; height: 27px; padding: 2px 9px; font-size: 16px;
-  font-weight: 600; color: var(--primary, #4f46e5); text-align: right;
-  border: 1px solid var(--primary, #4f46e5); background: var(--card);
-  font-variant-numeric: tabular-nums;
+  width: auto; min-width: 72px; max-width: 130px; height: auto; padding: 0;
+  font-size: 17px; font-weight: 700; color: var(--primary, #4f46e5); text-align: left;
+  border: none; border-bottom: 1px dashed transparent; border-radius: 0; background: transparent;
+  font-variant-numeric: tabular-nums; line-height: 1.3;
 }
-.fee-overview .cm-actual-bar__amt-input .input:disabled { background: transparent; color: var(--muted-foreground); border-color: var(--border); }
+.fee-overview .cm-actual-bar__amt-input .input:hover:not(:disabled) { border-bottom-color: var(--primary, #4f46e5); }
+.fee-overview .cm-actual-bar__amt-input .input:focus { outline: none; border-bottom-color: var(--primary, #4f46e5); }
+.fee-overview .cm-actual-bar__amt-input .input:disabled { color: var(--muted-foreground); border-bottom-color: transparent; }
 
 /* 窄弹窗（小而精）：仅对 modal.open({narrow:true}) 的弹窗生效，默认 420px → 360px，手机端更聚焦 */
 .modal.modal--narrow { width: 84%; max-width: 360px; }
@@ -8348,8 +8378,18 @@ table.data td.wrap {
 }
 table.data tr:last-child td { border-bottom: none; }
 table.data tfoot td { font-weight: 600; background: #fafafa; }
-/* 门店结算汇总表（2026-12-21）：六列，收紧内边距、金额右对齐等宽，手机窄屏缩字号 */
+/* 门店结算汇总表（2026-12-21）：六列，收紧内边距、金额右对齐等宽，手机窄屏缩字号
+   2026-12-21 对齐修正：表头必须与本列数据的对齐方式一致，否则表头左、金额/计数右造成视觉错位。
+     列序：1门店(左) 2项目数(中) 3①应付施工费(右) 4有调整/待批(中) 5②结算单金额(右) 6结算单/已锁(中) */
 table.data.settle-summary-table th, table.data.settle-summary-table td { padding: 8px 8px; }
+table.data.settle-summary-table th:nth-child(2),
+table.data.settle-summary-table th:nth-child(4),
+table.data.settle-summary-table th:nth-child(6),
+table.data.settle-summary-table td:nth-child(2),
+table.data.settle-summary-table td:nth-child(4),
+table.data.settle-summary-table td:nth-child(6) { text-align: center; }
+table.data.settle-summary-table th:nth-child(3),
+table.data.settle-summary-table th:nth-child(5),
 table.data.settle-summary-table td:nth-child(3),
 table.data.settle-summary-table td:nth-child(5) { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 @media (max-width: 768px) {
