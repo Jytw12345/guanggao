@@ -7865,6 +7865,170 @@ body.modal-open {
 .cost-mgmt__yen { color: #64748b; flex-shrink: 0; }
 .cost-mgmt__amount .input { flex: 1; min-width: 0; max-width: 320px; }
 
+/* 本单实际金额汇总条（2026-12-21）：把「工程金额 − 扣项 = 工费」一眼呈现，
+   避免把扣项合计 ¥0 误读成这单才 0 元。淡绿底、工费数字加重强调。 */
+.cm-actual-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 10px 0 4px;
+  padding: 8px 10px;
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  border-radius: 8px;
+  font-size: 12px;
+  color: #334155;
+}
+.cm-actual-bar > span:first-child { font-weight: 600; color: #15803d; }
+.cm-actual-bar__formula { color: #64748b; }
+.cm-actual-bar__formula b { color: #334155; font-variant-numeric: tabular-nums; }
+.cm-actual-bar__eq { color: #94a3b8; font-weight: 700; }
+.cm-actual-bar__labor { font-weight: 600; color: #14532d; }
+.cm-actual-bar__labor b { font-size: 15px; color: #15803d; font-variant-numeric: tabular-nums; }
+
+/* 费用总览（2026-12-21）：把费用管理/施工费分配/预约结算三块合成一块，
+   内部三块保留全部函数与交互，仅在此去掉各自的卡片外壳，改成分区。 */
+.fee-overview {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 18px;
+  margin-bottom: 16px;
+  box-shadow: var(--shadow);
+}
+.fee-overview__head {
+  display: flex; align-items: baseline; justify-content: space-between;
+  gap: 8px; flex-wrap: wrap; margin-bottom: 4px;
+}
+.fee-overview__head h3 { margin: 0; font-size: 16px; }
+.fee-overview__hint { font-size: 11px; color: var(--muted-foreground); }
+.fee-overview__step {
+  font-size: 11px; font-weight: 600; color: var(--muted-foreground);
+  letter-spacing: .02em; padding: 12px 0 2px;
+  border-top: 1px dashed var(--border); margin-top: 6px;
+}
+.fee-overview__step:first-of-type { border-top: none; margin-top: 0; padding-top: 4px; }
+/* 内部三块去外壳：无边框/背景/阴影/圆角、取消外边距，padding 归零靠总览统一留白 */
+.fee-overview > .detail-block {
+  background: transparent; border: none; border-radius: 0;
+  box-shadow: none; padding: 4px 0 8px; margin-bottom: 0;
+}
+.fee-overview > .detail-block > h3,
+.fee-overview > .detail-block > .assign-head h3 { font-size: 14px; }
+/* 费用管理块原本的绿色左边框在总览内去掉，避免与分区线重复 */
+.fee-overview > .cost-mgmt-block { border-left: none; }
+
+/* 布局紧凑化（2026-12-21）：分区标签即唯一标题，隐藏块内重复 h3（按钮保留、靠右）。
+   仅作用于费用总览内部三块，完工弹窗/维修单等复用同一函数的地方不受影响。 */
+.fee-overview > .detail-block > h3,
+.fee-overview > .detail-block > .assign-head h3,
+.fee-overview > .detail-block > .commission-head h3 { display: none; }
+.fee-overview > .detail-block > .assign-head,
+.fee-overview > .detail-block > .commission-head { justify-content: flex-end; min-height: 22px; }
+/* 收紧纵向间距：分区标签、金额行、分配方式、彩条间距 */
+.fee-overview { padding: 14px 16px; }
+.fee-overview__head { margin-bottom: 0; }
+.fee-overview__step { padding: 9px 0 2px; margin-top: 4px; }
+.fee-overview > .detail-block { padding: 2px 0 6px; }
+.fee-overview .cost-mgmt__row { margin: 7px 0; }
+.fee-overview .commission-mode { padding: 6px 0 8px; }
+.fee-overview .commission-list { gap: 7px; }
+.fee-overview .money-chain { margin-bottom: 6px; }
+/* B 图例横排：圆点+姓名+金额紧凑排列；金额模式有输入框仍竖排保持表头对齐 */
+.fee-overview .comm-legend-grid {
+  display: flex; flex-wrap: wrap; gap: 6px 22px;
+}
+.fee-overview .comm-legend-grid.is-amount { display: block; }
+.fee-overview .comm-legend-grid .comm-legend-item { flex: 0 0 auto; }
+.fee-overview .comm-legend-grid .comm-legend-name { flex: 0 0 auto; }
+.fee-overview .comm-legend-grid .comm-legend-amt { margin-left: 2px; }
+
+/* 费用管理紧凑化（2026-12-21）：①金额汇总并入标题行（cm-actual-bar 缩小、去上下边距）；
+   ②预约金额 label 与输入框同行（cm-amt-row）；③成本扣项原生 details 折叠，默认收起。
+   .cd-row 仍在 DOM（仅被 details 隐藏），计算/草稿/保存零影响。仅 fee-overview 作用域。 */
+.fee-overview .cm-head .cm-actual-bar { margin: 0; padding: 3px 8px; background: transparent; border: none; gap: 3px 6px; }
+.fee-overview .cm-head .cm-actual-bar > span:first-child { font-size: 11px; }
+.fee-overview .cm-deduct-fold { border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; margin: 6px 0; }
+.fee-overview .cm-deduct-fold > summary {
+  cursor: pointer; list-style: none; display: flex; align-items: center; flex-wrap: wrap;
+  gap: 4px 10px; font-size: 12px; font-weight: 600; color: #334155;
+}
+.fee-overview .cm-deduct-fold > summary::-webkit-details-marker { display: none; }
+.fee-overview .cm-deduct-fold > summary::before { content: "▸"; color: var(--muted-foreground); font-size: 11px; }
+.fee-overview .cm-deduct-fold[open] > summary::before { content: "▾"; }
+.fee-overview .cm-fold-sum { font-weight: 400; font-size: 11px; color: #64748b; }
+.fee-overview .cm-fold-sum b { color: #15803d; }
+.fee-overview .cm-fold-tip { font-weight: 400; font-size: 11px; color: var(--muted-foreground); margin-left: auto; }
+.fee-overview .cm-fold-body { padding-top: 8px; }
+.fee-overview .cm-fold-label { font-size: 11px; color: var(--muted-foreground); margin-bottom: 4px; }
+.fee-overview .cm-save-btn { display: block; margin: 8px 0 0 auto; }
+
+/* 预约结算就地编辑（2026-12-21）：把弹窗字段压成块内两行 + 底部保存条，改完即存。
+   仅作用于费用总览内的预约结算块；手机端自动折行，横排不溢出。 */
+.booking-settle-block .ba-inline {
+  margin: 4px 0 8px; padding: 8px 10px;
+  background: var(--hover, #f8fafc); border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.ba-inline__row {
+  display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: flex-end;
+  margin-bottom: 6px;
+}
+.ba-inline__row:last-of-type { margin-bottom: 0; }
+.ba-inline__row label {
+  display: inline-flex; flex-direction: column; gap: 2px;
+  font-size: 11px; color: var(--muted-foreground); font-weight: 600;
+  flex: 0 1 210px; min-width: 0;
+}
+/* 到场·客户原因：整行横排（label 不再 column），避免输入框/h×/元竖排撑高整个框 */
+.ba-inline__row label.ba-inline__check {
+  flex-direction: row; align-items: center; flex: 0 0 auto;
+  font-size: 12px; font-weight: 600; color: var(--foreground);
+}
+.ba-inline__onsite {
+  display: inline-flex; flex-direction: row; align-items: center; flex-wrap: nowrap;
+  gap: 4px; flex: 1 1 240px; min-width: 0;
+  font-size: 11px; color: var(--muted-foreground); font-weight: 600;
+}
+.ba-inline__onsite-label { flex: 0 0 auto; white-space: nowrap; }
+.ba-inline__onsite .input { width: auto; flex: 0 1 62px; max-width: 62px; }
+.ba-inline__onsite em { font-style: normal; color: var(--muted-foreground); flex: 0 0 auto; }
+.ba-inline__row .input { padding: 5px 7px; font-size: 12px; min-width: 0; width: 100%; }
+.ba-inline__row input[type="number"] { max-width: 82px; }
+.ba-inline__check input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--primary, #4f46e5); }
+.ba-inline__foot {
+  display: flex; align-items: center; justify-content: flex-end;
+  flex-wrap: wrap; gap: 8px; margin-top: 7px;
+  padding-top: 7px; border-top: 1px dashed var(--border);
+}
+.ba-inline__total { flex: 1 1 auto; font-size: 12px; color: var(--muted-foreground); }
+.ba-inline__total b { font-size: 16px; color: var(--primary, #4f46e5); font-variant-numeric: tabular-nums; }
+
+/* 选项控件收窄（2026-12-21）：费用总览内四类选项统一缩小一档，去掉纯空白高度。
+   全部限定 .fee-overview 作用域，完工弹窗/维修单/多天面板复用同一批函数的地方不受影响。 */
+/* ①下拉/数字框：全局 .input height:38px 对 12px 字是纯空白，压到 28px */
+.fee-overview .ba-inline__row .input { height: 28px; padding: 4px 7px; }
+.fee-overview .ba-inline__onsite .input { height: 28px; }
+/* ②分配单选：字号 12.5→11.5、上下 padding 与间距收紧 */
+.fee-overview .commission-mode { gap: 4px; padding: 4px 0 6px; }
+.fee-overview .commission-mode .radio-inline { font-size: 11.5px; gap: 3px; }
+/* ③结算切换按钮：padding 与字号收一档（容器三项是 inline style，需 !important 覆盖） */
+.fee-overview .piece-mode-switch { margin-bottom: 6px !important; gap: 4px !important; }
+.fee-overview .piece-mode-switch .btn.small { padding: 3px 8px; font-size: 11px; }
+.fee-overview .piece-mode-switch .hint { font-size: 10px !important; }
+/* ④复选/到场数字：复选框微缩 */
+.fee-overview .ba-inline__check input[type="checkbox"] { width: 13px; height: 13px; }
+/* 预约金额并入顶部汇总条（2026-12-21）：去掉独占行，输入框内联在「预约金额」后。
+   紧凑高度/宽度，cmActualAmt 作为隐藏镜像保留供 cmCalc 更新与断言兼容。 */
+.fee-overview .cm-actual-bar__amt-input .input {
+  width: 96px; height: 27px; padding: 2px 9px; font-size: 16px;
+  font-weight: 600; color: var(--primary, #4f46e5); text-align: right;
+  border: 1px solid var(--primary, #4f46e5); background: var(--card);
+  font-variant-numeric: tabular-nums;
+}
+.fee-overview .cm-actual-bar__amt-input .input:disabled { background: transparent; color: var(--muted-foreground); border-color: var(--border); }
+
 /* 窄弹窗（小而精）：仅对 modal.open({narrow:true}) 的弹窗生效，默认 420px → 360px，手机端更聚焦 */
 .modal.modal--narrow { width: 84%; max-width: 360px; }
 
@@ -8184,6 +8348,14 @@ table.data td.wrap {
 }
 table.data tr:last-child td { border-bottom: none; }
 table.data tfoot td { font-weight: 600; background: #fafafa; }
+/* 门店结算汇总表（2026-12-21）：六列，收紧内边距、金额右对齐等宽，手机窄屏缩字号 */
+table.data.settle-summary-table th, table.data.settle-summary-table td { padding: 8px 8px; }
+table.data.settle-summary-table td:nth-child(3),
+table.data.settle-summary-table td:nth-child(5) { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (max-width: 768px) {
+  table.data.settle-summary-table { font-size: 11.5px; }
+  table.data.settle-summary-table th, table.data.settle-summary-table td { padding: 7px 5px; }
+}
 
 /* 账号管理表格列宽（云端：1邮箱 2姓名 3角色 4门店 5强制改密 6最近活跃 7版本 8操作；本地模式无 5-7 列） */
 .accounts-table th:nth-child(1),
