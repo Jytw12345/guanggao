@@ -5200,7 +5200,7 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       a.includes('id="pBookingFeeHint"') && a.includes('function updateBookingFeeHint()')
       && a.includes('updateBookingFeeHint();')
       && /if \(!id\) payload\.payMode = PAY_MODE_PIECE;/.test(a)
-      && a.includes('payload.bookingAdj = { ...((_ex && _ex.bookingAdj) || {}), level: _level, approved: false };'));
+      && a.includes('payload.bookingAdj = { ...((_ex && _ex.bookingAdj) || {}), level: _level, approvalStatus: "pending", approved: false };'));
     ck('BZ', '卡片预约结算行接线（独立行 + 点开明细 + 阻止冒泡）',
       a.includes('function bookingCardChip(p)') && a.includes('${bookingCardChip(p)}')
       && a.includes('card-booking-amt__label') && a.includes('showBookingFeeDetail(')
@@ -5260,7 +5260,7 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       quickFormSrc.includes('id="pBookingFeeHint"')
       && a.includes('refreshSegTargetMark(); updateBookingFeeHint();'));
     ck('BZ', '快速改期保存：日期真变更时重判 bookingAdj.level 并重置 approved（保留其它字段）',
-      a.includes('payload.bookingAdj = { ...(p.bookingAdj || {}), level: bookingLevelForDate(_newDate), approved: false };')
+      a.includes('payload.bookingAdj = { ...(p.bookingAdj || {}), level: bookingLevelForDate(_newDate), approvalStatus: "pending", approved: false };')
       && /_oldDate !== _newDate/.test(a));
     const reschedFnSrc = a.slice(a.indexOf('function showRescheduleInfo'), a.indexOf('/* 通用键值信息弹窗'));
     ck('BZ', '改期信息弹窗显示费用影响（原档→现档、上浮比例、待同意）',
@@ -7137,12 +7137,15 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     const eff = ctx.__eff, disp = ctx.__disp, appr = ctx.__appr, calc = ctx.__calc;
     const day = (n) => { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() + n); return d.toISOString(); };
     const proj = (n, started) => ({ projectAmount: 1000, bookingAdj: { level: 'standard' }, appointmentTime: day(n), _started: !!started });
-    ck('DU', '改期提前/延后档位自动跟随：当天特急/明天加急/后天标准',
-      eff(proj(0)) === 'sameday' && eff(proj(1)) === 'rush1' && eff(proj(3)) === 'standard');
-    ck('DU', '开工后档位冻结为写入快照（不随今天日期漂移，v429）',
-      disp({ ...proj(0, true), bookingAdj: { level: 'standard' } }) === 'standard'
-      && disp({ ...proj(3, true), bookingAdj: { level: 'rush1' } }) === 'rush1');
-    ck('DU', '改期后原审批失效：档位与审批记录不一致 → pending、加价不计',
+    ck('DU', '写入口判档函数仍按日期判（新建/改期用），展示档位恒读快照不随今天漂移（P0）',
+      eff(proj(0)) === 'sameday' && eff(proj(1)) === 'rush1' && eff(proj(3)) === 'standard'
+      && disp(proj(0)) === 'standard' && disp(proj(1)) === 'standard' && disp(proj(3)) === 'standard');
+    ck('DU', '快照防漂移双向：后天单快照特急不降级、今天单快照加急不升级（未开工/已开工同口径）',
+      disp({ ...proj(3, false), bookingAdj: { level: 'sameday' } }) === 'sameday'
+      && disp({ ...proj(0, true), bookingAdj: { level: 'rush1' } }) === 'rush1');
+    ck('DU', '改期审批重置由三处写入口显式落实 approvalStatus:"pending"（不靠实时档位差异兜底）',
+      (appSrc.match(/approvalStatus: "pending", approved: false/g) || []).length >= 3);
+    ck('DU', '审批一致性防御仍在：档位与审批记录不一致 → pending、加价不计',
       appr({ level: 'standard', approvalStatus: 'approved', approved: true }, 'rush1').status === 'pending'
       && appr({ level: 'standard', approvalStatus: 'approved', approved: true }, 'rush1').effective === false
       && calc({ amount: 1000, level: 'rush1', approved: false }).total === 1000);

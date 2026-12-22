@@ -2788,9 +2788,9 @@ function bookingApprovalStatus(adj, level) {
   return level && level !== "standard" ? "pending" : "none";
 }
 function bookingApprovalIsEffective(adj, level) { return bookingApprovalStatus(adj, level) === "approved"; }
-/* 当前生效档位（2026-12-22）：按【当前预约日期】实时判定，改期提前/延后自动跟随，
-   不依赖写库（门店改期受 DB 触发器限制写不了 booking_adj，实时判定可绕开）。
-   跨天项目取首段日期，与新建/改期写入 adj.level 的口径一致（bookingLevelForDate）。纯函数。 */
+/* 按项目预约日期判档的纯函数（2026-12-22）：跨天取首段日期，与新建/改期写入 adj.level 的口径一致。
+   注意：展示层已从「实时判档」改回读快照（见 bookingDisplayLevel），本函数保留供写入口/测试参考，
+   不再作为展示口径——实时判会让提前建的预约随时间流逝被误升级成加急/特急（放得越久越贵）。 */
 function bookingEffectiveLevel(p) {
   const segs = p && p.workSegments;
   let dateStr = (p && p.appointmentTime) ? dateKey(new Date(p.appointmentTime)) : null;
@@ -2809,14 +2809,14 @@ function bookingEffectiveApproval(adj, effectiveLevel) {
   const status = stale ? "pending" : raw;
   return { status, effective: status === "approved" };
 }
-/* 结算展示档位统一入口（2026-12-22）：
-   · 预约中（未实际开工）：档位按当前预约日期实时判定——改期提前/延后自动跟随；
-   · 已开工/已完工：档位冻结在写入快照 adj.level（结算已发生，不可因今天日期变化而改写，v429）。
-   纯函数（依赖项目状态 + 日期），不写库、不碰金额链。 */
+/* 结算展示档位统一入口（2026-12-22 P0 修正）：恒取创建/改期时写入的快照 adj.level。
+   2026-12-22 曾短暂改为「预约中按当前日期实时判」，导致提前建的预约随时间流逝被自动升级成
+   加急/特急（放得越久越贵，违背「加急=临时提前施工」口径）→ 已回退。改期提前/延后变档仍成立，
+   由三处写入口（新建 saveProject / 改期同意 resolveReschedule / 快速编辑 saveQuickEditProjectTime）
+   按新日期显式重判 level 并重置审批保证，不依赖「今天」实时计算。纯函数、不写库、不碰金额链。 */
 function bookingDisplayLevel(p) {
   if (!p) return "standard";
-  if (isConstructionStarted(p)) return bookingAdjNormalize(p.bookingAdj || {}).level;
-  return bookingEffectiveLevel(p);
+  return bookingAdjNormalize(p.bookingAdj || {}).level;
 }
 function bookingAdjNormalize(input) {
   const a = input || {};
@@ -2900,8 +2900,7 @@ function bookingRescheduleDiff(origDate, curDate, todayStr) {
 function bookingCardPayable(p) {
   const adj = bookingAdjNormalize((p && p.bookingAdj) || {});
   const base = bookingBase(p);
-  // 2026-12-22：档位按当前预约日期实时判定（改期提前/延后自动跟随），
-  // 审批须与当前档位一致才生效（改期后原审批作废、待重新同意）。
+  // 2026-12-22：档位取创建/改期写入的快照（不随今天漂移）；改期写入口已重置审批为待同意。
   const level = bookingDisplayLevel(p);
   const appr = bookingEffectiveApproval(adj, level);
   const r = bookingFeeCalc({
@@ -3227,7 +3226,7 @@ function bookingFeeCalc(o) {
    有 bookingAdj 才显示明细；无则显示一个「设置预约结算」入口按钮（店长可见）。 */
 function bookingSettleBlockHtml(p) {
   const adj = bookingAdjNormalize((p && p.bookingAdj) || {});
-  // 2026-12-22：档位按当前预约日期实时判定（预约中跟随改期、开工后冻结快照）；
+  // 2026-12-22：档位取创建/改期写入的快照（不随今天漂移，改期变档由写入口负责）；
   // has/审批/金额计算全部走同一档位，去掉手选下拉后不再有「手选值与自动值打架」。
   const level = bookingDisplayLevel(p);
   const appr = bookingEffectiveApproval(adj, level);
@@ -3460,7 +3459,7 @@ function openBookingAdjForm(id) {
   if (!perm.setBookingSettle(p)) { toast("只有109广告工程部可设置预约结算"); return; }
   if (isReviewed(p)) { toast("已审核项目不可再调整预约结算"); return; }
   const adj = p.bookingAdj || {};
-  const curLevel = bookingDisplayLevel(p); // 2026-12-22：按预约日期实时判定，改期自动跟随，人不可选
+  const curLevel = bookingDisplayLevel(p); // 2026-12-22：取创建/改期写入的快照档位，人不可选
   const lvlMeta = BOOKING_LEVELS[curLevel] || BOOKING_LEVELS.standard;
   const lvlChipText = lvlMeta.rate ? `${lvlMeta.label} +${Math.round(lvlMeta.rate * 100)}%` : lvlMeta.label;
   const approvalStatus = bookingEffectiveApproval(adj, curLevel).status;
@@ -15254,7 +15253,7 @@ async function resolveRescheduleRequest(id, approve) {
   // 加急档位按新日期重判：仅工程部/总经理确认时写入（门店账号写 booking_adj 会被数据库触发器拦截）；
   // 门店确认时档位保持原值，工程部稍后可在「预约结算」中按新日期调整。
   if (dateChanged && isEngineeringDept()) {
-    patch.bookingAdj = { ...(p.bookingAdj || {}), level: bookingLevelForDate(dateKey(new Date(r.newTime))), approved: false };
+    patch.bookingAdj = { ...(p.bookingAdj || {}), level: bookingLevelForDate(dateKey(new Date(r.newTime))), approvalStatus: "pending", approved: false };
   }
   const ok = await repo.patchProject(id, patch);
   if (!ok) { toast("保存失败，请重试"); return; }
@@ -15538,7 +15537,7 @@ async function saveQuickEditProjectTime(id) {
     const _newDate = (segPayload && segPayload.length) ? segPayload[0].date : null;
     const _oldDate = p.appointmentTime ? dateKey(new Date(p.appointmentTime)) : null;
     if (_newDate && _oldDate !== _newDate) {
-      payload.bookingAdj = { ...(p.bookingAdj || {}), level: bookingLevelForDate(_newDate), approved: false };
+      payload.bookingAdj = { ...(p.bookingAdj || {}), level: bookingLevelForDate(_newDate), approvalStatus: "pending", approved: false };
     }
   }
 
@@ -15767,7 +15766,7 @@ async function saveProject(id) {
     const _hasAdj = !!(id && _ex && _ex.bookingAdj && Object.keys(_ex.bookingAdj).length);
     if (!_hasAdj) {
       const _level = bookingLevelForDate(firstSeg.date);
-      payload.bookingAdj = { ...((_ex && _ex.bookingAdj) || {}), level: _level, approved: false };
+      payload.bookingAdj = { ...((_ex && _ex.bookingAdj) || {}), level: _level, approvalStatus: "pending", approved: false };
     }
   }
 
@@ -35787,9 +35786,9 @@ if ("serviceWorker" in navigator && window.location.protocol !== "file:") {
   }, true);
 
   // 当前前端版本号，由 release.js 按源文件内容自动计算并与 sw.js 的 VERSION 保持同步。
-  const APP_VERSION = "v1a9d0bd6";
+  const APP_VERSION = "v157ae609";
   // 展示用发布序号（每次内容变化 +1）；只给界面看，缓存/更新判断仍用上面的内容指纹。
-  const BUILD_NO = 171;
+  const BUILD_NO = 172;
   // 暴露给全局（「我的」页版本块 / 关于弹窗 / 版本状态查询使用）
   window.__APP_VERSION__ = APP_VERSION;
   window.__BUILD_NO__ = BUILD_NO;
