@@ -2540,6 +2540,7 @@ select.input {
   white-space: nowrap;
   flex-shrink: 0;
   font-variant-numeric: tabular-nums;
+  margin-right: 4px; /* 与施工时长标签拉开，避免两个「X小时」连读误认 */
 }
 .resched-dir--early { background: #fff7ed; color: #c2410c; border: 1px solid #fb923c; }
 .resched-dir--late  { background: #eff6ff; color: #1d4ed8; border: 1px solid #93c5fd; }
@@ -2651,6 +2652,19 @@ select.input {
   color: #0d9488;
   font-weight: 700;
   flex-shrink: 0;
+}
+/* 施工明细角标（2026-12-22）：卡片上直接显示「N项 · Xh 工时」，蓝色系区别于施工内容条数 */
+.card-content--clickable .cc-items {
+  flex-shrink: 0;
+  font-size: 10px;
+  line-height: 1.4;
+  color: #1d4ed8;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 999px;
+  padding: 1px 7px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 /* 施工内容块里的照片标记：中性淡蓝小图标，提示该项目有照片（点整块进施工管理查看） */
 .card-content--clickable .cc-photo {
@@ -7997,6 +8011,20 @@ body.modal-open {
 .ba-inline__row .input { padding: 5px 7px; font-size: 12px; min-width: 0; width: 100%; }
 .ba-inline__row input[type="number"] { max-width: 82px; }
 .ba-inline__check input[type="checkbox"] { width: 15px; height: 15px; accent-color: var(--primary, #4f46e5); }
+/* 档位只读展示（2026-12-22）：系统按预约日期自动判定，改期自动跟随，人不可手选。
+   与 select 同高、主色浅底 chip，避免误认成可点下拉。 */
+.ba-lvl-chip {
+  display: inline-flex; align-items: center; min-height: 28px; padding: 4px 9px;
+  border-radius: 6px; background: #eef2ff; color: #4338ca;
+  font-size: 12px; font-weight: 700; white-space: nowrap; cursor: default;
+}
+/* 逾期未开工一键免单提醒条（2026-12-22）：醒目但克制，仅工程部可见、仅未免单时出现 */
+.ba-overdue-bar {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 6px 10px; margin: 4px 0 8px; padding: 7px 10px;
+  background: #fff7ed; border: 1px solid #fed7aa; border-radius: 8px;
+}
+.ba-overdue-bar__txt { font-size: 12px; font-weight: 600; color: #c2410c; flex: 1 1 240px; min-width: 0; }
 .ba-inline__foot {
   display: flex; align-items: center; justify-content: flex-end;
   flex-wrap: wrap; gap: 8px; margin-top: 7px;

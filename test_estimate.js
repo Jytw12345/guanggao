@@ -1649,9 +1649,9 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     ck('AR', 'P1#6 照片名 openCosLightboxByKey 用 escJsAttr',
       (appSrc.match(/openCosLightboxByKey\('\$\{esc\(it\.key\)\}','\$\{escJsAttr\(it\.name/g) || []).length >= 3);
     // P2#8 卡片入口基于原始内容而非去重预览
-    ck('AR', 'P2#8 卡片入口按 merged 判断，不去重后 preview',
+    ck('AR', 'P2#8 卡片入口按原始数据（merged/明细/照片）判断，不去重后 preview',
       appSrc.includes('const merged = mergeWorkContentFragments(p.workContent);')
-      && appSrc.includes('if (!merged.length && !projectPhotoCount(p)) return "";'));
+      && appSrc.includes('if (!merged.length && !wi.length && !projectPhotoCount(p)) return "";'));
     // 运行时：escJsAttr 防单引号注入（隔离函数体实测）
     {
       const s = appSrc.indexOf('function escAttr(');
@@ -5053,9 +5053,9 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       && a.includes('"⚡ 当天特急"') && a.includes('"⚡ 提前1天"')
       && /bookingRushChipHtml[\s\S]*?STATUS\.DONE, STATUS\.ACCEPTED, STATUS\.REVIEWED, STATUS\.CANCELLED/.test(a)
       && /bookingRushChipHtml[\s\S]*?showBookingFeeDetail/.test(a));
-    ck('CG', '延后/提前方向标志：⏩ 延后+时长 / ⚡ 提前+时长，基于 originalAppointmentTime 方向判断',
+    ck('CG', '改期方向标志：⏩ 比原定晚+X / ⚡ 比原定早+X，基于 originalAppointmentTime 方向判断',
       a.includes('function rescheduleDirectionChipHtml')
-      && a.includes('⏩ 延后') && a.includes('⚡ 提前')
+      && a.includes('⏩ 比原定晚') && a.includes('⚡ 比原定早')
       && /rescheduleDirectionChipHtml[\s\S]*?isProjectTimeModified\(p\)/.test(a)
       && /rescheduleDirectionChipHtml[\s\S]*?fmtDurationFromMs/.test(a));
     ck('CG', '提前方向已达加急档时不重复显示 ⚡（去重逻辑）',
@@ -5119,7 +5119,10 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
   {
     const a = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
     const coreSrc = a.slice(a.indexOf('const BOOKING_LEVELS'), a.indexOf('/* 预约结算展示块'));
-    const bc = { console, Math, Number, Array, getLaborFee: (p) => Number(p && p.laborFee) || 0, bookingBase: (p) => Number(p && p.projectAmount) || 0, esc: (s) => String(s == null ? "" : s) };
+    // 2026-12-22：coreSrc 新增 bookingEffectiveLevel/bookingDisplayLevel，依赖 dateKey + isConstructionStarted。
+    // 补桩：让假项目始终走「预约中实时判定」，并按 adj.level 反推预约日期（rush1=明天/sameday=今天/standard=后天），
+    // 使实时档位 == 造数据时声明的档位，旧断言继续有效。
+    const bc = { console, Math, Number, Array, getLaborFee: (p) => Number(p && p.laborFee) || 0, bookingBase: (p) => Number(p && p.projectAmount) || 0, esc: (s) => String(s == null ? "" : s), isConstructionStarted: () => false, dateKey: (d) => { const x = new Date(d); return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'); } };
     vm.createContext(bc);
     // const 是词法作用域，不挂 context，手动导出
     vm.runInContext(coreSrc + '\nthis.__calc = bookingFeeCalc; this.__rate = bookingDelayRate; this.__levels = BOOKING_LEVELS; this.__lvlForDate = bookingLevelForDate; this.__dayDiff = bookingDayDiff; this.__resched = bookingRescheduleDiff; this.__cardChip = bookingCardChip; this.__cardPayable = bookingCardPayable;', bc);
@@ -5207,7 +5210,13 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     ck('BZ', '按项计件未认领显示「待认领」而非 ¥0（防白干误读）',
       a.includes('if (!(total > 0)) return `<span class="card-contract__pool is-pending"><i>按项计件</i><b>待认领</b></span>`'));
     // 13b) 卡片显示【变动后应付金额】（真跑 bookingCardChip / bookingCardPayable）
-    const chipObj = (adj) => ({ id: 'p1', projectAmount: 1000, laborFee: 1000, bookingAdj: adj });
+    const chipObj = (adj) => {
+      const d = new Date(); d.setHours(12, 0, 0, 0);
+      if (adj && adj.level === 'rush1') d.setDate(d.getDate() + 1);
+      else if (adj && adj.level === 'sameday') { /* 今天 */ }
+      else d.setDate(d.getDate() + 3); // standard → 后天及以后
+      return { id: 'p1', projectAmount: 1000, laborFee: 1000, bookingAdj: adj, appointmentTime: d.toISOString() };
+    };
     const chipUp = cardChip(chipObj({ level: 'rush1', approved: true }));       // 加急已同意 → 1100
     const chipPending = cardChip(chipObj({ level: 'rush1', approved: false })); // 待同意 → 潜在 1100 + 待角标
     const chipSame = cardChip(chipObj({ level: 'sameday', approved: true }));   // 当天 → 1200
@@ -6558,8 +6567,9 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       && unlockFn.includes('if (!inp)')
       && unlockFn.includes('if (inp) { inp.focus(); }'));
     const settleFn = appSrc.slice(appSrc.indexOf("function bookingSettleBlockHtml("), appSrc.indexOf("function bookingAdjInlinePreview("));
-    ck('CY', '预约结算就地编辑：时间偏差/审批/免单/到场控件铺在块内',
-      settleFn.includes('id="baiOffset"')
+    ck('CY', '预约结算就地编辑：档位自动只读/延期下拉/审批/免单/到场控件铺在块内',
+      settleFn.includes('class="ba-lvl-chip"')
+      && settleFn.includes('id="baiDelay"')
       && settleFn.includes('id="baiApproval"')
       && settleFn.includes('id="baiWaived"')
       && settleFn.includes('id="baiHours"')
@@ -6632,13 +6642,13 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     const settleFn = appSrc.slice(appSrc.indexOf("function bookingSettleBlockHtml("), appSrc.indexOf("function bookingAdjInlinePreview("));
     // 2026-12-21 版面精简：审批下拉从主区移入 hidden（编辑走「更多」弹窗），
     // 主区改只读状态角标；下拉仍在 DOM 供预览/保存读取，档位合并逻辑不变。
-    ck('DA', '界面：时间偏差单一合并下拉 + 审批下拉保留在 hidden 供读取 + 只读状态角标',
-      settleFn.includes('时间偏差（提前 / 延后）<select id="baiOffset"')
+    ck('DA', '界面：档位只读 chip（系统判定）+ 延期下拉 + 审批下拉 hidden + 只读状态角标',
+      settleFn.includes('class="ba-lvl-chip"')
+      && settleFn.includes('工程部延期<select id="baiDelay"')
       && settleFn.includes('<select id="baiApproval" class="hidden"')
       && settleFn.includes('ba-inline__flags')
-      && !settleFn.includes('<label>工程部审批<select')
-      && !settleFn.includes('id="baiLevel"')
-      && !settleFn.includes('id="baiDelay"'));
+      && !settleFn.includes('id="baiOffset"')
+      && !settleFn.includes('id="baiLevel"'));
     ck('DA', '审批流文案覆盖加价/优惠双口径（审批按钮 toast + 日志）',
       appSrc.includes('已同意：加急加价 / 延期优惠计入结算')
       && appSrc.includes('已拒绝：加价与优惠均不计入')
@@ -6674,17 +6684,17 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       && offSplit('delay1').level === 'standard' && offSplit('delay1').delayDays === 1
       && offSplit('delay2').delayDays === 2 && offSplit('standard').delayDays === 0);
     const settleFn = appSrc.slice(appSrc.indexOf('function bookingSettleBlockHtml('), appSrc.indexOf('function bookingAdjInlinePreview('));
-    ck('DD', '就地编辑只渲染一个 baiOffset 下拉，隐藏字段保留原始 level/delayDays',
-      settleFn.includes('id="baiOffset"')
-      && settleFn.includes('id="baiOffsetOrig"')
+    ck('DD', '就地编辑：档位只读 chip + 延期独立下拉，隐藏字段保留实时 level/原始 delay',
+      settleFn.includes('class="ba-lvl-chip"')
+      && settleFn.includes('id="baiDelay"')
       && settleFn.includes('id="baiOrigLevel"')
       && settleFn.includes('id="baiOrigDelay"')
-      && !settleFn.includes('id="baiLevel"') && !settleFn.includes('id="baiDelay"'));
+      && !settleFn.includes('id="baiOffset"') && !settleFn.includes('id="baiLevel"'));
     const previewFn = appSrc.slice(appSrc.indexOf('function bookingAdjInlinePreview('), appSrc.indexOf('async function saveBookingAdjInline('));
     const saveFn = appSrc.slice(appSrc.indexOf('async function saveBookingAdjInline('), appSrc.indexOf('/* 打开预约结算设置弹窗'));
-    ck('DD', '预览与保存均未动下拉时沿用原始 level/delayDays（保护历史叠加单不被清零）',
-      previewFn.includes('const lvl = (v === orig)') && saveFn.includes('const level = (v === orig)')
-      && previewFn.includes('baiOrigDelay') && saveFn.includes('baiOrigDelay'));
+    ck('DD', '预览与保存：档位读系统实时判定值（hidden），延期读独立下拉（人只改延期）',
+      previewFn.includes('getElementById("baiOrigLevel").value') && saveFn.includes('getElementById("baiOrigLevel").value')
+      && previewFn.includes('getElementById("baiDelay").value') && saveFn.includes('getElementById("baiDelay").value'));
     ck('DD', '铁律：合并只改展示层，内核 bookingFeeCalc 仍读 level+delayDays 独立字段',
       /level:\s*lvl/.test(previewFn) && /delayDays:\s*dly/.test(previewFn)
       && !/laborFee\s*=/.test(ddSrc) && !/projectAmount\s*=/.test(ddSrc));
@@ -6782,8 +6792,9 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     ck('CH', '结算下拉固定 210px 靠左、不再各占一半撑满整行',
       baLabelCss.includes('flex: 0 1 210px; min-width: 0;')
       && !baLabelCss.includes('flex: 1 1 120px'));
-    ck('CH', '结算排版未动时间偏差 id/onchange 与保存函数（审批下拉改 hidden 但 id 保留供读取）',
-      appSrc.includes('id="baiOffset" class="input" onchange="bookingAdjInlinePreview()"')
+    ck('CH', '结算排版：档位只读 chip + 延期下拉 onchange 预览 + 审批 hidden + 保存函数仍在',
+      appSrc.includes('class="ba-lvl-chip"')
+      && appSrc.includes('id="baiDelay" class="input" onchange="bookingAdjInlinePreview()"')
       && appSrc.includes('id="baiApproval" class="hidden"')
       && appSrc.includes('async function saveBookingAdjInline('));
     ck('CH', '铁律：醒目化/紧凑化未碰金额计算与 booking_adj 独立记账',
@@ -6871,8 +6882,9 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
   {
     const settleFn = appSrc.slice(appSrc.indexOf("function bookingSettleBlockHtml("), appSrc.indexOf("function bookingAdjInlinePreview("));
     const previewFn = appSrc.slice(appSrc.indexOf("function bookingAdjInlinePreview("), appSrc.indexOf("async function saveBookingAdjInline("));
-    ck('DJ', '主区只留时间偏差一个可见编辑项，审批/爽约/到场均为 hidden 字段',
-      settleFn.includes('时间偏差（提前 / 延后）<select id="baiOffset"')
+    ck('DJ', '主区只留档位只读 chip + 延期手工下拉，审批/爽约/到场均为 hidden 字段',
+      settleFn.includes('class="ba-lvl-chip"')
+      && settleFn.includes('工程部延期<select id="baiDelay"')
       && settleFn.includes('<select id="baiApproval" class="hidden"')
       && settleFn.includes('<input type="checkbox" id="baiWaived" class="hidden"')
       && settleFn.includes('<input type="number" id="baiHours" class="hidden"')
@@ -7040,6 +7052,150 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       && appSrc.includes('${bookingSettleBlockHtml(p)}')
       && appSrc.includes('function bookingFeeCalc(')
       && !/laborFee\s*=(?!=)/.test(dqBlock));
+  }
+
+  // ===== DR 卡片施工明细角标（2026-12-22）=====
+  {
+    const cardSeg = appSrc.slice(
+      appSrc.indexOf('const merged = mergeWorkContentFragments(p.workContent);'),
+      appSrc.indexOf('${leaveConflicts.length', appSrc.indexOf('const merged = mergeWorkContentFragments(p.workContent);')));
+    ck('DR', '卡片施工内容行新增明细角标（📝 N项 · Xh 工时），取自 getWorkItems',
+      cardSeg.includes('const wi = getWorkItems(p);')
+      && cardSeg.includes('class="cc-items"')
+      && cardSeg.includes('📝 ${wi.length}项 · ${workItemsHoursText(wi)}h')
+      && cardSeg.includes('施工明细 ${wi.length} 项 · 合计 ${workItemsHoursText(wi)} 工时'));
+    ck('DR', '无明细不显示角标、且 btn 占位不空耗（itemBadge 条件渲染）',
+      cardSeg.includes('const itemBadge = wi.length')
+      && cardSeg.includes('${itemBadge}')
+      && cardSeg.includes('? `<span class="cc-items"')
+      && cardSeg.includes(': "";'));
+    ck('DR', '入口条件纳入明细（有明细无施工内容也显示行，保留查看入口）',
+      cardSeg.includes('if (!merged.length && !wi.length && !projectPhotoCount(p)) return "";')
+      && cardSeg.includes('wi.length ? "查看施工明细" : "查看明细"'));
+    ck('DR', 'CSS 明细角标样式齐备（蓝色系、nowrap、等宽数字）',
+      /\.card-content--clickable \.cc-items\s*\{[^}]*color:\s*#1d4ed8[^}]*white-space:\s*nowrap[^}]*font-variant-numeric:\s*tabular-nums[^}]*\}/s.test(cssSrc2));
+    ck('DR', '铁律：明细角标只读展示，金额链/保存函数未动',
+      !/laborFee\s*=(?!=)/.test(cardSeg)
+      && !/projectAmount\s*=(?!=)/.test(cardSeg)
+      && appSrc.includes('async function saveCostMgmt('));
+  }
+
+  // ===== DS 卡片改期方向标志收口（2026-12-22）=====
+  {
+    const dirFn = appSrc.slice(appSrc.indexOf('function rescheduleDirectionChipHtml('), appSrc.indexOf('/* 点击「已改期」标记'));
+    ck('DS', '方向标志已完工/待验收/已审核/取消不显示（与加急标记口径一致）',
+      dirFn.includes('if ([STATUS.DONE, STATUS.ACCEPTED, STATUS.REVIEWED, STATUS.CANCELLED].includes(p.status)) return "";'));
+    ck('DS', '文案说清「相对原定」基准（比原定晚/早 + 时长），不再裸写延后/提前',
+      dirFn.includes('⏩ 比原定晚${fmtDurationFromMs(diff)}')
+      && dirFn.includes('⚡ 比原定早${fmtDurationFromMs(-diff)}')
+      && !dirFn.includes('⏩ 延后${') && !dirFn.includes('⚡ 提前${'));
+    ck('DS', '提前达加急档仍由 ⚡ 覆盖去重（保留）',
+      dirFn.includes('加急档标志已覆盖'));
+    ck('DS', 'CSS 方向标志与施工时长拉开间距',
+      /\.resched-dir\s*\{[^}]*margin-right:\s*4px/s.test(cssSrc2));
+    ck('DS', '铁律：纯展示层，未动金额链/时间数据',
+      !/laborFee\s*=(?!=)/.test(dirFn) && !/projectAmount\s*=(?!=)/.test(dirFn)
+      && !/appointmentTime\s*=/.test(dirFn));
+  }
+
+  // ===== DT 档位文案中性化（2026-12-22）=====
+  {
+    const lvNote = appSrc.slice(appSrc.indexOf('/* 档位名只表达档位本身'), appSrc.indexOf('const BOOKING_LEVELS = {'));
+    const lvBlock = appSrc.slice(appSrc.indexOf('const BOOKING_LEVELS = {'), appSrc.indexOf('const BOOKING_DELAY_RATES'));
+    const offBlock = appSrc.slice(appSrc.indexOf('const BOOKING_OFFSETS = ['), appSrc.indexOf('function bookingOffsetValue'));
+    ck('DT', '档位名去掉判定天数（标准/加急/特急），fees 不变',
+      lvBlock.includes('standard: { label: "标准预约", rate: 0 }')
+      && lvBlock.includes('rush1:    { label: "加急预约", rate: 0.10 }')
+      && lvBlock.includes('sameday:  { label: "特急预约", rate: 0.20 }')
+      && !/提前2天（标准）|提前1天（加急）|当天预约（特急）/.test(lvBlock));
+    ck('DT', '档位判定规则改由注释说明，不再写进 label',
+      lvNote.includes('判定规则改用 rate') && lvNote.includes('不再把判定规则'));
+    ck('DT', '时间偏差下拉同步中性文案（判定规则放括号内）',
+      offBlock.includes('["standard", "标准预约（不加价）"]')
+      && offBlock.includes('["rush1", "加急预约 +10%（提前1天）"]')
+      && offBlock.includes('["sameday", "特急预约 +20%（当天）"]'));
+    ck('DT', '铁律：纯文案改动，档位费率/判定函数/金额链未动',
+      /standard:\s*\{ label: [^}]*rate: 0 \}/.test(lvBlock)
+      && /rush1:\s*\{ label: [^}]*rate: 0\.10 \}/.test(lvBlock)
+      && /sameday:\s*\{ label: [^}]*rate: 0\.20 \}/.test(lvBlock)
+      && appSrc.includes('function bookingLevelForDate(')
+      && !/laborFee\s*=(?!=)/.test(lvBlock));
+  }
+
+  // ===== DU 档位自动跟随 + 逾期一键免单（2026-12-22）=====
+  {
+    const autoSrc = appSrc.slice(appSrc.indexOf('const BOOKING_LEVELS'), appSrc.indexOf('/* 预约结算展示块'));
+    const settleFn = appSrc.slice(appSrc.indexOf('function bookingSettleBlockHtml('), appSrc.indexOf('function bookingAdjInlinePreview('));
+    const ctx = { console, Math, Number, Array, Date, String,
+      getLaborFee: (p) => Number(p && p.laborFee) || 0,
+      bookingBase: (p) => Number(p && p.projectAmount) || 0,
+      dateKey: (d) => { const x = new Date(d); return x.getFullYear() + '-' + String(x.getMonth() + 1).padStart(2, '0') + '-' + String(x.getDate()).padStart(2, '0'); },
+      isConstructionStarted: (p) => !!(p && p._started),
+    };
+    vm.createContext(ctx);
+    vm.runInContext(autoSrc + '\nthis.__eff = bookingEffectiveLevel; this.__disp = bookingDisplayLevel; this.__appr = bookingEffectiveApproval; this.__calc = bookingFeeCalc;', ctx);
+    const eff = ctx.__eff, disp = ctx.__disp, appr = ctx.__appr, calc = ctx.__calc;
+    const day = (n) => { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() + n); return d.toISOString(); };
+    const proj = (n, started) => ({ projectAmount: 1000, bookingAdj: { level: 'standard' }, appointmentTime: day(n), _started: !!started });
+    ck('DU', '改期提前/延后档位自动跟随：当天特急/明天加急/后天标准',
+      eff(proj(0)) === 'sameday' && eff(proj(1)) === 'rush1' && eff(proj(3)) === 'standard');
+    ck('DU', '开工后档位冻结为写入快照（不随今天日期漂移，v429）',
+      disp({ ...proj(0, true), bookingAdj: { level: 'standard' } }) === 'standard'
+      && disp({ ...proj(3, true), bookingAdj: { level: 'rush1' } }) === 'rush1');
+    ck('DU', '改期后原审批失效：档位与审批记录不一致 → pending、加价不计',
+      appr({ level: 'standard', approvalStatus: 'approved', approved: true }, 'rush1').status === 'pending'
+      && appr({ level: 'standard', approvalStatus: 'approved', approved: true }, 'rush1').effective === false
+      && calc({ amount: 1000, level: 'rush1', approved: false }).total === 1000);
+    ck('DU', '档位一致时审批照常生效（已同意加急计入）',
+      appr({ level: 'rush1', approvalStatus: 'approved', approved: true }, 'rush1').effective === true);
+    ck('DU', '一键免单函数存在：权限+状态+二次确认+只写 bookingAdj.waived+日志',
+      appSrc.includes('async function bookingConfirmWaive(id)')
+      && appSrc.slice(appSrc.indexOf('async function bookingConfirmWaive('), appSrc.indexOf('/* 打开预约结算设置弹窗')).includes('if (!isOverdueNotStarted(p))')
+      && appSrc.includes('action: "booking_waive"')
+      && /repo\.patchProject\(id, \{ bookingAdj: next \}\)/.test(appSrc.slice(appSrc.indexOf('async function bookingConfirmWaive('), appSrc.indexOf('/* 打开预约结算设置弹窗'))));
+    ck('DU', '逾期提醒条只在「工程部可见 + 未免单 + 逾期未开工」出现，按钮走一键确认',
+      settleFn.includes('const overdueWaiveBar = (canEdit && !adj.waived && isOverdueNotStarted(p))')
+      && settleFn.includes('onclick="bookingConfirmWaive(')
+      && settleFn.includes('${overdueWaiveBar}'));
+    ck('DU', '铁律：自动判档/一键免单未碰金额链（无 laborFee=/projectAmount= 赋值）',
+      !/laborFee\s*=(?!=)/.test(autoSrc) && !/projectAmount\s*=(?!=)/.test(autoSrc));
+  }
+
+  // ===== DW 新建预约日期下限=当天（2026-12-22）=====
+  {
+    const formFn = appSrc.slice(appSrc.indexOf('function projectForm('), appSrc.indexOf('function quickEditProjectTimeForm('));
+    const quickFn = appSrc.slice(appSrc.indexOf('function quickEditProjectTimeForm('), appSrc.indexOf('function quickEditProjectTimeForm(') + 6000);
+    const segFn = appSrc.slice(appSrc.indexOf('function segRowHtml('), appSrc.indexOf('/* 添加一天'));
+    const addFn = appSrc.slice(appSrc.indexOf('function addSegDay()'), appSrc.indexOf('/* 删除最后一段'));
+    const saveFn = appSrc.slice(appSrc.indexOf('async function saveProject('), appSrc.indexOf('async function saveProject(') + 12000);
+    const segCheck = saveFn.slice(saveFn.indexOf('for (const s of segs)'), saveFn.indexOf('const firstSeg'));
+
+    ck('DW', '新建表单主日期框 min=今天；编辑老单 apptMin 为空（历史日期合法）',
+      formFn.includes('const apptMin = !p.id ? todayStr() : "";')
+      && formFn.includes('id="pDate" value="${dateKey(startDate)}" min="${apptMin}"')
+      && !/type="date" id="pDate"[^>]*min="\$\{todayStr\(\)\}"/.test(formFn));
+
+    ck('DW', '跨天额外天同样带 min：segRowHtml 支持 minDate，两个表单都传 apptMin',
+      /function segRowHtml\(date, start, end, disabled, minDate\)/.test(segFn)
+      && segFn.includes('const minAttr = minDate ? ` min="${esc(minDate)}"` : "";')
+      && segFn.includes('${minAttr}')
+      && (formFn.match(/segRowHtml\(s\.date, s\.start, s\.end, apptDisabled, apptMin\)/g) || []).length === 1
+      && quickFn.includes('const apptMin = todayStr();')
+      && (quickFn.match(/segRowHtml\(s\.date, s\.start, s\.end, apptDisabled, apptMin\)/g) || []).length === 1);
+
+    ck('DW', '「加一天」沿用主日期框 min（新建=今天，避免新加的天能选过去）',
+      addFn.includes('(document.getElementById("pDate") || {}).min || ""')
+      && addFn.includes('segRowHtml(nextDate, "08:00", "18:00", false, minDate)'));
+
+    ck('DW', '落库闸门：saveProject 仅新建时拒绝过去日期，编辑已有项目不拦（v429）',
+      saveFn.includes('if (!id && s.date < todayStr()) { toast("预约日期不能早于今天，最早可约当天"); return; }')
+      && !/if \(s\.date < todayStr\(\)\)/.test(saveFn)
+      && /if \(!id && projectAmount <= 0\)/.test(saveFn));
+
+    ck('DW', '日期下限校验未碰金额链、未改自动判档口径',
+      !/laborFee\s*=(?!=)/.test(segCheck) && !/projectAmount\s*=(?!=)/.test(segCheck)
+      && appSrc.includes('function bookingLevelForDate(')
+      && /过去=standard/.test(appSrc));
   }
 
   console.log(`\n=== 汇总：${PASS} 通过 / ${FAIL} 失败 ===`);

@@ -918,11 +918,12 @@ function isProjectTimeModified(p) {
   return cur !== orig;
 }
 
-/* 卡片时间行的直观标志（2026-12-18）：让「提前 / 延后」一眼可见。
+/* 卡片时间行的直观标志（2026-12-18，2026-12-22 收口）：让「提前 / 延后」一眼可见。
    - ⚡ 加急档标志（费用口径）：bookingAdj.level 为提前1天/当天 时显示琥珀色 ⚡，
      点击看预约结算明细；已完工/已验收/已审核/已取消不再显示（费用已落定）。
-   - ⏩ 延后标志（改期方向口径）：现预约时间晚于最初预约时间 → 蓝色 ⏩ 延后+时长；
-     提前方向若已达加急档由 ⚡ 覆盖（避免双 ⚡ 重复），未达加急档仍显示 ⚡ 提前+时长。
+   - 改期方向标志：现预约时间晚于最初预约时间 → 蓝色「比原定晚+时长」；早于 → 琥珀「比原定早+时长」。
+     说清「相对原定」基准，避免误读成「还要再延后」；提前方向若已达加急档由 ⚡ 覆盖（避免双 ⚡ 重复）。
+   - 两类标志均已完工/待验收/已审核/取消不显示（时间已落定，改期属历史记录，点时间行仍可查）。
    均只展示不改金额链。 */
 function bookingRushChipHtml(p) {
   if (!p) return "";
@@ -935,6 +936,10 @@ function bookingRushChipHtml(p) {
   return `<span class="resched-dir resched-dir--early" style="cursor:pointer" title="${esc(meta.label)}：施工费上浮 +${pct}%（需工程部同意后计入），点击查看明细" onclick="event.stopPropagation(); showBookingFeeDetail('${esc(p.id)}', event)">${label}</span>`;
 }
 function rescheduleDirectionChipHtml(p) {
+  if (!p) return "";
+  // 2026-12-22：与加急标记口径对齐——已完工/待验收/已审核/已取消不再显示方向标记。
+  // 时间已落定，改期偏差属历史记录，点时间行仍可在改期弹窗查逐次记录；避免旧单挂一堆「延后X天」。
+  if ([STATUS.DONE, STATUS.ACCEPTED, STATUS.REVIEWED, STATUS.CANCELLED].includes(p.status)) return "";
   if (!isProjectTimeModified(p)) return "";
   const cur = new Date(p.appointmentTime || p.startTime || 0).getTime();
   const orig = new Date(p.originalAppointmentTime).getTime();
@@ -944,9 +949,9 @@ function rescheduleDirectionChipHtml(p) {
   const tip = `原预约 ${fmtDateTime(p.originalAppointmentTime)} → 现 ${fmtDateTime(curT)}，点击查看改期明细`;
   if (diff < 0) {
     if (p.bookingAdj && (p.bookingAdj.level === "rush1" || p.bookingAdj.level === "sameday")) return ""; // ⚡ 加急档标志已覆盖「提前」
-    return `<span class="resched-dir resched-dir--early" style="cursor:pointer" title="${esc(tip)}" onclick="event.stopPropagation(); showRescheduleInfo('${esc(p.id)}')">⚡ 提前${fmtDurationFromMs(-diff)}</span>`;
+    return `<span class="resched-dir resched-dir--early" style="cursor:pointer" title="${esc(tip)}" onclick="event.stopPropagation(); showRescheduleInfo('${esc(p.id)}')">⚡ 比原定早${fmtDurationFromMs(-diff)}</span>`;
   }
-  return `<span class="resched-dir resched-dir--late" style="cursor:pointer" title="${esc(tip)}" onclick="event.stopPropagation(); showRescheduleInfo('${esc(p.id)}')">⏩ 延后${fmtDurationFromMs(diff)}</span>`;
+  return `<span class="resched-dir resched-dir--late" style="cursor:pointer" title="${esc(tip)}" onclick="event.stopPropagation(); showRescheduleInfo('${esc(p.id)}')">⏩ 比原定晚${fmtDurationFromMs(diff)}</span>`;
 }
 
 /* 点击「已改期」标记：弹出原预约时间 / 现预约时间对比 + 逐次修改记录（谁改的、何时、改成了什么）。
@@ -1991,9 +1996,11 @@ function updateBookingFeeHint() {
 
 /* ===== 跨天施工：多日分段编辑器 ===== */
 /* 渲染一行额外分段（第 idx 天，idx 从 2 开始）。用随机 uid 作 DOM 标识，避免增删后 id 冲突。 */
-function segRowHtml(date, start, end, disabled) {
+function segRowHtml(date, start, end, disabled, minDate) {
   const uid = "s" + Math.random().toString(36).slice(2, 9);
   const dis = disabled ? "disabled" : "";
+  // 2026-12-22：新建预约的额外天同样不得早于今天；编辑老单不传 minDate，历史日期合法
+  const minAttr = minDate ? ` min="${esc(minDate)}"` : "";
   // 2026-10-22：改为单行 grid（日期 + 开始 → 结束 + 删除），与第一天的 .appt-time-row 观感一致。
   // 原为两行 flex（日期行 / 时间行），跨天时第2天以下比第一天高一倍，视觉不齐。
   // 2026-10-23：去掉天序圆圈（用户反馈"日期前边的序号可以去掉了"）——
@@ -2001,7 +2008,7 @@ function segRowHtml(date, start, end, disabled) {
   // 删掉后 grid 由 6 列变 5 列，省下的 26px 正好抵掉滚动条占用。
   return `
     <div class="seg-row" data-uid="${uid}">
-      <input class="input segDate" type="date" value="${date || ""}" onchange="onStartTimeChange()" ${dis} />
+      <input class="input segDate" type="date" value="${date || ""}"${minAttr} onchange="onStartTimeChange()" ${dis} />
       <select class="input segStart" onchange="onStartTimeChange()" ${dis}>${generateTimeOptions(start)}</select>
       <span class="seg-arrow">→</span>
       <select class="input segEnd" onchange="onStartTimeChange()" ${dis}>${generateTimeOptions(end)}</select>
@@ -2020,7 +2027,9 @@ function addSegDay() {
     d.setDate(d.getDate() + existing + 1);
     nextDate = d.toISOString().slice(0, 10);
   }
-  list.insertAdjacentHTML("beforeend", segRowHtml(nextDate, "08:00", "18:00", false));
+  // 2026-12-22：额外天沿用第一天日期框的 min（新建=今天，编辑老单=空），避免加出来的天能选过去
+  const minDate = (document.getElementById("pDate") || {}).min || "";
+  list.insertAdjacentHTML("beforeend", segRowHtml(nextDate, "08:00", "18:00", false, minDate));
   updateSpanHint();
   refreshDayButtons();
   refreshSegTargetMark(); // 天数变了：重算目标天高亮（cur 可能已超出新总天数）
@@ -2756,10 +2765,13 @@ function bookingBase(p) {
   if (!p) return 0;
   return Math.max(0, Number(p.projectAmount) || 0);
 }
+/* 档位名只表达档位本身（2026-12-22），不再把判定规则「提前2天/提前1天/当天」写进名字里——
+   否则过期单/改期单会显示「提前2天（标准）」被误读成「这个项目提前了2天」。
+   判定规则改用 rate（+10%/+20%）与预约表单的 ⚡ hint 表达。 */
 const BOOKING_LEVELS = {
-  standard: { label: "提前2天（标准）", rate: 0 },
-  rush1:    { label: "提前1天（加急）", rate: 0.10 },
-  sameday:  { label: "当天预约（特急）", rate: 0.20 },
+  standard: { label: "标准预约", rate: 0 },
+  rush1:    { label: "加急预约", rate: 0.10 },
+  sameday:  { label: "特急预约", rate: 0.20 },
 };
 const BOOKING_DELAY_RATES = { 1: 0.10, 2: 0.20 }; // 工程部延期 n 天 → 优惠比例
 const BOOKING_APPROVAL_STATUS = { none: "未设置", pending: "待审批", approved: "已同意", rejected: "已拒绝" };
@@ -2776,6 +2788,36 @@ function bookingApprovalStatus(adj, level) {
   return level && level !== "standard" ? "pending" : "none";
 }
 function bookingApprovalIsEffective(adj, level) { return bookingApprovalStatus(adj, level) === "approved"; }
+/* 当前生效档位（2026-12-22）：按【当前预约日期】实时判定，改期提前/延后自动跟随，
+   不依赖写库（门店改期受 DB 触发器限制写不了 booking_adj，实时判定可绕开）。
+   跨天项目取首段日期，与新建/改期写入 adj.level 的口径一致（bookingLevelForDate）。纯函数。 */
+function bookingEffectiveLevel(p) {
+  const segs = p && p.workSegments;
+  let dateStr = (p && p.appointmentTime) ? dateKey(new Date(p.appointmentTime)) : null;
+  if (Array.isArray(segs) && segs.length && segs[0] && segs[0].date) dateStr = segs[0].date;
+  const lv = bookingLevelForDate(dateStr);
+  return BOOKING_LEVELS[lv] ? lv : "standard";
+}
+/* 当前档位对应的审批态（2026-12-22）：若预约日期改动导致生效档位 ≠ 审批时记录的档位，
+   原审批作废（防老单 approved 误放行新档位的加急/优惠），展示与计入均按「待审批」。
+   返回 {status, effective}；effective=true 才计入加价/优惠。纯函数、不碰金额链。 */
+function bookingEffectiveApproval(adj, effectiveLevel) {
+  const inSync = !!adj && (adj.level || "standard") === effectiveLevel;
+  const raw = bookingApprovalStatus(adj, effectiveLevel);
+  const hasDelay = !!adj && (Number(adj.delayDays) || 0) > 0;
+  const stale = !inSync && (effectiveLevel !== "standard" || hasDelay);
+  const status = stale ? "pending" : raw;
+  return { status, effective: status === "approved" };
+}
+/* 结算展示档位统一入口（2026-12-22）：
+   · 预约中（未实际开工）：档位按当前预约日期实时判定——改期提前/延后自动跟随；
+   · 已开工/已完工：档位冻结在写入快照 adj.level（结算已发生，不可因今天日期变化而改写，v429）。
+   纯函数（依赖项目状态 + 日期），不写库、不碰金额链。 */
+function bookingDisplayLevel(p) {
+  if (!p) return "standard";
+  if (isConstructionStarted(p)) return bookingAdjNormalize(p.bookingAdj || {}).level;
+  return bookingEffectiveLevel(p);
+}
 function bookingAdjNormalize(input) {
   const a = input || {};
   const level = BOOKING_LEVELS[a.level] ? a.level : "standard";
@@ -2802,9 +2844,9 @@ function bookingAdjValid(a) {
    当天+20% / 提前1天+10% / 标准 / 延期1天−10% / 延期2天−20%。仅展示层合并，
    内核仍读 level + delayDays 两个独立字段；加急+延期叠加态只在「更多」弹窗可设。纯函数。 */
 const BOOKING_OFFSETS = [
-  ["sameday", "当天预约（特急）+20%"],
-  ["rush1", "提前1天（加急）+10%"],
-  ["standard", "提前2天（标准）"],
+  ["sameday", "特急预约 +20%（当天）"],
+  ["rush1", "加急预约 +10%（提前1天）"],
+  ["standard", "标准预约（不加价）"],
   ["delay1", "工程部延期1天 −10%"],
   ["delay2", "工程部延期2天 −20%"],
 ];
@@ -2858,15 +2900,19 @@ function bookingRescheduleDiff(origDate, curDate, todayStr) {
 function bookingCardPayable(p) {
   const adj = bookingAdjNormalize((p && p.bookingAdj) || {});
   const base = bookingBase(p);
+  // 2026-12-22：档位按当前预约日期实时判定（改期提前/延后自动跟随），
+  // 审批须与当前档位一致才生效（改期后原审批作废、待重新同意）。
+  const level = bookingDisplayLevel(p);
+  const appr = bookingEffectiveApproval(adj, level);
   const r = bookingFeeCalc({
-    amount: base, level: adj.level, approved: bookingApprovalIsEffective(adj, adj.level),
+    amount: base, level, approved: appr.effective,
     delayDays: adj.delayDays, waived: !!adj.waived,
     onsiteHours: adj.onsiteHours, hourlyRate: adj.hourlyRate,
   });
-  const lvl = BOOKING_LEVELS[adj.level];
-  const isRush = !!(lvl && adj.level !== "standard");
+  const lvl = BOOKING_LEVELS[level];
+  const isRush = !!(lvl && level !== "standard");
   const isDelay = (Number(adj.delayDays) || 0) > 0;
-  const approvalStatus = bookingApprovalStatus(adj, adj.level);
+  const approvalStatus = appr.status;
   const pending = !!(isRush && approvalStatus === "pending" && !adj.waived);
   const potentialRush = pending ? Math.round(base * lvl.rate * 100) / 100 : 0;
   const hasChange = !!(adj.waived || isRush || isDelay || r.onsiteFee > 0);
@@ -3181,28 +3227,40 @@ function bookingFeeCalc(o) {
    有 bookingAdj 才显示明细；无则显示一个「设置预约结算」入口按钮（店长可见）。 */
 function bookingSettleBlockHtml(p) {
   const adj = bookingAdjNormalize((p && p.bookingAdj) || {});
-  const has = !!(adj.level && adj.level !== "standard") || adj.waived || (Number(adj.delayDays) > 0) || (Number(adj.onsiteHours) > 0);
-  const approvalStatus = bookingApprovalStatus(adj, adj.level);
+  // 2026-12-22：档位按当前预约日期实时判定（预约中跟随改期、开工后冻结快照）；
+  // has/审批/金额计算全部走同一档位，去掉手选下拉后不再有「手选值与自动值打架」。
+  const level = bookingDisplayLevel(p);
+  const appr = bookingEffectiveApproval(adj, level);
+  const approvalStatus = appr.status;
+  const has = (level !== "standard") || adj.waived || (Number(adj.delayDays) > 0) || (Number(adj.onsiteHours) > 0);
   const r = bookingFeeCalc({
-    amount: bookingBase(p), level: adj.level, approved: bookingApprovalIsEffective(adj, adj.level),
+    amount: bookingBase(p), level, approved: appr.effective,
     delayDays: adj.delayDays, waived: !!adj.waived,
     onsiteHours: adj.onsiteHours, hourlyRate: adj.hourlyRate,
   });
   const money = (v) => "¥" + (Number(v) || 0).toFixed(2);
   const canEdit = !!(typeof perm !== "undefined" && perm.setBookingSettle && perm.setBookingSettle(p)); // 仅 109 工程部/总经理可设预约结算
-  const lvlLabel = (BOOKING_LEVELS[adj.level] || BOOKING_LEVELS.standard).label;
+  const lvlMeta = BOOKING_LEVELS[level] || BOOKING_LEVELS.standard;
+  const lvlLabel = lvlMeta.label;
   /* 2026-12-21：预约结算就地编辑——把原先「点修改→弹窗」的档位/审批/延期/免单/到场直接铺在块内，
-     改完即存。无权限者仍只看到只读明细。字段口径与 openBookingAdjForm 完全一致，只写 booking_adj。 */
+     改完即存。无权限者仍只看到只读明细。字段口径与 openBookingAdjForm 完全一致，只写 booking_adj。
+     2026-12-22：时间偏差下拉拆成「档位只读展示（自动判定）+ 延期天数手工下拉」——
+     档位系统按预约日期自动算，人不再手选；延期天数系统判不了责任方，保留手工。 */
   const dDays = Number(adj.delayDays) || 0;
-  const offsetVal = bookingOffsetValue(adj.level, adj.delayDays);
-  const offsetOpts = BOOKING_OFFSETS.map(([v, l]) =>
-    `<option value="${v}" ${v === offsetVal ? "selected" : ""}>${l}</option>`).join("");
+  const lvlChipText = lvlMeta.rate ? `${lvlLabel} +${Math.round(lvlMeta.rate * 100)}%` : lvlLabel;
+  const delayOpts = [[0, "未延期"], [1, "延期1天 −10%"], [2, "延期2天 −20%"]]
+    .map(([v, l]) => `<option value="${v}" ${v === dDays ? "selected" : ""}>${l}</option>`).join("");
   const apprOpts = [["none", "未设置"], ["pending", "待审批"], ["approved", "已同意（计入加价/优惠）"], ["rejected", "已拒绝（均不计入）"]]
     .map(([v, l]) => `<option value="${v}" ${approvalStatus === v ? "selected" : ""}>${l}</option>`).join("");
   /* 2026-12-21 审批流改造：状态只读展示（待审批/已同意/已拒绝），有权限者用「同意/拒绝」按钮审批，
      不再让发起人自己下拉选状态。发起＝档位/延期变动后自动置 pending（见预约/改期写入处）。
      爽约免单/到场费用仍是低频特殊情形，收进「更多」弹窗。 */
-  const hasOffset = (adj.level && adj.level !== "standard") || dDays > 0;
+  const hasOffset = level !== "standard" || dDays > 0;
+  /* 逾期未开工一键免单（2026-12-22）：只对「预约中 + 未实际开工 + 已过预约开始时间 + 未免单」的项目，
+     且有结算权限的工程部可见。系统只提醒，必须人点「确认爽约免单」+ 二次确认才写 waived（不自动置位）。 */
+  const overdueWaiveBar = (canEdit && !adj.waived && isOverdueNotStarted(p))
+    ? `<div class="ba-overdue-bar"><span class="ba-overdue-bar__txt">🚨 ${isForgotWork(p) ? "预约日期已过" : "已过预约开工时间"}仍未开工，若确认爽约可置免单（施工费全免）</span><button type="button" class="btn small outline" onclick="bookingConfirmWaive('${esc(p.id)}')">确认爽约免单</button></div>`
+    : "";
   // 三态展示：标准档=无需审批，加急/延期档=待审批/已同意/已拒绝（none 归为待审批，不再显示含糊的「未设置」）
   const shownStatus = !hasOffset ? "none" : (approvalStatus === "none" ? "pending" : approvalStatus);
   const statusMeta = {
@@ -3223,11 +3281,12 @@ function bookingSettleBlockHtml(p) {
   const inlineEdit = canEdit ? `
     <div class="ba-inline" data-pid="${esc(p.id)}">
       <div class="ba-inline__row">
-        <label>时间偏差（提前 / 延后）<select id="baiOffset" class="input" onchange="bookingAdjInlinePreview()">${offsetOpts}</select></label>
+        <label>预约档位<span class="ba-lvl-chip" title="按预约日期自动判定，改期自动跟随；无需手选">${esc(lvlChipText)}</span></label>
+        <label>工程部延期<select id="baiDelay" class="input" onchange="bookingAdjInlinePreview()">${delayOpts}</select></label>
         <div class="ba-inline__flags"><span class="ba-inline__status-label">审批状态</span>${statusLabel}${approveBtns}${statusFlags ? `<span class="ba-inline__flags-extra">${statusFlags}</span>` : ""}</div>
       </div>
-      <input type="hidden" id="baiOffsetOrig" value="${offsetVal}" />
-      <input type="hidden" id="baiOrigLevel" value="${esc(adj.level)}" />
+      <!-- 档位由系统按预约日期实时判定：hidden 保留当前判定值供预览/保存读取，人不可改 -->
+      <input type="hidden" id="baiOrigLevel" value="${esc(level)}" />
       <input type="hidden" id="baiOrigDelay" value="${dDays}" />
       <!-- 审批状态以只读标签展示、按钮审批；hidden 字段供保存读取（值对齐展示态） -->
       <select id="baiApproval" class="hidden" aria-hidden="true">${apprOpts}</select>
@@ -3269,13 +3328,14 @@ function bookingSettleBlockHtml(p) {
         <span style="font-size:12px;font-weight:600;">应付施工费（门店 → 工程部）</span>
         <span id="baBodyTotal" style="font-size:16px;font-weight:800;color:var(--primary,#4f46e5);">${money(r.total)}</span>
       </div>`}
-      ${(approvalStatus === "pending" && (adj.level === "rush1" || adj.level === "sameday" || (Number(adj.delayDays) || 0) > 0)) ? `<div class="hint" style="margin:6px 0 0;color:var(--warn);">⏳ 待工程部审批，加急加价/延期优惠尚未计入</div>` : approvalStatus === "rejected" ? `<div class="hint" style="margin:6px 0 0;color:var(--muted);">工程部已拒绝，加急加价与延期优惠均不计入</div>` : ""}`;
+      ${(approvalStatus === "pending" && (level === "rush1" || level === "sameday" || (Number(adj.delayDays) || 0) > 0)) ? `<div class="hint" style="margin:6px 0 0;color:var(--warn);">⏳ 待工程部审批，加急加价/延期优惠尚未计入</div>` : approvalStatus === "rejected" ? `<div class="hint" style="margin:6px 0 0;color:var(--muted);">工程部已拒绝，加急加价与延期优惠均不计入</div>` : ""}`;
   }
   const logs = (adj.logs || []).slice(-3).reverse();
   return `<div class="detail-block booking-settle-block">
     <div class="assign-head" style="display:flex;align-items:center;justify-content:space-between;">
       <h3>📅 预约结算</h3>
     </div>
+    ${overdueWaiveBar}
     ${inlineEdit}
     ${body}
     ${logs.length ? `<div style="margin-top:7px;font-size:10.5px;color:var(--muted);line-height:1.6;">${logs.map((l) => `<div>· ${esc(l.t || "")} ${esc(l.by || "")}：${esc(l.desc || "")}</div>`).join("")}</div>` : ""}
@@ -3291,12 +3351,9 @@ function bookingAdjInlinePreview() {
   const pid = (wrap && wrap.dataset.pid) || host.dataset.pid;
   const p = getProject(pid);
   if (!p) return;
-  const v = document.getElementById("baiOffset").value;
-  const orig = document.getElementById("baiOffsetOrig").value;
-  // 用户没动合并下拉时沿用原始 level/delayDays（保护历史「加急+延期」叠加单不被清零）
-  const split = bookingOffsetSplit(v);
-  const lvl = (v === orig) ? (document.getElementById("baiOrigLevel").value || "standard") : split.level;
-  const dly = (v === orig) ? (Number(document.getElementById("baiOrigDelay").value) || 0) : split.delayDays;
+  // 2026-12-22：档位从 hidden 读（系统实时判定值，人不可改），延期天数从独立下拉读
+  const lvl = document.getElementById("baiOrigLevel").value || "standard";
+  const dly = Number(document.getElementById("baiDelay").value) || 0;
   const r = bookingFeeCalc({
     amount: bookingBase(p),
     level: lvl,
@@ -3318,16 +3375,12 @@ async function saveBookingAdjInline(id) {
   if (!p) return;
   if (!perm.setBookingSettle(p)) { toast("只有109广告工程部可设置预约结算"); return; }
   if (isReviewed(p)) { toast("已审核项目不可再调整预约结算"); return; }
-  const v = document.getElementById("baiOffset").value;
-  const orig = document.getElementById("baiOffsetOrig").value;
-  const split = bookingOffsetSplit(v);
-  // 用户没动合并下拉时沿用原始 level/delayDays（保护历史「加急+延期」叠加单）
-  const level = (v === orig) ? (document.getElementById("baiOrigLevel").value || "standard") : split.level;
+  // 2026-12-22：档位取系统实时判定值（hidden，人不可改），保存时固化到 bookingAdj.level；
+  // 延期天数由独立下拉手工设置。改期后档位已变 → 原审批失效（appr.status=pending），需工程部重新同意。
+  const level = document.getElementById("baiOrigLevel").value || "standard";
   const approvalStatus = document.getElementById("baiApproval").value;
   const approved = approvalStatus === "approved";
-  const delayDays = (v === orig)
-    ? Math.min(2, Math.max(0, Number(document.getElementById("baiOrigDelay").value) || 0))
-    : split.delayDays;
+  const delayDays = Math.min(2, Math.max(0, Number(document.getElementById("baiDelay").value) || 0));
   const waived = document.getElementById("baiWaived").checked;
   const onsiteHours = Math.min(24, Math.max(0, Number(document.getElementById("baiHours").value) || 0));
   const hourlyRate = Math.min(10000, Math.max(0, Number(document.getElementById("baiRate").value) || 0));
@@ -3376,6 +3429,29 @@ async function bookingApprove(id, decision) {
   toast(decision === "approved" ? "已同意：加急加价 / 延期优惠计入结算" : "已拒绝：加价与优惠均不计入");
 }
 
+/* 逾期未开工一键免单（2026-12-22）：系统只提醒，必须工程部点按钮 + 二次确认才写 waived。
+   只改 bookingAdj.waived + 日志（v429 铁律：不碰 level/delayDays/到场/金额链）。
+   与 bookingApprove 同权限口径（perm.setBookingSettle），再次校验「预约中 + 未开工 + 已过预约时间」。 */
+async function bookingConfirmWaive(id) {
+  const p = getProject(id);
+  if (!p) return;
+  if (!perm.setBookingSettle(p)) { toast("只有109广告工程部可确认爽约免单"); return; }
+  if (isReviewed(p)) { toast("已审核项目不可再调整预约结算"); return; }
+  if (!isOverdueNotStarted(p)) { toast("该项目未处于逾期未开工状态，不能免单"); return; }
+  const before = bookingAdjNormalize(p.bookingAdj || {});
+  if (before.waived) { toast("该项目已置爽约免单"); return; }
+  if (!(await confirmDialog("确认按「爽约免单」处理？该单施工费将归零（门店 → 工程部应付为到场费，无到场为 0）。此操作只记预约结算、不改工程金额。", "确认爽约免单"))) return;
+  const actor = (currentProfile && (currentProfile.name || currentProfile.email)) || "系统";
+  const next = { ...before, waived: true };
+  next.logs = [...before.logs, { t: new Date().toISOString(), by: actor, action: "booking_waive", desc: "逾期未开工，工程部确认爽约免单（施工费全免）" }];
+  const ok = await repo.patchProject(id, { bookingAdj: next });
+  if (ok === false || ok === undefined) { await repo.loadAll(true); renderAll(); return; }
+  if (p) p.bookingAdj = next;
+  if (typeof renderAll === "function") renderAll();
+  logOperation("PROJECT_EDIT", id, "预约结算：确认爽约免单");
+  toast("已确认爽约免单（独立记账，不进工程金额）");
+}
+
 /* 打开预约结算设置弹窗（仅 109 工程部/总经理）：加急档/同意/延期/免单/到场工时，一步到位。
    所有字段写入 bookingAdj，保存时仅 patch booking_adj —— 不写金额字段。 */
 function openBookingAdjForm(id) {
@@ -3384,22 +3460,22 @@ function openBookingAdjForm(id) {
   if (!perm.setBookingSettle(p)) { toast("只有109广告工程部可设置预约结算"); return; }
   if (isReviewed(p)) { toast("已审核项目不可再调整预约结算"); return; }
   const adj = p.bookingAdj || {};
-  const curLevel = adj.level || "standard";
-  const lvlOpts = Object.keys(BOOKING_LEVELS).map((k) =>
-    `<option value="${k}" ${k === curLevel ? "selected" : ""}>${BOOKING_LEVELS[k].label}${BOOKING_LEVELS[k].rate ? " +" + Math.round(BOOKING_LEVELS[k].rate * 100) + "%" : ""}</option>`).join("");
-  const approvalStatus = bookingApprovalStatus(adj, curLevel);
+  const curLevel = bookingDisplayLevel(p); // 2026-12-22：按预约日期实时判定，改期自动跟随，人不可选
+  const lvlMeta = BOOKING_LEVELS[curLevel] || BOOKING_LEVELS.standard;
+  const lvlChipText = lvlMeta.rate ? `${lvlMeta.label} +${Math.round(lvlMeta.rate * 100)}%` : lvlMeta.label;
+  const approvalStatus = bookingEffectiveApproval(adj, curLevel).status;
   const dDays = Number(adj.delayDays) || 0;
   const form = `
     <div class="form-row">
-      <label>预约档位（提前）</label>
-      <select id="baLevel" class="input">${lvlOpts}</select>
-      <div class="hint" style="font-size:11px;color:var(--muted);">提前2天为标准（不加价）；提前1天 +10%、当天 +20% 需工程部同意后生效</div>
+      <label>预约档位</label>
+      <div style="display:flex;align-items:center;gap:8px;min-height:32px;"><span class="ba-lvl-chip" title="按预约日期自动判定，改期自动跟随；无需手选">${esc(lvlChipText)}</span></div>
+      <div class="hint" style="font-size:11px;color:var(--muted);">档位按预约日期自动判定（当天特急 +20%/提前1天加急 +10%/提前2天标准），改期后自动跟随；加急需工程部同意后生效</div>
     </div>
     <div class="form-row">
       <label>审批状态</label>
       <div style="display:flex;align-items:center;gap:8px;min-height:32px;">
         <span class="ba-status ba-status--${({ approved: "ok", pending: "warn", rejected: "bad", none: "mute" })[approvalStatus] || "mute"}">${({ approved: "✓ 已同意", pending: "⏳ 待审批", rejected: "✗ 已拒绝", none: "无需审批" })[approvalStatus] || "无需审批"}</span>
-        <span class="hint" style="font-size:11px;color:var(--muted);">审批请在详情「预约结算」区点「同意 / 拒绝」，此处只设置档位与费用</span>
+        <span class="hint" style="font-size:11px;color:var(--muted);">审批请在详情「预约结算」区点「同意 / 拒绝」，此处只设置费用</span>
       </div>
       <select id="baApproval" class="hidden" aria-hidden="true">
         <option value="none" ${approvalStatus === "none" ? "selected" : ""}>未设置</option>
@@ -3442,7 +3518,7 @@ function openBookingAdjForm(id) {
     onOpen: () => {
       const upd = () => {
         const r = bookingFeeCalc({
-          amount: bookingBase(p), level: document.getElementById("baLevel").value,
+          amount: bookingBase(p), level: curLevel,
           approved: document.getElementById("baApproval").value === "approved",
           delayDays: Number(document.getElementById("baDelay").value) || 0,
           waived: document.getElementById("baWaived").checked,
@@ -3453,7 +3529,7 @@ function openBookingAdjForm(id) {
         if (host) host.innerHTML = r.lines.map((l) => `<div style="display:flex;justify-content:space-between;"><span>${esc(l.label)}</span><span>${l.amount < 0 ? "−" : "+"}¥${Math.abs(l.amount).toFixed(2)}</span></div>`).join("")
           + `<div style="display:flex;justify-content:space-between;border-top:1px dashed var(--border);margin-top:4px;padding-top:4px;font-weight:700;"><span>应付施工费</span><span>¥${r.total.toFixed(2)}</span></div>`;
       };
-      ["baLevel", "baApproval", "baDelay", "baWaived", "baHours", "baRate"].forEach((id) => {
+      ["baApproval", "baDelay", "baWaived", "baHours", "baRate"].forEach((id) => {
         const el = document.getElementById(id);
         if (el) el.addEventListener("input", upd);
         if (el) el.addEventListener("change", upd);
@@ -3461,7 +3537,7 @@ function openBookingAdjForm(id) {
       upd();
     },
     onConfirm: async () => {
-      const level = document.getElementById("baLevel").value;
+      const level = curLevel; // 2026-12-22：档位由系统判定，保存时固化
       const approvalStatus = document.getElementById("baApproval").value;
       const approved = approvalStatus === "approved";
       const delayDays = Math.min(2, Math.max(0, Number(document.getElementById("baDelay").value) || 0));
@@ -12489,14 +12565,21 @@ function renderProjects() {
           const merged = mergeWorkContentFragments(p.workContent);
           const dedup = visibleWorkContentTags(merged, getWorkItems(p), p.note);
           const t = cardWorkContentText(dedup, p.note);
-          // 入口是否存在取决于「原始是否填过施工内容」，不是去重后的预览文字：
+          // 施工明细角标（2026-12-22）：卡片上直接看到「N项 · Xh 工时」，一眼知道有几项明细/多少工时，
+          // 点开弹窗看逐项。明细取 cost_estimate.items，与弹窗同一数据源；无明细则不显示，不占空间。
+          const wi = getWorkItems(p);
+          const itemBadge = wi.length
+            ? `<span class="cc-items" title="施工明细 ${wi.length} 项 · 合计 ${workItemsHoursText(wi)} 工时，点击查看">📝 ${wi.length}项 · ${workItemsHoursText(wi)}h</span>`
+            : "";
+          // 入口是否存在取决于「原始是否填过施工内容 / 有无明细 / 有无照片」，不是去重后的预览文字：
           // 内容全被明细/注意事项覆盖时去重后为空，但数据没删，卡片仍要保留入口（显示「查看明细」），
           // 与详情页「内容已列在下方明细与注意事项中」保持一致。
-          if (!merged.length && !projectPhotoCount(p)) return "";
+          if (!merged.length && !wi.length && !projectPhotoCount(p)) return "";
           return `
         <div class="card-content--clickable" onclick="event.stopPropagation(); showProjectContent('${p.id}')" title="查看全部 ${t.total || "详情"} 施工内容、明细与注意事项">
           <span class="cc-label">施工内容</span>
-          <span class="cc-text">${esc(t.preview) || "查看明细"}</span>
+          <span class="cc-text">${esc(t.preview) || (wi.length ? "查看施工明细" : "查看明细")}</span>
+          ${itemBadge}
           ${t.total > 2 ? `<span class="cc-count">${t.total}条</span>` : ""}
           ${projectPhotoCount(p) > 0 ? `<span class="cc-photo" title="该项目已有照片，进施工管理查看">📷</span>` : ""}
           <span class="cc-arrow">›</span>
@@ -13496,6 +13579,9 @@ function projectForm(p = {}, opts = {}) {
   // 新建预约默认提前2天（2026-12-18）：今天18号→默认20号，符合「提前2天=标准档」口径；
   // 编辑已有项目沿用原预约时间，不动。
   const startDate = p.appointmentTime ? new Date(p.appointmentTime) : (() => { const d = new Date(); d.setDate(d.getDate() + 2); return d; })();
+  // 2026-12-22：新建预约最早只能当天（与快速修改弹窗 min=today 口径对齐），不再接受过去日期。
+  // 编辑已有项目不设 min：已完工补录 / 跨天缩短本就使用历史日期，不能误伤（v429 铁律）。
+  const apptMin = !p.id ? todayStr() : "";
   return `
     <!-- pform-cols：超宽档(.modal--xl)左右分栏——左=项目信息+预约时间，右=施工内容+明细+注意事项；
          照片区在 xl 下 display:contents 拆开，现场图落左列底、施工图落右列底。
@@ -13581,7 +13667,7 @@ function projectForm(p = {}, opts = {}) {
            配合 minmax(0,1fr) 压掉 date/select 的浏览器原生最小宽度，保证不换行。
            跨天场景（次日 提示）作为定宽列插在末尾；天序圆圈已于 2026-10-23 去掉。 -->
       <div class="appt-time-row">
-        <input class="input appt-time-row__date" type="date" id="pDate" value="${dateKey(startDate)}" onchange="onDateChange()" ${apptDisabled ? "disabled" : ""} />
+        <input class="input appt-time-row__date" type="date" id="pDate" value="${dateKey(startDate)}" min="${apptMin}" onchange="onDateChange()" ${apptDisabled ? "disabled" : ""} />
         <select class="input appt-time-row__time" id="pTime" onchange="onStartTimeChange()" title="开始时间" ${apptDisabled ? "disabled" : ""}>
           ${generateTimeOptions(p.appointmentTime ? `${String(new Date(p.appointmentTime).getHours()).padStart(2, '0')}:${String(new Date(p.appointmentTime).getMinutes()).padStart(2, '0')}` : '08:00')}
         </select>
@@ -13597,7 +13683,7 @@ function projectForm(p = {}, opts = {}) {
     </div>
     <div id="segExtraList">
       ${p.workSegments && Array.isArray(p.workSegments) && p.workSegments.length > 1
-        ? p.workSegments.slice(1).map((s) => segRowHtml(s.date, s.start, s.end, apptDisabled)).join("")
+        ? p.workSegments.slice(1).map((s) => segRowHtml(s.date, s.start, s.end, apptDisabled, apptMin)).join("")
         : ""}
     </div>
     <div style="display:flex;align-items:center;gap:6px;margin:4px 0 8px;flex-wrap:wrap;" class="pform-col">
@@ -15208,6 +15294,8 @@ function quickEditProjectTimeForm(p = {}) {
   // 与 projectForm 一致：每次打开都重置快捷键应用范围为「各天」
   window._segTargetDay = 0; // 快捷键目标天：0=所有天一起改；打开表单时重置
   const apptDate = p.appointmentTime ? new Date(p.appointmentTime) : null;
+  // 2026-12-22：与主日期框 min=today 对齐，额外天同样不得选过去（老单历史日期只作展示，保存仍不校验原生 min）
+  const apptMin = todayStr();
   const now = new Date();
   // 过期项目进入快速修改时，日期默认调到今天，避免日期框显示昨天但又受 min=today 限制保存不了
   const isPast = apptDate && dateKey(apptDate) < todayStr();
@@ -15270,7 +15358,7 @@ function quickEditProjectTimeForm(p = {}) {
     </div>
     <div id="segExtraList">
       ${p.workSegments && Array.isArray(p.workSegments) && p.workSegments.length > 1
-        ? p.workSegments.slice(1).map((s) => segRowHtml(s.date, s.start, s.end, apptDisabled)).join("")
+        ? p.workSegments.slice(1).map((s) => segRowHtml(s.date, s.start, s.end, apptDisabled, apptMin)).join("")
         : ""}
     </div>
     <div style="display:flex;align-items:center;gap:6px;margin:4px 0 8px;flex-wrap:wrap;" class="pform-col">
@@ -15572,6 +15660,10 @@ async function saveProject(id) {
     const en = new Date(`${s.date}T${s.end}`);
     if (isNaN(st) || isNaN(en)) { toast("预约时间格式有误"); return; }
     if (en === st) { toast("每段结束时间需晚于开始时间"); return; }
+    // 2026-12-22：新建预约最早只能当天——前端 min 只是提示，这里才是真正的落库闸门。
+    // 过去日期会让「逾期未开工 / 爽约免单」把正常单误判成误活，日志也会出现「21号创建却约20号」的怪象。
+    // 只拦新建：编辑已有项目（已完工补录、跨天缩短）沿用历史日期是正常业务，不动（v429 铁律）。
+    if (!id && s.date < todayStr()) { toast("预约日期不能早于今天，最早可约当天"); return; }
     /* en < st 视为次日凌晨(跨天夜间施工)，合法；en > st 正常 */
   }
   const firstSeg = segs[0];
@@ -35695,9 +35787,9 @@ if ("serviceWorker" in navigator && window.location.protocol !== "file:") {
   }, true);
 
   // 当前前端版本号，由 release.js 按源文件内容自动计算并与 sw.js 的 VERSION 保持同步。
-  const APP_VERSION = "va7859f6e";
+  const APP_VERSION = "v1a9d0bd6";
   // 展示用发布序号（每次内容变化 +1）；只给界面看，缓存/更新判断仍用上面的内容指纹。
-  const BUILD_NO = 166;
+  const BUILD_NO = 171;
   // 暴露给全局（「我的」页版本块 / 关于弹窗 / 版本状态查询使用）
   window.__APP_VERSION__ = APP_VERSION;
   window.__BUILD_NO__ = BUILD_NO;
