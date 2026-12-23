@@ -7654,6 +7654,20 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       (storeOpts.match(/<option /g) || []).length === 1 && storeOpts.includes('value="s1"')
       && (engOpts.match(/<option /g) || []).length === 3 && engOpts.includes('全部门店默认')
       && appSrc.includes('if (_bookMine && _bookMine !== ENGINEERING_STORE_ID) _estBookStore = _bookMine;'));
+    // 全员测算输入列表/CSV 时间是 UTC，须转本地时区（2026-12-23）
+    const logTimeFn = slice('function estLogTime(v, withSec) {', 'function estRenderInputLogs() {');
+    const tc = { window: {}, console };
+    require('vm').createContext(tc);
+    require('vm').runInContext(logTimeFn + '\nthis._f = estLogTime;', tc);
+    const td = new Date('2026-12-23T06:19:12.345Z');
+    const pad = (n) => String(n).padStart(2, '0');
+    const want = `${td.getFullYear()}-${pad(td.getMonth() + 1)}-${pad(td.getDate())} ${pad(td.getHours())}:${pad(td.getMinutes())}`;
+    ck('EC', '全员测算输入时间与 CSV 导出均转本地时区（不直接截 UTC 字符串）',
+      tc._f('2026-12-23T06:19:12.345Z') === want
+      && tc._f('2026-12-23T06:19:12.345Z', true) === want + ':' + pad(td.getSeconds())
+      && appSrc.includes('const at = estLogTime(r.created_at);')
+      && appSrc.includes('lines.push([estLogTime(r.created_at, true),')
+      && !appSrc.includes('String(r.created_at || "").replace("T", " ").slice(0, 16)'));
   }
 
   console.log(`\n=== 汇总：${PASS} 通过 / ${FAIL} 失败 ===`);

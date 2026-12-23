@@ -35786,9 +35786,9 @@ if ("serviceWorker" in navigator && window.location.protocol !== "file:") {
   }, true);
 
   // 当前前端版本号，由 release.js 按源文件内容自动计算并与 sw.js 的 VERSION 保持同步。
-  const APP_VERSION = "va52acbdf";
+  const APP_VERSION = "v9e324e75";
   // 展示用发布序号（每次内容变化 +1）；只给界面看，缓存/更新判断仍用上面的内容指纹。
-  const BUILD_NO = 196;
+  const BUILD_NO = 197;
   // 暴露给全局（「我的」页版本块 / 关于弹窗 / 版本状态查询使用）
   window.__APP_VERSION__ = APP_VERSION;
   window.__BUILD_NO__ = BUILD_NO;
@@ -39576,6 +39576,15 @@ async function estLoadInputLogs() {
 }
 function estLogStoreChange(v) { _estLogStore = v || ""; estRenderInputLogs(); }
 function estFilterInputLogs(v) { _estLogKw = v || ""; estRenderInputLogs(); }
+/* Supabase created_at 是 UTC（如 06:19Z 实为北京 14:19），展示与 CSV 导出都须转本地时区 */
+function estLogTime(v, withSec) {
+  if (!v) return "";
+  const d = new Date(v);
+  if (isNaN(d)) return String(v);
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+    + (withSec ? ":" + p(d.getSeconds()) : "");
+}
 function estRenderInputLogs() {
   const box = document.getElementById("estLogList");
   if (!box) return;
@@ -39592,7 +39601,7 @@ function estRenderInputLogs() {
   const SRC = { smartparse: "智能拆解", import: "导入清单", ocr: "截图识别", unknown: "未识别" };
   box.innerHTML = _estLogVisible.length ? _estLogVisible.map((r, i) => {
     const hits = Array.isArray(r.hits) ? r.hits : [];
-    const at = String(r.created_at || "").replace("T", " ").slice(0, 16);
+    const at = estLogTime(r.created_at);
     const tag = SRC[r.source] || r.source || "智能拆解";
     return `<div class="est-log-item${r.ok === false ? " is-unknown" : ""}">
       <div class="est-log-top">
@@ -39621,7 +39630,7 @@ function estExportInputLogs() {
   rows.forEach((r) => {
     const hits = (Array.isArray(r.hits) ? r.hits : [])
       .map((h) => `${h.n || h.id || ""} ${h.q || ""}${h.u || ""}`.trim()).join("；");
-    lines.push([String(r.created_at || "").replace("T", " ").slice(0, 19), r.store_name || "", r.user_name || "",
+    lines.push([estLogTime(r.created_at, true), r.store_name || "", r.user_name || "",
       r.source || "", r.ok === false ? "未识别" : "成功", r.input || "", hits, r.total || 0].map(estCsvCell).join(","));
   });
   const blob = new Blob(["\ufeff" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
