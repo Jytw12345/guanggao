@@ -21,12 +21,12 @@
   // 「灯箱 12㎡」→ 门头灯箱安装 12㎡，而不是 12 个灯箱。
   const AREA_TWIN = { i_lb: 'i_lightbox', i_highpole: 'i_highpolem' };
   // 按「米」计价、只给了长×高时该怎么折（2026-11-22）：
-  // 桁架搭一片背景墙，真实用料**不只是周长**——框架要立得住，后面必须有后斜撑（或 T 型底座后拉）。
-  // 下面只放这类真有框架+支撑的项，别把灯条/方通也拖进来。
-  const PERIM_FROM_SIZE = { i_truss: true, i_trussrm: true };
-  // 桁架用量（2026-11-22）：行业铝桁架常规 3 米/节（也有 2 米/节），后斜撑水平出挑按 0.6×高（45–60°）。
-  // 3.5 宽 × 5 高 = 框架 17 米（上下横杆 7 + 两侧立柱 10）+ 后斜撑 11.7 米 = 28.7 米 ≈ 10 节。
-  // 人工费只按**框架周长**（搭设工时基本只跟框架/定位相关），租赁与运费按**总长**（用户口径）。
+  // 桁架搭建 i_truss 已于 2026-12-23 改按㎡（宽×高面积），不再走周长折米；
+  // 仅桁架拆除 i_trussrm 仍按米、保留「框架+后斜撑」折米口径。
+  const PERIM_FROM_SIZE = { i_trussrm: true };
+  // 桁架用量（2026-11-22，现供 i_trussrm 拆除用）：铝桁架常规 3 米/节，后斜撑水平出挑按 0.6×高。
+  // 3.5 宽 × 5 高 = 框架 17 米 + 后斜撑 11.7 米 = 28.7 米 ≈ 10 节。
+  // 搭建人工/租赁改按㎡后此函数只服务拆除项，保留不删（老数据兼容）。
   const TRUSS_SECTION = 3;
   const TRUSS_BRACE_K = 0.6;
   function trussUsage(w, h) {
@@ -74,7 +74,7 @@ const CATALOG = [
     ['b_baseboard','灯箱底板（镀锌/彩钢）',50,'元/㎡','镀锌/彩钢板 40–60；铝塑板 95'],
     ['b_truss','桁架背景含搭建',100,'元/㎡','80–150 · 备查价'],
     // 桁架按延米租赁（2026-11-22）：背景板桁架通常租不买，人工走「桁架搭建」，架子本身按米租
-    ['mat:trussrent','桁架租赁（含底座/横杆）',18,'元/米','15–25/米；买断约 60–90/米'],
+    ['mat:trussrent','桁架租赁（含底座/横杆）',18,'元/㎡','按背景宽×高面积计价（2026-12-23 由元/米改）；原行业按米 15–25/米、买断 60–90/米'],
     // 2026-12-18 第 6 批：雕刻字材料 + 高炮/落地/墙面广告牌参考价（绑到施工项计入综合单价）
     ['mat:pvcword','PVC/雪弗板雕刻字（不发光）',180,'元/㎡','含背板；按字/按㎡参考'],
     ['mat:foam','泡沫字/苯板字（刷漆）',60,'元/㎡','临时/户外大字'],
@@ -151,7 +151,7 @@ const CATALOG = [
     ['dm:ssp','不锈钢板包边',320,'元/㎡','201/304 差价大'],
     ['dm:word','发光字',500,'元/㎡','配方通用价；具体字种（吸塑/迷你/冲孔…）见②'],
     ['dm:pvc','PVC字',180,'元/㎡',''],
-    ['dm:steel','热镀锌方管(骨架)',20,'元/米','40×40 方管进价；网格间距在「参数与单价」调'],
+    ['dm:steel','热镀锌方管(骨架)',17,'元/㎡','骨架按5面展开面积计价（正面+上/下/左/右侧包），不分摊到延米；网格间距仅作参考'],
     ['dm:strip220','LED灯条',12,'元/米','220V 灯带/软灯条（发光字门头轮廓用）'],
     ['dm:spot','LED射灯',30,'元/个',''],
     ['dm:stone','石材/瓷砖板',200,'元/㎡',''],
@@ -343,7 +343,7 @@ const WORK_GROUPS = [
     ['i_highweld','高空焊接','处',0.80,1,0,'gk','挂点→组对→焊接→防锈']
   ]},
   {g:'⑥ 会场 / 活动布置', rows:[
-    ['i_truss','桁架搭建','米',0.30,1,0,'az','拼节→升架→配重压脚'],
+    ['i_truss','桁架搭建','㎡',0.30,1,0,'az','拼节→升架→配重压脚（2026-12-23 按背景宽×高㎡计价，原按米）'],
     // 2026-12-18 第 8 批：桁架绷布（架+布一体，按㎡）与纯绷布（不含架，按㎡）
     ['i_trusscloth','桁架绷布背景（含架体）','㎡',0.75,1,0,'az','桁架拼接→立架配重→整幅绷布→包边固定'],
     ['i_tension','绷布/画面绷紧（不含架）','㎡',0.35,1,0,'az','整幅上架→绑扎/扎带绷紧→包边收口'],
@@ -1150,6 +1150,11 @@ let DOOR_THICK=0;        // 骨架立体厚度(米)：0=贴墙平面；>0 按前
 let DOOR_SHAPE='rect';   // 门头造型：rect规则 / slant斜边凹凸 / arc圆弧异形
 const SHAPE_FACTOR={rect:1, slant:1.25, arc:1.5}; // 异形焊点/焊接降效系数
 const WELD_H_PER_PT=0.12;// 单点焊接参考工时(小时)：定位+点焊+清渣≈7分钟/点，仅用于对账、不进金额
+/* 5面展开面积口径（2026-12-23）：立体门头的框架与面层施工，按「前+上+下+左+右」5面计，
+   即 正面(w×h) + 周长×厚度 = area + wrapArea。厚度=用户输入的 depth；depth=0（贴墙平面）时等于正面。
+   只切「框架/面层施工」项；发光字(i_led/字)、打胶、灯条、铝方通等维持原口径。
+   材料行铝塑板(wrap:true)本就是 area+wrapArea，已是5面，不动。 */
+const FACE_AREA_WORK_IDS = /^(i_steel|i_fascia|i_board|i_stone|i_coat|i_baseboard|i_lightcloth|i_softfilm|i_uvboard|i_alusign|i_banner)$/;
 const DOOR_RECIPES = {
   alc:{ label:'铝塑板发光字门头', match:['铝塑板','铝板','铝塑'], glow:true,
     work:[
@@ -1159,7 +1164,7 @@ const DOOR_RECIPES = {
       {id:'i_wire',   by:'fixed', k:1,   u:'组', note:'接线调试'}
     ],
     mat:[
-      {n:'热镀锌方管(骨架)',  u:'米', by:'grid', gridDir:'both', k:1, p:20},
+      {n:'热镀锌方管(骨架)', u:'㎡', by:'area5', k:1, p:17},
       {n:'铝塑板',            u:'㎡', by:'area',  k:1.1, p:95, sheet:true, wrap:true},
       {n:'发光字',            u:'㎡', by:'area',  k:0.4, p:500},
       {n:'LED灯条',           u:'米', by:'perim', k:1.5, p:12},
@@ -1175,7 +1180,7 @@ const DOOR_RECIPES = {
       {id:'i_wire',   by:'fixed', k:1,   u:'组', note:'接线调试'}
     ],
     mat:[
-      {n:'热镀锌方管(骨架)',u:'米', by:'grid', gridDir:'both', k:1, p:20},
+      {n:'热镀锌方管(骨架)', u:'㎡', by:'area5', k:1, p:17},
       // 包边是沿门头一圈的窄条料，不是整面面板：按周长×侧包深算（与工艺增项 ssedge 同口径）。
       // 原来 by:'area'+wrap+sheet 套整面排版，5×1.5米门头排出 5张=14.9㎡（净用量才5㎡），虚高 3 倍。
       {n:'不锈钢板包边',   u:'㎡', by:'perimDepth', k:1.15, p:320},
@@ -1191,7 +1196,7 @@ const DOOR_RECIPES = {
       {id:'i_glue',   by:'perim',k:1, u:'米', note:'打胶密封'}
     ],
     mat:[
-      {n:'热镀锌方管(骨架)',u:'米', by:'grid', gridDir:'both', k:1, p:20},
+      {n:'热镀锌方管(骨架)', u:'㎡', by:'area5', k:1, p:17},
       {n:'亚克力面板',  u:'㎡', by:'area',  k:1.05,p:280, sheet:true, wrap:true},
       {n:'结构胶',      u:'支', by:'perim', k:0.3, p:25}
     ]
@@ -1203,7 +1208,7 @@ const DOOR_RECIPES = {
       {id:'i_acrword',by:'area', k:0.3, u:'㎡', note:'PVC字安装'}
     ],
     mat:[
-      {n:'热镀锌方管(骨架)',u:'米', by:'grid', gridDir:'both', k:1, p:20},
+      {n:'热镀锌方管(骨架)', u:'㎡', by:'area5', k:1, p:17},
       {n:'铝塑板',     u:'㎡', by:'area',  k:1.1, p:95, sheet:true, wrap:true},
       {n:'PVC字',      u:'㎡', by:'area',  k:0.3, p:180}
     ]
@@ -1221,7 +1226,7 @@ const DOOR_RECIPES = {
       {id:'i_lightcloth',by:'area',     k:1, u:'㎡', note:'灯箱布入槽张拉→四边收口'}
     ],
     mat:[
-      {n:'热镀锌方管(骨架)',         u:'米', by:'grid',     gridDir:'both', k:1,   p:20},
+      {n:'热镀锌方管(骨架)', u:'㎡', by:'area5', k:1, p:17},
       {n:'灯箱底板（镀锌/彩钢）', u:'㎡', by:'area',     k:1.1, p:50, sheet:true},
       {n:'LED漫反射灯条（12V）',     u:'米', by:'stripLen', k:1,   p:6},
       {n:'LED电源',                 u:'个', by:'fixed',    k:1,   p:90},
@@ -1234,7 +1239,7 @@ const DOOR_RECIPES = {
       {id:'i_banner',by:'area', k:1, u:'㎡', note:'喷绘布张拉'}
     ],
     mat:[
-      {n:'热镀锌方管(骨架)', u:'米', by:'perim', k:2,   p:20},
+      {n:'热镀锌方管(骨架)', u:'㎡', by:'area5', k:1, p:17},
       {n:'喷绘布画面',       u:'㎡', by:'area',  k:1.1, p:12}
     ]
   },
@@ -1248,7 +1253,7 @@ const DOOR_RECIPES = {
       {id:'i_lvf',   by:'lvfLen', k:1, u:'米', note:'方通就位→卡件固定→调平'}
     ],
     mat:[
-      {n:'热镀锌方管(骨架)', u:'米', by:'grid',   gridDir:'both', k:1, p:20},
+      {n:'热镀锌方管(骨架)', u:'㎡', by:'area5', k:1, p:17},
       {n:'铝方通（U型槽）',   u:'米', by:'lvfLen', k:1.05, p:16},
       {n:'方通卡件/角码',     u:'个', by:'lvfLen', k:0.5,  p:2}
     ]
@@ -1260,7 +1265,7 @@ const DOOR_RECIPES = {
       {id:'i_glue',  by:'perim',k:1, u:'米', note:'填缝打胶'}
     ],
     mat:[
-      {n:'热镀锌方管(骨架)', u:'米', by:'grid',  gridDir:'both', k:1, p:20},
+      {n:'热镀锌方管(骨架)', u:'㎡', by:'area5', k:1, p:17},
       {n:'石材/瓷砖板',       u:'㎡', by:'area',  k:1.08, p:200},
       {n:'不锈钢干挂件',      u:'个', by:'area',  k:5,    p:10},
       {n:'结构胶',            u:'支', by:'perim', k:0.4,  p:25}
@@ -1273,7 +1278,7 @@ const DOOR_RECIPES = {
       {id:'i_coat',  by:'area', k:1, u:'㎡', note:'腻子→底漆→喷涂→罩面'}
     ],
     mat:[
-      {n:'热镀锌方管(骨架)',   u:'米', by:'grid', gridDir:'both', k:1, p:20},
+      {n:'热镀锌方管(骨架)', u:'㎡', by:'area5', k:1, p:17},
       {n:'水泥压力板/硅酸钙板', u:'㎡', by:'area', k:1.1, p:32, sheet:true},
       {n:'真石漆/涂料',         u:'㎡', by:'area', k:1.2, p:28},
       {n:'外墙腻子/底漆',       u:'㎡', by:'area', k:1.2, p:8}
@@ -1285,7 +1290,7 @@ const DOOR_RECIPES = {
       {id:'i_fascia',by:'area', k:1, u:'㎡', note:'板面安装（铆钉/自攻固定）'}
     ],
     mat:[
-      {n:'热镀锌方管(骨架)',   u:'米', by:'grid', gridDir:'both', k:1,  p:20},
+      {n:'热镀锌方管(骨架)', u:'㎡', by:'area5', k:1, p:17},
       {n:'镀锌板/彩钢板',       u:'㎡', by:'area', k:1.1, p:42},
       {n:'自攻钉/铆钉（含密封胶）', u:'个', by:'area', k:20, p:0.4}
     ]
@@ -1298,7 +1303,7 @@ const DOOR_RECIPES = {
       {id:'i_wire',   by:'fixed', k:1,   u:'组', note:'接线调试'}
     ],
     mat:[
-      {n:'热镀锌方管(骨架)',u:'米', by:'grid', gridDir:'both', k:1, p:20},
+      {n:'热镀锌方管(骨架)', u:'㎡', by:'area5', k:1, p:17},
       {n:'铝塑板',     u:'㎡', by:'area',  k:1.1, p:95, sheet:true, wrap:true},
       {n:'发光字',     u:'㎡', by:'area',  k:0.4, p:500},
       {n:'LED灯条',    u:'米', by:'perim', k:1.5, p:12},
@@ -1506,7 +1511,11 @@ const EXTRA_MIN_DEPTH = 0.1;
       let h = v;
       if (/mm|毫米/.test(u)) h = v / 1000;
       else if (/cm|厘米|公分/.test(u)) h = v / 100;
-      if (h > 0 && h < 10) return { area: Math.round(h * h * 1000) / 1000, desc: '字高' + v + u + '≈' + (Math.round(h*h*100)/100) + '㎡/字' };
+      // 单字面积统一口径（2026-12-23）：≤1米=字高米数本身；>1米=长边×短边（无短边数据回退字高）。
+      if (h > 0 && h < 10) {
+        const ca = charAreaSqm(h, null);
+        return { area: Math.round(ca.area * 1000) / 1000, desc: '字高' + v + u + '≈' + (Math.round(ca.area * 100) / 100) + '㎡/字' };
+      }
     }
     return null;
   }
@@ -1731,7 +1740,10 @@ const EXTRA_MIN_DEPTH = 0.1;
         if (seen.has(match.r.id) && !useQty) return;
         seen.add(match.r.id);
         let it = getWorkItem(match.r.id); if (!it) return;
-        if ((!useQty || useQty <= 0) && meterQty && it.u === '米') useQty = meterQty;
+        // 纯米数兼容（2026-12-23）：桁架改按㎡后，用户仍可能写「桁架 20米」。
+        // 这类没有宽×高的口语输入，把米数当工程量数字沿用（单位按㎡核对），不丢量、也不蹭后面的画面面积。
+        const meterFallback = it.u === '米' || it.id === 'i_truss';
+        if ((!useQty || useQty <= 0) && meterQty && meterFallback) useQty = meterQty;
         let areaUnit = AREA_UNITS.indexOf(it.u) >= 0;
         // 挖坑按方量（2026-11-25）：命中人工/机械挖坑且本段写了三维尺寸（60×60×80厘米）时，
         // 切到 m³ 定额项、q=单坑体积×个数。没写三维尺寸仍走原「按个」口径，两条路径互不干扰。
@@ -1747,19 +1759,22 @@ const EXTRA_MIN_DEPTH = 0.1;
         // 「发光字 5个」按「字」计价（2026-11-24）：口语的 5 个是字数，不是 5㎡。
         // 词典把「发光字」映射到按㎡的 i_led，通用路径原来直接 q=5 挂到㎡项，金额翻几倍。
         // 只在「明确写了个数 + 本段没有面积尺寸」时切 i_ledz；写了面积（「发光字 6㎡」）
-        // 仍走 i_led 按㎡。门头配方路径（字数×字高²算面积）在 tryDoorRecipe 里，不受影响。
+        // 仍走 i_led 按㎡。门头配方路径（字数×字高算面积）在 tryDoorRecipe 里，不受影响。
         if (match.r.id === 'i_led' && useQty > 0 && !(sz && sz.area)) {
           const zw = getWorkItem('i_ledz');
           if (zw) { it = zw; areaUnit = false; }
         }
-        // 明确写了米数（「桁架 20米」）→ 按延米计量，不能再用画面尺寸乘套数
-        const byMeter = !qm && meterQty != null && useQty === meterQty && it.u === '米';
+        // 明确写了米数（「桁架 20米」）→ 按数字计量，不能再用画面尺寸乘套数。
+        // 桁架改㎡后 meterFallback=true，仍要挡住 areaUnit 分支把 20 当个数×画面面积。
+        const byMeter = !qm && meterQty != null && useQty === meterQty && meterFallback;
         let q, calc = '', matQ = null;
         if (pitVol) {
           const pits = useQty && useQty > 0 ? useQty : 1;
           q = +(pitVol.v * pits).toFixed(3);
           calc = pits > 1 ? pits + '坑 × ' + pitVol.desc + '(' + pitVol.v.toFixed(3) + 'm³) = ' + q + 'm³'
             : pitVol.desc + ' = ' + q + 'm³';
+        } else if (byMeter) {
+          q = useQty; calc = useQty + (it.u === '㎡' && it.id === 'i_truss' ? '㎡（原文按米，按㎡核对工程量）' : '米');
         } else if (areaUnit && sz && sz.area) {
           q = useQty && useQty > 0 ? +(useQty * sz.area).toFixed(3) : +sz.area.toFixed(3);
           calc = (useQty && useQty > 0 ? useQty + '个 × ' : '') + sz.desc + '(' + sz.area.toFixed(3) + '㎡)' + (useQty && useQty > 0 ? ' = ' + q + '㎡' : '');
@@ -1853,7 +1868,7 @@ const EXTRA_MIN_DEPTH = 0.1;
     }
     return Object.assign({ key: 'generic' }, DOOR_RECIPES.generic);
   }
-  function expandDoorRecipe(recipe, w, h, qty, depth, gap, thick, shape, lampGap, lvfGap) {
+  function expandDoorRecipe(recipe, w, h, qty, depth, gap, thick, shape, lampGap, lvfGap, noWrap5) {
     const qtyN = qty > 0 ? qty : 1;
     const area = w * h * qtyN;
     const perim = 2 * (w + h) * qtyN;
@@ -1875,7 +1890,9 @@ const EXTRA_MIN_DEPTH = 0.1;
     const lvfLen = lvfRows * h * qtyN;
     // perimDepth：包边窄条料按周长×有效侧包深算（侧包0时按0.1米最小收边），与工艺增项同口径。
     const effDepth = dep > 0 ? dep : EXTRA_MIN_DEPTH;
-    const by = { area, perim, perimDepth: perim * effDepth * qtyN, fixed: qtyN, stripLen, lvfLen };
+    // area5 = 5面展开面积 = 正面 + 上/下/左/右四面(周长×厚度)；depth=0 时 wrapArea=0，自动等于正面
+    const area5 = area + wrapArea;
+    const by = { area, area5, perim, perimDepth: perim * effDepth * qtyN, fixed: qtyN, stripLen, lvfLen };
     const tk = (thick > 0 ? thick : 0);
     const layers = tk > 0 ? 2 : 1;
     const shp = shape || 'rect';
@@ -1887,14 +1904,21 @@ const EXTRA_MIN_DEPTH = 0.1;
     const weldHrs = Math.round(weldPts * WELD_H_PER_PT * 10) / 10;
     const frame = { thick: tk, shape: shp, shapeK, layers, gap: gp, vN, hN, braceN, braceLen, gridNodes, weldPts, weldHrs };
     const rnd = (x) => Math.round(x * 100) / 100;
-    const work = recipe.work.map(x => ({
-      id: x.id, q: rnd(by[x.by] * x.k), note: x.note, u: x.u,
-      calc: `${x.by === 'area' ? '面积 ' + area.toFixed(2) + '㎡'
-        : x.by === 'perim' ? '周长 ' + perim.toFixed(1) + '米'
-          : x.by === 'stripLen' ? '灯条 @' + lp + 'm 行距 横' + stripRows + '根×' + w + '米 = ' + stripLen.toFixed(0) + '米'
-            : x.by === 'lvfLen' ? '方通 @' + vg + 'm 间距 竖' + lvfRows + '根×' + h + '米 = ' + lvfLen.toFixed(0) + '米'
-              : qtyN + '套'} × ${x.k}`
-    }));
+    const work = recipe.work.map(x => {
+      // 框架/面层施工项（2026-12-23）：按5面展开面积计；其余项维持原 by 口径。
+      // noWrap5=true（多面逐面展开）：侧面已由单独的面列出，每面只用自身净面积，不叠侧包，避免重复。
+      const useArea5 = x.by === 'area' && FACE_AREA_WORK_IDS.test(x.id) && !noWrap5;
+      const byKey = useArea5 ? 'area5' : x.by;
+      return {
+        id: x.id, q: rnd(by[byKey] * x.k), note: x.note, u: x.u,
+        calc: `${byKey === 'area5' ? '5面展开 ' + area.toFixed(2) + '+侧包' + wrapArea.toFixed(2) + '=' + area5.toFixed(2) + '㎡'
+          : x.by === 'area' ? '面积 ' + area.toFixed(2) + '㎡'
+            : x.by === 'perim' ? '周长 ' + perim.toFixed(1) + '米'
+              : x.by === 'stripLen' ? '灯条 @' + lp + 'm 行距 横' + stripRows + '根×' + w + '米 = ' + stripLen.toFixed(0) + '米'
+                : x.by === 'lvfLen' ? '方通 @' + vg + 'm 间距 竖' + lvfRows + '根×' + h + '米 = ' + lvfLen.toFixed(0) + '米'
+                  : qtyN + '套'} × ${x.k}`
+      };
+    });
     const mat = recipe.mat.map(x => {
       const baseArea = x.wrap ? area + wrapArea : area;
       const areaQty = baseArea * x.k;
@@ -1910,6 +1934,13 @@ const EXTRA_MIN_DEPTH = 0.1;
           : dir === 'h' ? `横${hN}根×${w}m=${hLen.toFixed(1)}米`
             : `竖${vN}根×${h}m + 横${hN}根×${w}m = ${(vLen + hLen).toFixed(1)}米`;
         calc = `@${gp}m间距 ${detail}` + (qtyN > 1 ? ` × ${qtyN}套` : '') + (x.k !== 1 ? ` × ${x.k}` : '') + (layers > 1 ? ` ×2层=${q}米` : '');
+      } else if (x.by === 'area5') {
+        // 骨架材料按5面展开面积计价（2026-12-23）：正面+上/下/左/右侧包。
+        // noWrap5=true（多面逐面展开）时侧面已单独列出，用本面净面积，不叠侧包避免重复。
+        const a5 = noWrap5 ? area : area5;
+        q = rnd(a5 * x.k); // 面积口径不套「至少1」兜底（小侧面 0.6㎡ 就该是 0.6）
+        netQty = q;
+        calc = `5面展开 ${area.toFixed(2)}+侧包${wrapArea.toFixed(2)}=${a5.toFixed(2)}㎡ × ${x.k}`;
       } else if (x.u === '㎡' && x.by === 'area') {
         q = Math.max(1, rnd(areaQty));
         netQty = q; // 整张取整前的净用量，供结果行标「呆料」
@@ -2003,7 +2034,8 @@ const EXTRA_MIN_DEPTH = 0.1;
       const tk = f.thick != null ? Number(f.thick) : defThick;
       const lp = f.lampGap != null && Number(f.lampGap) >= 0.05 ? Number(f.lampGap) : defLp;
       const vg = f.lvfGap != null && Number(f.lvfGap) >= 0.05 ? Number(f.lvfGap) : defVg;
-      const ex = expandDoorRecipe(recipe, w, h, qty, dep, gp, tk, f.shape || defShape, lp, vg);
+      // 多面逐面展开：侧面已单独列出，面层项用本面净面积（noWrap5），避免5面侧包重复累加
+      const ex = expandDoorRecipe(recipe, w, h, qty, dep, gp, tk, f.shape || defShape, lp, vg, true);
       // 纯面积输入：「展开面积」按字面就是板材净展开面积，已含折边，不能再叠侧包；
       // 板材张数按展开面积/整张，不套宽高排版（没有真实宽高可排）。
       if (areaOnly) {
@@ -2255,6 +2287,19 @@ const EXTRA_MIN_DEPTH = 0.1;
      本次拆解的侧包深度与骨架厚度都按它算（前后双层框架 + 连接撑 + 侧包面积）。
      只认带单位的箱体厚度：3mm 铝板、1.2mm 不锈钢这类板厚不改成箱体，
      「发光字厚5厘米」是字壳厚度也不误伤。解析结果只作用于本次拆解，不写回配置。*/
+  /* 单个字面积（2026-12-23 口径）：所有按面积算的字统一算法——
+     长边≤1米：单字面积 = 长边的米数本身（80cm=0.8㎡、40cm=0.4㎡、60cm=0.6㎡，不是边²）；
+     长边>1米：单字面积 = 长边×短边（两个边取大/小，不挑输入顺序；缺短边则回退长边并标 noWidth）。
+     入参是字高/字宽，长边=max(高,宽)。返回 {area, basis, noWidth}。纯函数。 */
+  function charAreaSqm(charH, charW) {
+    const h = Number(charH) || 0;
+    const w = Number(charW) || 0;
+    if (h <= 0 && w <= 0) return { area: 0, basis: 'none', noWidth: false };
+    const long = Math.max(h, w), short = Math.min(h, w);
+    if (long <= 1) return { area: long, basis: 'height', noWidth: false };
+    if (short > 0) return { area: long * short, basis: 'width×height', noWidth: false };
+    return { area: long, basis: 'height', noWidth: true }; // >1米缺短边：回退长边本身，提示补短边
+  }
   const DOOR_THICK_CN = { 一:1, 二:2, 两:2, 三:3, 四:4, 五:5, 六:6, 七:7, 八:8, 九:9, 十:10 };
   function doorThickNum(s) {
     if (/^\d+(?:\.\d+)?$/.test(s)) return parseFloat(s);
@@ -2354,7 +2399,7 @@ const EXTRA_MIN_DEPTH = 0.1;
       w = rep.w; h = rep.h;
     } else if (!w || !h) { w = Math.sqrt(sz.area); h = w; }
     // 「发光字高60厘米5个」「5个不锈钢发光字60厘米的」：字数≠门头套数——字高/字数分开检测，先摘字数段防整体×N
-    let charQty = null, charH = null, charPat = null;
+    let charQty = null, charH = null, charW = null, charPat = null;
     const hm = t.match(/(?:发光字|字)\s*[,，]?\s*高?\s*(\d+(?:\.\d+)?)\s*(mm|毫米|cm|厘米|公分|米|m)\s*(?:的)?/i); // 字高：带单位（高字可省）
     if (hm) {
       charH = parseFloat(hm[1]);
@@ -2381,7 +2426,9 @@ const EXTRA_MIN_DEPTH = 0.1;
     if (cm && /门头|店招|门脸|招牌|射灯|灯条|灯箱|电源|制作|安装|焊接|加工|施工|拆除|维修/.test(cm[2])) cm = null;
     if (!cm) { // 「发光字5个/发光字高60厘米5个/发光字60厘米的，5个/发光字5个60厘米」式：字高段可选，个后须是句尾/标点/动词防误伤「发光字，5个射灯」
       // 2026-11-22：个后允许再跟一段字高（「发光字5个60厘米」很常见），否则「5个」会被当成 5 套门头（面积翻 5 倍）
-      const m5 = t.match(/(?:发光字|字)\s*[,，]?\s*(?:高)?\s*(?:(?:\d+(?:\.\d+)?)\s*(?:mm|毫米|cm|厘米|公分|米|m)?\s*(?:的)?\s*)?[,，]?\s*(\d+(?:\.\d+)?)\s*个\s*(?:\d+(?:\.\d+)?\s*(?:mm|毫米|cm|厘米|公分|米|m)\s*(?:高)?)?/i);
+      // 「个」前后允许任意段带单位的尺寸（字高/字宽，如「发光字高1.2米宽0.8米5个」「发光字5个高1.2米宽0.8米」）。
+      // 用 (?:数字+单位 的?)* 吞掉这些尺寸段，只把「数字+个」当字数，避免尺寸夹在中间就匹配失败。
+      const m5 = t.match(/(?:发光字|字)\s*[,，]?\s*(?:(?:高|宽)?\s*(?:\d+(?:\.\d+)?)\s*(?:mm|毫米|cm|厘米|公分|米|m)\s*(?:的)?\s*[,，]?\s*)*(\d+(?:\.\d+)?)\s*个\s*(?:(?:高|宽)?\s*(?:\d+(?:\.\d+)?)\s*(?:mm|毫米|cm|厘米|公分|米|m)\s*(?:的)?\s*[,，]?\s*)*/i);
       const tailOk = m5 && /^(制作|安装|加工|焊接|施工|亮化|$|[，,、；;。\s])/i.test(t.slice(m5.index + m5[0].length));
       if (tailOk) cm = m5;
     }
@@ -2396,6 +2443,18 @@ const EXTRA_MIN_DEPTH = 0.1;
           else if (/cm|厘米|公分/i.test(hv[2])) charH /= 100;
           else if (!/米|m/i.test(hv[2]) && charH > 3) charH /= 100;
         }
+      }
+    }
+    // 字宽（2026-12-23）：>1米的大字按 高×宽 算面积。认「宽0.8米 / 宽80厘米 / 0.8米宽」，
+    // 且仅在有发光字语境时解析，避免把门头宽度等误当字宽。
+    if (/发光字|字/i.test(t)) {
+      // 只认「宽+数字+单位」正向写法（如 宽0.8米 / 宽80厘米）；不认「数字+单位+宽」反向式，
+      // 否则「高1.2米宽0.8米」里的「1.2米宽」会把字高误当字宽。
+      const wm = t.match(/宽\s*(\d+(?:\.\d+)?)\s*(mm|毫米|cm|厘米|公分|米|m)?/i);
+      if (wm) {
+        const v = parseFloat(wm[1]);
+        const cu = wm[2] || '';
+        charW = /mm|毫米/i.test(cu) ? v / 1000 : (/cm|厘米|公分/i.test(cu) ? v / 100 : (!cu && v > 3 ? v / 100 : v));
       }
     }
     let qty = 1;
@@ -2429,24 +2488,36 @@ const EXTRA_MIN_DEPTH = 0.1;
         tk, cfg.shape || 'rect',
         cfg.lampGap != null ? cfg.lampGap : elCfg.lampGap,
         cfg.lvfGap != null ? cfg.lvfGap : elCfg.lvfGap);
+    // 2026-12-23：没输入发光字（文字没写「发光字/LED字/灯字」且没解析出字数）时，不拆出发光字工时/材料。
+    // 老配方 alc/ss/sheet 默认按面积40%估一行发光字，用户没提就白加一笔钱；灯条/射灯/电源/接线照常（不是字）。
+    // 放在 expand 之后统一过滤，单面/多面路径都覆盖；autoGlow 段自带关键词判断，不受影响。
+    const hasGlowInput = /发光字|LED字|灯字/i.test(t) || !!charQty;
+    if (!hasGlowInput) {
+      ex.work = ex.work.filter((x) => x.id !== 'i_led');
+      ex.mat = ex.mat.filter((x) => !(x.n && /发光字/.test(x.n)));
+    }
     // 新配方（铝方通/石材/真石漆/镀锌板）主干不含发光字：只有文字里点了「发光字」才补一行，
     // 避免像铝塑板那样默认按面积 40% 估字、白加一笔钱。
     let addedGlow = false;
     if (recipe.autoGlow && /发光字|LED字|灯字/i.test(t)) {
       const qtyN2 = qty > 0 ? qty : 1;
-      const glowArea = (charQty && charH) ? Math.round(charQty * charH * charH * 100) / 100 : Math.round(ex.area * 0.4 / qtyN2 * 100) / 100;
-      const charTxt = charQty ? (charQty + '个字' + (charH ? ' · 字高' + charH + '米' : '')) : '按门头面积 40% 估字';
+      const ca = (charQty && charH) ? charAreaSqm(charH, charW) : null;
+      const glowArea = ca ? Math.round(charQty * ca.area * 100) / 100 : Math.round(ex.area * 0.4 / qtyN2 * 100) / 100;
+      const areaBasis = ca ? (ca.basis === 'width×height' ? '高' + charH + '×宽' + charW + '米' : '字高' + charH + '米' + (ca.noWidth ? '(>1米缺宽,按字高)' : '')) : '';
+      const charTxt = charQty ? (charQty + '个字' + (charH ? ' · ' + areaBasis : '')) : '按门头面积 40% 估字';
       ex.work.push({ id: 'i_led', q: Math.round(glowArea * qtyN2 * 100) / 100, note: '发光字安装（按字占面积估）', u: '㎡',
         calc: charTxt + ' ≈ ' + glowArea + '㎡/套' });
       ex.mat.push({ n: '发光字', u: '㎡', q: Math.round(glowArea * qtyN2 * 100) / 100, p: 500, sheets: 0, wrap: false,
         calc: charTxt + ' ≈ ' + glowArea + '㎡/套' });
       addedGlow = true;
     }
-    // 按字数重算发光字相关行：字面积≈字数×字高²（字宽≈字高估）
+    // 按字数重算发光字相关行（2026-12-23）：字高≤1米按字高米数、>1米按高×宽（见 charAreaSqm）
     if (charQty) {
       const qtyN2 = qty > 0 ? qty : 1;
-      const glowArea = charH ? Math.round(charQty * charH * charH * 100) / 100 : null;
-      const charTxt = charQty + '个字' + (qtyN2 > 1 ? '×' + qtyN2 + '套' : '') + (charH ? ' · 字高' + charH + '米' : '');
+      const ca = charH ? charAreaSqm(charH, charW) : null;
+      const glowArea = ca ? Math.round(charQty * ca.area * 100) / 100 : null;
+      const areaBasis = ca ? (ca.basis === 'width×height' ? '高' + charH + '×宽' + charW + '米' : '字高' + charH + '米' + (ca.noWidth ? '(>1米缺宽,按字高)' : '')) : '';
+      const charTxt = charQty + '个字' + (qtyN2 > 1 ? '×' + qtyN2 + '套' : '') + (charH ? ' · ' + areaBasis : '');
       ex.work.forEach(x => {
         if (x.id === 'i_led' && glowArea != null) { x.q = glowArea * qtyN2; x.calc = charTxt + ' ≈ ' + glowArea + '㎡/套'; }
       });
@@ -2527,7 +2598,7 @@ const EXTRA_MIN_DEPTH = 0.1;
     const covered = new Set(ex.work.map(x => x.id));
     extra.forEach(e => {
       if (e.type === 'lib' && covered.has(e.id)) return;
-      // i_ledz 是「单独发光字 N个」的按字口径；门头配方已按字数×字高²出 i_led，不能再补一次
+      // i_ledz 是「单独发光字 N个」的按字口径；门头配方已按字数×字高出 i_led，不能再补一次
       if (e.type === 'lib' && /^(i_door|i_fascia|i_led|i_ledz|i_wire|i_steel|i_ssword|i_acrword|i_banner)$/.test(e.id)) return;
       hits.push(e);
     });

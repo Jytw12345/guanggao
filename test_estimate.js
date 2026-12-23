@@ -110,7 +110,7 @@ ck('A', '侧包深度0=贴墙5张', ((doorFlat.hits || []).find((h) => h.n === '
 const doorMix = E.tryDoorRecipe('2.8米*4米的门头，4个55厘米高的发光字', {}) || { hits: [] };
 const ledMix = (doorMix.hits.find((h) => h.id === 'i_led') || {}).q;
 ck('A', '门头数量不吞发光字个数', !doorMix.hits.some((h) => h.type === 'lib' && Math.abs((Number(h.q) || 0) - 44.8) < 0.1), JSON.stringify(doorMix.hits.map((h) => [h.id, h.q])));
-ck('A', '发光字按字数×字高²算量', ledMix != null && Math.abs(ledMix - 1.21) < 0.011, String(ledMix));
+ck('A', '发光字按字数×字高算量（4个55cm=2.2㎡，非字高²）', ledMix != null && Math.abs(ledMix - 2.2) < 0.011, String(ledMix));
 // 电源只带 12V 负载：灯带/射灯默认 220V 直供，不占电源；改成 12V 才计入
 const doorPow = E.tryDoorRecipe('3.5米*1.5米的门头，8个60厘米高的发光字', {}) || { hits: [] };
 const psu220 = (doorPow.hits.find((h) => h.n === 'LED电源') || {}).q;
@@ -530,7 +530,7 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
   const stGlow = E.tryDoorRecipe('石材门头 6×2米 发光字5个60厘米', qcfg);
   const stLed = stGlow.hits.find((h) => h.id === 'i_led');
   ck('Q', '写了发光字才补一行', !!stLed, stLed && stLed.q);
-  ck('Q', '字面积按 5字×0.6² ≈1.8㎡', stLed && Math.abs(stLed.q - 1.8) < 0.01, stLed && stLed.q);
+  ck('Q', '字面积按 5字×0.6 =3㎡（非字高²）', stLed && Math.abs(stLed.q - 3) < 0.01, stLed && stLed.q);
   // ⑤ 拆除不再按新建展开；招牌带尺寸才触发
   ck('Q', '门头拆除不展开配方', hitKey('门头拆除 6×2米') === null);
   ck('Q', '招牌拆除不展开配方', hitKey('招牌拆除 3个') === null);
@@ -654,11 +654,11 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
   //      根因②匹配 break 在第一个命中（词典里「喷绘布」在「桁架」之前）。
   const tTruss = ids('搭桁架 绷喷绘布 3.5*4米');
   ck('T', '搭桁架+绷喷绘布 两项都识别', tTruss.length === 2 && tTruss.map((x) => x[0]).join() === 'i_truss,i_banner', JSON.stringify(tTruss));
-  ck('T', '桁架按四边周长 15 米（3.5+4）×2', tTruss[0][1] === 15, JSON.stringify(tTruss[0]));
+  ck('T', '桁架按宽×高面积 14㎡（3.5×4，2026-12-23 改㎡）', tTruss[0][1] === 14, JSON.stringify(tTruss[0]));
   ck('T', '喷绘布 14㎡', tTruss[1][1] === 14, JSON.stringify(tTruss[1]));
   ck('T', '不加空格也拆得出', ids('搭桁架绷喷绘布3.5*4米').length === 2);
-  ck('T', '写了米数就按米（桁架 30米）', first('桁架 30米')[1] === 30, JSON.stringify(ids('桁架 30米')));
-  ck('T', '米数与画面尺寸分开（20米 不覆盖 6*3米）', eq(ids('桁架搭建 20米 喷绘布 6*3米'), [['i_truss', 20], ['i_banner', 18]]), JSON.stringify(ids('桁架搭建 20米 喷绘布 6*3米')));
+  ck('T', '写了米数照数字走（桁架 30米→30㎡，单位按㎡核对）', first('桁架 30米')[1] === 30, JSON.stringify(ids('桁架 30米')));
+  ck('T', '米数与画面尺寸分开（20米 不乘 6*3米面积）', eq(ids('桁架搭建 20米 喷绘布 6*3米'), [['i_truss', 20], ['i_banner', 18]]), JSON.stringify(ids('桁架搭建 20米 喷绘布 6*3米')));
   ck('T', '尾部单位「3*4米」不再当 cm', first('喷绘布 3*4米')[1] === 12, JSON.stringify(ids('喷绘布 3*4米')));
   ck('T', '个位数长宽按米（3×2=6㎡）', first('钢架+喷绘布 3×2')[1] === 6, JSON.stringify(ids('钢架+喷绘布 3×2')));
   ck('T', '灯箱布仍先于灯箱（12㎡ 不被当 12 个）', eq(ids('灯箱布 12㎡'), [['i_lightcloth', 12]]), JSON.stringify(ids('灯箱布 12㎡')));
@@ -674,13 +674,13 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
   ck('T', '桁架 3.5×5：总长 28.7 米 ≈ 10 节', tu.total === 28.7 && tu.sections === 10, JSON.stringify(tu));
   ck('T', '桁架 6×2：总长 20.7 米 ≈ 7 节', E.trussUsage(6, 2).total === 20.7 && E.trussUsage(6, 2).sections === 7, JSON.stringify(E.trussUsage(6, 2)));
   const tr5 = E.parseSpec('搭桁架 3.5*5米 绷喷绘布', {})[0];
-  ck('T', '人工数量＝框架 17 米', tr5.q === 17, JSON.stringify(tr5));
-  ck('T', '租赁数量＝总长 28.7 米（matQ）', tr5.matQ === 28.7, JSON.stringify(tr5));
-  ck('T', 'calc 写清框架+斜撑+节数', /框架 17米 \+ 后斜撑 11\.7米 = 28\.7米 ≈ 10节/.test(String(tr5.calc)), String(tr5.calc));
-  ck('T', '桁架进自动材料表（租赁按米）', appSrc.includes('i_truss:       { n: "桁架租赁"'));
-  ck('T', '自动材料优先取 matQ', appSrc.includes('Number(h.matQ) > 0 ? Number(h.matQ) : Number(h.q)'));
+  ck('T', '桁架按宽×高面积 17.5㎡（2026-12-23 改㎡）', tr5.q === 17.5 && tr5.u === '㎡', JSON.stringify(tr5));
+  ck('T', '按㎡后不再出 matQ（租赁回落用 q=面积）', !(tr5.matQ > 0), JSON.stringify(tr5));
+  ck('T', 'calc 写清宽×高面积', /3\.5×5米\(17\.500㎡\)/.test(String(tr5.calc)), String(tr5.calc));
+  ck('T', '桁架进自动材料表（租赁按㎡）', /i_truss:\s*\{ n: "桁架租赁"[^}]*u: "㎡"/.test(appSrc));
+  ck('T', '自动材料 matQ 优先逻辑保留（其他项仍用）', appSrc.includes('Number(h.matQ) > 0 ? Number(h.matQ) : Number(h.q)'));
   ck('T', '桁架提醒填运输里程', appSrc.includes('桁架/舞台要车拉'));
-  ck('T', '单价库有桁架租赁（元/米）', JSON.stringify(E.CATALOG || []).includes('桁架租赁'));
+  ck('T', '单价库有桁架租赁（元/㎡）', JSON.stringify(E.CATALOG || []).includes('桁架租赁'));
   // 整体项与部件同现只留整体（否则一面墙收两遍）
   ck('T', '整体项去重：门头钢架只出门头', eq(ids('门头钢架 30㎡').map((x) => x[0]), ['i_door']), JSON.stringify(ids('门头钢架 30㎡')));
   ck('T', '整体项去重：软膜灯箱只出一项', ids('软膜灯箱 8㎡').length === 1, JSON.stringify(ids('软膜灯箱 8㎡')));
@@ -877,8 +877,8 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
   ck('X', '编号列表：序号不单独成行', names.indexOf('3') < 0 && names.indexOf('5') < 0 && names.indexOf('4') < 0, JSON.stringify(names));
   ck('X', '编号列表：数量不单独成行（5套/3张）', !names.some((n) => /^\d+\s*(个|张|套|条|项)$/.test(n)), JSON.stringify(names));
   const truss = xr.rows.find((x) => x.n.indexOf('桁架') >= 0);
-  ck('X', '桁架 4.6×3m 5套 → 76 米（框架×5套）', !!truss && truss.u === '米' && truss.q === 76, JSON.stringify(truss && [truss.q, truss.u]));
-  ck('X', '桁架工时 = 0.3h/米 × 76', !!truss && truss.h === 22.8, JSON.stringify(truss && truss.h));
+  ck('X', '桁架 4.6×3m 5套 → 69㎡（13.8×5，2026-12-23 改㎡）', !!truss && truss.u === '㎡' && truss.q === 69, JSON.stringify(truss && [truss.q, truss.u]));
+  ck('X', '桁架工时 = 0.3h/㎡ × 69', !!truss && truss.h === 20.7, JSON.stringify(truss && truss.h));
   const desk = xr.rows.find((x) => x.n.indexOf('胸牌') >= 0);
   ck('X', '一行多件：胸牌 20 个（尺寸不当新物品）', !!desk && desk.q === 20 && desk.u === '个', JSON.stringify(desk && [desk.q, desk.u]));
   ck('X', '一行多件：技术指导 10 / 监督 5 保留为自定义项',
@@ -968,8 +968,8 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
   ck('Z', '智能拆解用主 CTA 类（非普通 btn）', btnRow.includes('class="btn small est-parse-btn"') && btnRow.includes('est-parse-ico'));
   ck('Z', '主行次要入口用幽灵样式（无 emoji，不与 CTA 抢注意力）',
     (btnRow.match(/class="btn small ghost"/g) || []).length === 2 && !/[🧩🕐📐]/.test(btnRow.slice(0, btnRow.indexOf('est-btnmore'))));
-  ck('Z', '入口文案都在（智能拆解/分面算料/方案库/常用施工项/历史）',
-    ['智能拆解', '分面算料', '方案库', '常用施工项', '历史'].every((k) => btnRow.includes(k)));
+  ck('Z', '入口文案都在（智能拆解/方案库/常用施工项/历史）；分面算料入口已移除（2026-12-23）',
+    ['智能拆解', '方案库', '常用施工项', '历史'].every((k) => btnRow.includes(k)) && !btnRow.includes('分面算料'));
   ck('Z', '主 CTA 有渐变 + 阴影 + 内高光', /\.est-btnrow \.est-parse-btn \{[\s\S]*?linear-gradient\(135deg[\s\S]*?box-shadow:[\s\S]*?inset 0 1px 0/.test(cssSrc));
   ck('Z', '主 CTA hover 有斜向扫光', cssSrc.includes('.est-btnrow .est-parse-btn:hover::after'));
   ck('Z', '幽灵入口浅底淡描边（看出是按钮）、hover 变靛蓝', /\.est-btnrow \.btn\.ghost \{[^}]*background: #f8fafc[^}]*border-color: #dbe3ee[^}]*color: #64748b/.test(cssSrc)
@@ -1105,8 +1105,10 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
   ck('AD', '喷绘布口径统一：配方行=「喷绘布画面」12/㎡（原配方 22 与自动补料 12 打架）',
     !!spm && spm.n === '喷绘布画面' && spm.p === 12, JSON.stringify(spm));
   const steelPrices = [...new Set(Object.values(xsb.Estimate.DOOR_RECIPES).flatMap((rc) => (rc.mat || []).filter((x) => String(x.n).indexOf('方管') >= 0).map((x) => x.p)))];
-  ck('AD', '骨架方管价统一 20/米（原 acr/stone 24 与其余 20 打架）',
-    steelPrices.length === 1 && steelPrices[0] === 20, JSON.stringify(steelPrices));
+  const steelUnits = [...new Set(Object.values(xsb.Estimate.DOOR_RECIPES).flatMap((rc) => (rc.mat || []).filter((x) => String(x.n).indexOf('方管') >= 0).map((x) => x.u)))];
+  ck('AD', '骨架方管价统一 17/㎡、按5面面积（2026-12-23 由按米改按㎡）',
+    steelPrices.length === 1 && steelPrices[0] === 17 && steelUnits.length === 1 && steelUnits[0] === '㎡',
+    JSON.stringify([steelPrices, steelUnits]));
   // 运行时终验：整包单价库接管 catP 后，10 种配方每个材料价一分不变
   const recipeTxt = { alc: '铝塑板', ss: '不锈钢', acr: '亚克力面板', pvc: 'PVC', lightbox: '灯箱布', spray: '喷绘布画面', lvf: '铝方通', stone: '石材干挂', coat: '真石漆', sheet: '镀锌板' };
   const diffAll = [];
@@ -1257,17 +1259,17 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
   ck('AG', '板材行带净用量（整张取整前）与整张数',
     !!dgAlu && dgAlu.sheets > 0 && dgAlu.netQty > 0 && dgAlu.q > dgAlu.netQty && Math.abs(dgAlu.q - dgAlu.sheets * 2.98) < 0.02,
     JSON.stringify(dgAlu && [dgAlu.q, dgAlu.netQty, dgAlu.sheets]));
-  ck('AG', '方管行带 6 米定尺根数/切余米数',
-    !!dgTube && dgTube.bars > 0 && dgTube.barLeft >= 0 && dgTube.barLeft < 6
-    && dgTube.bars === Math.ceil(dgTube.q / 6),
-    JSON.stringify(dgTube && [dgTube.q, dgTube.bars, dgTube.barLeft]));
+  ck('AG', '方管行按5面展开面积计价、不再带定尺根数（2026-12-23）',
+    !!dgTube && dgTube.q === 15.2 && dgTube.u === '㎡' && dgTube.p === 17
+    && /5面展开/.test(dgTube.calc) && !dgTube.bars,
+    JSON.stringify(dgTube && [dgTube.q, dgTube.u, dgTube.p, dgTube.calc]));
   const dgNote = xsb.Estimate.resolveItem({ kind: 'mat', n: '铝塑板', u: '㎡', q: dgAlu.q, p: 95, sheets: dgAlu.sheets, netQty: dgAlu.netQty }, { params: {} });
   ck('AG', '板材结果行标净用/呆料但金额仍=整张面积×单价',
     /呆料/.test(dgNote.note) && Math.abs(dgNote.fee - dgAlu.q * 95) < 0.001 && dgNote.hours === 0,
     JSON.stringify([dgNote.note, dgNote.fee]));
-  const dgTubeNote = xsb.Estimate.resolveItem({ kind: 'mat', n: '方管', u: '米', q: dgTube.q, p: 20, bars: dgTube.bars, barLeft: dgTube.barLeft }, { params: {} });
-  ck('AG', '方管结果行标定尺根数/余料但金额仍=净米数×单价',
-    /6米\/根/.test(dgTubeNote.note) && /余/.test(dgTubeNote.note) && Math.abs(dgTubeNote.fee - dgTube.q * 20) < 0.001,
+  const dgTubeNote = xsb.Estimate.resolveItem({ kind: 'mat', n: '热镀锌方管(骨架)', u: dgTube.u, q: dgTube.q, p: dgTube.p }, { params: {} });
+  ck('AG', '方管结果行按㎡×单价计价、无定尺标签（2026-12-23）',
+    !/6米\/根|余/.test(dgTubeNote.note) && Math.abs(dgTubeNote.fee - dgTube.q * 17) < 0.001,
     JSON.stringify([dgTubeNote.note, dgTubeNote.fee]));
   const dgPlain = xsb.Estimate.resolveItem({ kind: 'mat', n: '喷绘布画面', u: '㎡', q: 12, p: 12 }, { params: {} });
   ck('AG', '无净用量/定尺的普通材料行文字不变（不污染）',
@@ -1867,11 +1869,11 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       hitOf('发光字 6㎡').id === 'i_led' && hitOf('发光字 6㎡').q === 6
       && hitOf('发光字 2米×1米').id === 'i_led' && Math.abs(hitOf('发光字 2米×1米').q - 2) < 1e-9,
       JSON.stringify([hitOf('发光字 6㎡'), hitOf('发光字 2米×1米')]));
-    // 门头配方已按「字数×字高²」算 i_led 面积，补项解析不能再把同一批字按字重复收一遍
+    // 门头配方已按「字数×字高」算 i_led 面积，补项解析不能再把同一批字按字重复收一遍
     const doorLed = E.tryDoorRecipe('门头 6米×2米，发光字5个60厘米', {}) || { hits: [] };
-    ck('AX', '门头配方不重复出 i_ledz、字面积仍按字数×字高²',
+    ck('AX', '门头配方不重复出 i_ledz、字面积仍按字数×字高（5×0.6=3㎡）',
       !doorLed.hits.some((h) => h.id === 'i_ledz')
-      && doorLed.hits.some((h) => h.id === 'i_led' && Math.abs(h.q - 1.8) < 0.01),
+      && doorLed.hits.some((h) => h.id === 'i_led' && Math.abs(h.q - 3) < 0.01),
       JSON.stringify(doorLed.hits.filter((h) => h.id === 'i_led' || h.id === 'i_ledz')));
     ck('AX', '按字定额存在且低于按㎡定额（0.7h/字 < 1.6h/㎡）',
       /\['i_ledz','发光字安装（按字）','字',0\.70,/.test(estSrc)
@@ -1890,12 +1892,12 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     ck('AY', '包边不再套整张排版（无 sheets/sheetHow）、无呆料虚增',
       edge && !edge.sheets && !edge.sheetHow && /周长 13\.0米 × 0\.2米深/.test(edge.calc),
       String(edge && edge.calc));
-    ck('AY', '提示词拆解口径完整：骨架/底板/字面积/接线/包边字/字高均正确',
-      (r.hits || []).some((h) => h.id === 'i_steel' && Math.abs(h.q - 7.5) < 0.01)
-      && (r.hits || []).some((h) => h.id === 'i_fascia' && Math.abs(h.q - 7.5) < 0.01)
-      && (r.hits || []).some((h) => h.id === 'i_led' && Math.abs(h.q - 1.5) < 0.01 && /6个字.*字高0\.5米/.test(h.calc))
+    ck('AY', '提示词拆解口径完整：骨架/底板按5面(10.1)/字面积/接线/包边字/字高均正确',
+      (r.hits || []).some((h) => h.id === 'i_steel' && Math.abs(h.q - 10.1) < 0.01)
+      && (r.hits || []).some((h) => h.id === 'i_fascia' && Math.abs(h.q - 10.1) < 0.01)
+      && (r.hits || []).some((h) => h.id === 'i_led' && Math.abs(h.q - 3) < 0.01 && /6个字.*字高0\.5米/.test(h.calc))
       && (r.hits || []).some((h) => h.id === 'i_wire' && Math.abs(h.q - 1) < 0.01)
-      && (r.hits || []).some((h) => h.n === '不锈钢包边发光字' && Math.abs(h.q - 1.5) < 0.01 && h.p === 600)
+      && (r.hits || []).some((h) => h.n === '不锈钢包边发光字' && Math.abs(h.q - 3) < 0.01 && h.p === 600)
       && r.charQty === 6 && Math.abs(r.charH - 0.5) < 1e-9,
       JSON.stringify({ w: r.w, h: r.h, charQty: r.charQty, charH: r.charH }));
     ck('AY', '其他门头配方不受影响（铝塑板/亚克力无不锈钢包边材料行）',
@@ -2199,9 +2201,9 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     const bgDict = (id) => E.SMART_DICT.find((r) => r.id === id && r.k.some((k) => /雕刻|反光|不发光/.test(k)));
     ck('BG', 'SMART_DICT 补齐雕刻字/反光字/不发光字识别词',
       !!bgDict('i_carve') && !!bgDict('i_reflect'));
-    ck('BG', 'parseWordArea 认单字面积/字高，不误把墙面尺寸当字面积',
+    ck('BG', 'parseWordArea 认单字面积/字高（≤1米=字高米数），不误把墙面尺寸当字面积',
       E.parseWordArea('一个字占0.5平方').area === 0.5
-      && Math.abs(E.parseWordArea('字高60厘米').area - 0.36) < 1e-9
+      && Math.abs(E.parseWordArea('字高60厘米').area - 0.6) < 1e-9
       && E.parseWordArea('6米×2米的墙') === null);
     const bgParse = (t) => E.parseSpec(t, {});
     ck('BG', '只写字数不追加面积附加行（不重复计价）',
@@ -2212,10 +2214,10 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
         return h.length === 2 && h[0].id === 'i_carve' && h[0].q === 3
           && h[1].id === 'i_wordarea' && Math.abs(h[1].q - 1.5) < 1e-9;
       })());
-    ck('BG', '字数+字高60厘米 → 面积按 0.36×字数',
+    ck('BG', '字数+字高60厘米 → 面积按字高米数0.6×字数=3㎡（非字高²）',
       (() => {
         const h = bgParse('雕刻字 5个 字高60厘米');
-        return h.length === 2 && Math.abs(h[1].q - 1.8) < 1e-9;
+        return h.length === 2 && Math.abs(h[1].q - 3) < 1e-9;
       })());
     ck('BG', '「一个字占0.5平方」被中文数字规范化后仍能取到面积',
       (() => {
@@ -2228,8 +2230,8 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       (() => {
         const r = bgParse('反光字 15个 字高40厘米');
         const t = bgParse('钛金字 12个 字高50厘米');
-        return r.length === 2 && r[0].id === 'i_reflect' && Math.abs(r[1].q - 2.4) < 1e-9
-          && t.length === 2 && t[0].id === 'i_titan' && Math.abs(t[1].q - 3) < 1e-9;
+        return r.length === 2 && r[0].id === 'i_reflect' && Math.abs(r[1].q - 6) < 1e-9
+          && t.length === 2 && t[0].id === 'i_titan' && Math.abs(t[1].q - 6) < 1e-9;
       })());
     ck('BG', '双因子核心：同面积不同字数工费拉开差距',
       (() => {
@@ -4191,7 +4193,7 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     const areaExp = Math.round((6 * 2 + 6 * 0.8 + 6 * 0.8 + 0.8 * 2) * 100) / 100;
     ck('CP', '多面总面积=各面之和（23.2㎡）', m.area === areaExp, `${m.area} vs ${areaExp}`);
     // 单面同尺寸 vs 多面：多面板材应更多（各面独立排版，不拿一个大矩形糊弄）
-    const single = E.tryDoorRecipe('门头 6米×2米 铝塑板', cfg);
+    const single = E.tryDoorRecipe('门头 6米×2米 铝塑板 发光字', cfg);
     const aluM = m.hits.find(h => h.n === '铝塑板'), aluS = single.hits.find(h => h.n === '铝塑板');
     ck('CP', '多面板材量 > 单面（逐面展开不是套一个矩形）', aluM.q > aluS.q,
       `${aluM.q} vs ${aluS.q}`);
@@ -4216,7 +4218,7 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     ck('CP', '无效面（无尺寸无面积）被过滤，不产出清单', empty == null || empty.multi === false,
       JSON.stringify(empty && empty.multi));
     // ---- app.js 接线（静态）----
-    ck('CP', '测算面板新增「多面门头」入口按钮', appSrc.includes('closeAllActionMenus();estOpenMultiDoor()'));
+    ck('CP', '「多面门头」入口按钮已移除（2026-12-23，内核函数保留供历史快照）', !appSrc.includes('closeAllActionMenus();estOpenMultiDoor()') && appSrc.includes('function estOpenMultiDoor()'));
     ck('CP', '多面录入函数存在且支持逐面/面积两模式',
       appSrc.includes('function estOpenMultiDoor()') && appSrc.includes("doorFacesMode === \"area\"")
       && appSrc.includes('function estMdGenerate()'));
@@ -4252,7 +4254,7 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       { label: '底', w: 6, h: 0.3, qty: 1 }, { label: '左', w: 0.3, h: 2, qty: 1 },
       { label: '右', w: 0.3, h: 2, qty: 1 },
     ];
-    const r = E.tryDoorRecipe('多面门头 铝塑板', { faces: mkBox(), depth: 0.2, gap: 0.6, recipeKey: 'alc' });
+    const r = E.tryDoorRecipe('多面门头 铝塑板 发光字', { faces: mkBox(), depth: 0.2, gap: 0.6, recipeKey: 'alc' });
     const hit = (n) => r.hits.find((h) => h.n === n);
     ck('CR', '发光字只由功能面出一次（4.8㎡，非 8.8）', hit('发光字').q === 4.8 && hit('发光字安装（按㎡）').q === 4.8);
     ck('CR', '灯条只算正面一圈（24米，非 76）', hit('LED灯条').q === 24);
@@ -4261,7 +4263,7 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     ck('CR', '侧包不重复：显式封板面时 wrapArea=0', r.wrapArea === 0);
     ck('CR', '板材跨面统排：7张（非逐面14张）', hit('铝塑板').sheets === 7 && hit('铝塑板').q === 20.86);
     ck('CR', '统排标注写「多面统排」', /多面统排/.test(hit('铝塑板').calc));
-    ck('CR', '骨架仍按面累加（去重不误伤结构料）', hit('热镀锌方管(骨架)').q === 94);
+    ck('CR', '骨架按5面面积累加（去重不误伤结构料，2026-12-23 改㎡）', hit('热镀锌方管(骨架)').q === 16.8);
     ck('CR', '净面积=各面之和 16.8㎡', r.area === 16.8);
 
     // 单面路径零回归（v429）：单个功能面仍叠侧包、张数照旧
@@ -4270,14 +4272,14 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     ck('CR', '单功能面：板 6 张照旧', one.hits.find((h) => h.n === '铝塑板').sheets === 6);
 
     // 面名显式指定：封板面写「前」也不该出字（按名判定优先于顺序）
-    const named = E.tryDoorRecipe('多面门头 铝塑板', {
+    const named = E.tryDoorRecipe('多面门头 铝塑板 发光字', {
       faces: [{ label: '顶', w: 6, h: 2, qty: 1 }, { label: '正面', w: 6, h: 2, qty: 1 }], depth: 0.2, recipeKey: 'alc',
     });
     ck('CR', '按面名判定功能面：「顶」不出字、「正面」出',
       named.hits.find((h) => h.n === '发光字').q === 4.8);
 
     // 未命名面：顺序即前→上→底，第 1 个当功能面
-    const nn = E.tryDoorRecipe('多面门头 铝塑板', {
+    const nn = E.tryDoorRecipe('多面门头 铝塑板 发光字', {
       faces: [{ w: 6, h: 2 }, { w: 6, h: 0.3 }, { w: 6, h: 0.3 }], depth: 0.2, recipeKey: 'alc',
     });
     ck('CR', '未命名多面：首个当功能面', nn.hits.find((h) => h.n === '发光字').q === 4.8 && nn.hits.find((h) => h.n === 'LED灯条').q === 24);
@@ -4504,14 +4506,14 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     const ledNone = (dNone.hits || []).find((h) => h.id === 'i_led');
     ck('CZ', '多面+字数+字高：charQty/charH 正确解析', dFull.charQty === 6 && Math.abs(dFull.charH - 0.6) < 1e-9,
       JSON.stringify([dFull.charQty, dFull.charH]));
-    ck('CZ', '字数+字高 → 字面积=6×0.6²=2.16㎡（工+料都精算）',
-      ledFull && Math.abs(ledFull.q - 2.16) < 0.01
-        && (dFull.hits || []).some((h) => h.type === 'mat' && /发光字/.test(h.n || '') && Math.abs(h.q - 2.16) < 0.01),
+    ck('CZ', '字数+字高 → 字面积=6×0.6=3.6㎡（工+料都精算）',
+      ledFull && Math.abs(ledFull.q - 3.6) < 0.01
+        && (dFull.hits || []).some((h) => h.type === 'mat' && /发光字/.test(h.n || '') && Math.abs(h.q - 3.6) < 0.01),
       JSON.stringify({ led: ledFull && ledFull.q, calc: ledFull && ledFull.calc }));
     ck('CZ', '只有字数（无字高）→ 退回门头面积40%暂估（老口径不变）',
       dQtyOnly.charQty === 6 && dQtyOnly.charH == null && ledQty && Math.abs(ledQty.q - 4.8) < 0.01,
       JSON.stringify([dQtyOnly.charH, ledQty && ledQty.q]));
-    ck('CZ', '无字数无字高 → 与旧版一致仍 4.8㎡', ledNone && Math.abs(ledNone.q - 4.8) < 0.01, String(ledNone && ledNone.q));
+    ck('CZ', '没写发光字 → 不拆出发光字工时/材料（2026-12-23 按需拆分）', !ledNone && !(dNone.hits || []).some((h) => h.type === 'mat' && h.n === '发光字'), String(ledNone && ledNone.q));
     // app.js 接线静态断言
     ck('CZ', '弹窗新增字数/字高输入框（固定宽样式）',
       appSrc.includes('id="estMdCharQty"') && appSrc.includes('id="estMdCharH"')
@@ -4560,12 +4562,12 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     const withSizeQtyOnly = E.tryDoorRecipe('立体门头 铝塑板 ' + got + ' 发光字6个', cfg);
     ck('CP3', '尺寸+字数（无字高）仍走40%暂估、字高不被尺寸串误读',
       withSizeQtyOnly.charQty === 6 && withSizeQtyOnly.charH == null);
-    // 清洗后的「发光字」面名拼进文本不翻车（回归实测：字面积 2.16㎡ 而非 216㎡）
+    // 清洗后的「发光字」面名拼进文本不翻车（回归实测：字面积 3.6㎡ 而非 216㎡）
     const cfg2 = { ...cfg, faces: [{ label: '发光字', w: 6, h: 2, qty: 1 }, { label: '上', w: 6, h: 0.6, qty: 1 }] };
     const dClean = E.tryDoorRecipe('立体门头 铝塑板 ' + cleaned + ' 发光字6个60厘米', cfg2);
     const ledClean = (dClean.hits || []).find((h) => h.id === 'i_led');
-    ck('CP3', '面名「发光字」清洗后字面积仍 2.16㎡（不暴涨到216）',
-      dClean.charH === 0.6 && ledClean && Math.abs(ledClean.q - 2.16) < 0.01,
+    ck('CP3', '面名「发光字」清洗后字面积仍 3.6㎡（不暴涨到216）',
+      dClean.charH === 0.6 && ledClean && Math.abs(ledClean.q - 3.6) < 0.01,
       JSON.stringify([dClean.charH, ledClean && ledClean.q]));
   }
 
@@ -5429,6 +5431,9 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     ck('PC', '预约结算数据库服务端边界校验',
       /预约结算字段越界或格式不合法/.test(sch) && /预约结算字段越界或格式不合法/.test(mig)
       && /approvalStatus/.test(sch) && /approvalStatus/.test(mig));
+    ck('PC', '预约结算边界校验仅在 booking_adj 本次被改动时触发（历史遗留值不锁死分配/开工）',
+      /new\.booking_adj is not null\s+and\s+new\.booking_adj is distinct from old\.booking_adj/.test(sch)
+      && /new\.booking_adj is not null\s+and\s+new\.booking_adj is distinct from old\.booking_adj/.test(mig));
     ck('PC', '并发更新请求精确返回 count，patchProject 成功显式返回 true',
       /update\(row, \{ count: "exact" \}\)\.eq\("id", id\)\.eq\("version", project\.version\)/.test(a)
       && /return true;[\s\S]{0,30}\} else \{/.test(a.slice(a.indexOf('async patchProject'), a.indexOf('/* ---- 提前分配安装人员'))));
@@ -6160,8 +6165,8 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       && hit('绷布 20㎡', 'i_tension', 20, '㎡') && hit('喷绘绷布 20㎡', 'i_tension', 20, '㎡')
       && hit('绷布画面 15㎡', 'i_tension', 15, '㎡') && hit('绷布灯箱 10㎡', 'i_lightbox', 10, '㎡')
       && hit('卡布灯箱 8㎡', 'i_lightbox', 8, '㎡'));
-    ck('PJ', '识别不误伤：桁架 20米 仍按米、搭桁架绷喷绘布仍两项、绷布灯箱不再多出绷布',
-      hit('桁架 20米', 'i_truss', 20, '米')
+    ck('PJ', '识别不误伤：桁架 20米照数字走（按㎡核对）、搭桁架绷喷绘布仍两项、绷布灯箱不再多出绷布',
+      hit('桁架 20米', 'i_truss', 20, '㎡')
       && sp('搭桁架 绷喷绘布 3.5*4米').map((x) => x.id).join() === 'i_truss,i_banner'
       && sp('绷布灯箱 10㎡').length === 1 && sp('桁架绷布 20㎡').length === 1);
     ck('PJ', '识别文化墙：文化墙/党建/企业形象墙/校园文化墙 → i_culturewall；形象墙/背景墙仍 i_bgt；墙贴仍 i_wallsticker',
@@ -6264,10 +6269,10 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
   {
     const a2 = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
     const css = fs.readFileSync(path.join(ROOT, 'styles.css'), 'utf8');
-    // 按钮精简：智能拆解/常用施工项/方案库三个主入口 + 更多下拉收纳智能转化/分面算料/历史
-    ck('PL', '顶部按钮精简为三主入口 + 更多下拉（智能转化/分面算料/历史收起）',
+    // 按钮精简：智能拆解/常用施工项/方案库三个主入口 + 更多下拉收纳智能转化/历史（分面算料入口已移除 2026-12-23）
+    ck('PL', '顶部按钮精简为三主入口 + 更多下拉（智能转化/历史收起，无分面算料）',
       a2.includes('class="action-more est-btnmore"') && a2.includes('est-btnmore-btn')
-      && a2.includes('closeAllActionMenus();estAiPolish()') && a2.includes('closeAllActionMenus();estOpenMultiDoor()')
+      && a2.includes('closeAllActionMenus();estAiPolish()') && !a2.includes('closeAllActionMenus();estOpenMultiDoor()')
       && a2.includes('closeAllActionMenus();estOpenHistory()'));
     // 点选时直接填数量：数量框提到顶部，estPickAdd 读取它
     ck('PL', '每项数量框提到抽屉顶部，点选 chip 读取该数量',
@@ -7199,6 +7204,94 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       !/laborFee\s*=(?!=)/.test(segCheck) && !/projectAmount\s*=(?!=)/.test(segCheck)
       && appSrc.includes('function bookingLevelForDate(')
       && /过去=standard/.test(appSrc));
+  }
+
+  // ===== DX 门头5面展开面积 + 发光字字宽口径（2026-12-23）=====
+  {
+    const hit = (r, id) => (r && r.hits || []).find((x) => x.id === id);
+    const mat = (r, n) => (r && r.hits || []).find((x) => x.n === n);
+    const d3 = E.tryDoorRecipe('门头 6米×2米 铝塑板 发光字', { depth: 0.3 });
+    const d0 = E.tryDoorRecipe('门头 6米×2米 铝塑板 发光字', { depth: 0 });
+    ck('DX', '立体门头框架+面板按5面(前+上+下+左+右)=16.8㎡，非正面12㎡',
+      Math.abs(hit(d3, 'i_steel').q - 16.8) < 0.01 && Math.abs(hit(d3, 'i_fascia').q - 16.8) < 0.01
+      && /5面展开/.test(hit(d3, 'i_steel').calc));
+    ck('DX', '贴墙平面门头(depth=0)框架/面板仍为正面12㎡（v429兼容）',
+      Math.abs(hit(d0, 'i_steel').q - 12) < 0.01 && Math.abs(hit(d0, 'i_fascia').q - 12) < 0.01);
+    ck('DX', '5面口径只切框架/面层施工，发光字安装仍按正面×0.4、材料仍是5面不重复',
+      Math.abs(hit(d3, 'i_led').q - 4.8) < 0.01
+      && Math.abs(mat(d3, '铝塑板').q - 20.86) < 0.01);
+    ck('DX', '5面口径覆盖其他门头配方（不锈钢/喷绘）均有 area5 生效',
+      Math.abs(hit(E.tryDoorRecipe('门头 6米×2米 不锈钢', { depth: 0.3 }), 'i_steel').q - 16.8) < 0.01
+      && Math.abs(hit(E.tryDoorRecipe('门头 6米×2米 喷绘布', { depth: 0.3 }), 'i_steel').q - 16.8) < 0.01);
+
+    const g = (t) => hit(E.tryDoorRecipe('门头 6米×2米 铝塑板 ' + t, {}), 'i_led');
+    ck('DX', '发光字高≤1米按字高米数×字数（80cm×5=4㎡、40cm×5=2㎡，非字高²）',
+      Math.abs(g('发光字高80厘米5个').q - 4) < 0.01
+      && Math.abs(g('发光字高40厘米5个').q - 2) < 0.01);
+    ck('DX', '发光字高>1米按高×宽×字数（1.2×0.8×5=4.8），多种语序均识别',
+      Math.abs(g('发光字高1.2米宽0.8米5个').q - 4.8) < 0.01
+      && Math.abs(g('发光字5个高1.2米宽0.8米').q - 4.8) < 0.01
+      && Math.abs(g('发光字高120厘米宽80厘米5个').q - 4.8) < 0.01);
+    ck('DX', '发光字>1米缺字宽回退字高本身并提示补宽（1.2×5=6㎡，不误当门头面积40%）',
+      Math.abs(g('发光字高1.2米5个').q - 6) < 0.01
+      && /缺宽/.test(g('发光字高1.2米5个').calc));
+    // 纯函数 charAreaSqm 切片验证
+    const caSrc = 'D:\\kaifa\\GG\\estimate.js';
+    const es = require('fs').readFileSync(caSrc, 'utf8');
+    const fnSrc = es.slice(es.indexOf('function charAreaSqm('), es.indexOf('const DOOR_THICK_CN'));
+    const cx = { console, Math, Number };
+    vm.createContext(cx);
+    vm.runInContext(fnSrc + '\nthis.__ca = charAreaSqm;', cx);
+    const ca = cx.__ca;
+    ck('DX', 'charAreaSqm 纯函数：≤1米按字高米数、>1米带宽高×宽、>1米缺宽回退字高',
+      Math.abs(ca(0.6, null).area - 0.6) < 1e-9 && Math.abs(ca(0.8, 0.5).area - 0.8) < 1e-9
+      && ca(1.2, 0.8).area === 0.96 && ca(1.2, 0.8).basis === 'width×height'
+      && Math.abs(ca(0.8, 1.2).area - 0.96) < 1e-9  // 长边×短边不挑输入顺序（宽>高也取max×min）
+      && Math.abs(ca(0.6, 1.2).area - 0.72) < 1e-9 // 宽>1米、高<1米也按长边×短边
+      && ca(1.2, null).noWidth === true && Math.abs(ca(1.2, null).area - 1.2) < 1e-9);
+  }
+
+  // ===== DY 发光字按需拆分：没输入就不拆（2026-12-23）=====
+  {
+    const hit = (r, id) => (r && r.hits || []).find((x) => x.id === id);
+    const mat = (r, n) => (r && r.hits || []).find((x) => x.n === n);
+    const M = '门头 6米×2米 铝塑板';
+
+    // 没写发光字：工时/材料都不拆
+    const none = E.tryDoorRecipe(M, { depth: 0.3 });
+    ck('DY', '没写发光字→不拆 i_led 工时', !hit(none, 'i_led'));
+    ck('DY', '没写发光字→不拆「发光字」材料行', !mat(none, '发光字'));
+    ck('DY', '没写发光字→骨架/面板/灯条/射灯/电源照常（不误伤其它项）',
+      !!hit(none, 'i_steel') && !!hit(none, 'i_fascia') && !!mat(none, 'LED灯条') && !!mat(none, 'LED射灯') && !!mat(none, 'LED电源'));
+    ck('DY', '没写发光字→接线调试仍在（灯条射灯共用，不是字）', !!mat(none, '接线/发光字调试'));
+
+    // 只写「发光字」没字数：仍按门头面积40%估（老口径保留）
+    const only = E.tryDoorRecipe(M + ' 发光字', { depth: 0.3 });
+    ck('DY', '只写发光字无字数→仍按面积40%估 4.8㎡（老口径）',
+      !!hit(only, 'i_led') && Math.abs(hit(only, 'i_led').q - 4.8) < 0.01 && !!mat(only, '发光字'));
+
+    // 有字数：精算
+    const qty = E.tryDoorRecipe(M + ' 发光字5个80厘米', { depth: 0.3 });
+    ck('DY', '有字数→精算 4㎡（5×0.8字高米数，工时+材料一致）',
+      Math.abs(hit(qty, 'i_led').q - 4) < 0.01 && Math.abs(mat(qty, '发光字').q - 4) < 0.01);
+
+    // 不锈钢包边配方同样按需
+    const ssNone = E.tryDoorRecipe('门头 5米×1.5米 不锈钢包边', { depth: 0.2 });
+    const ssYes = E.tryDoorRecipe('门头 5米×1.5米 不锈钢包边发光字6个50厘米', { depth: 0.2 });
+    ck('DY', '不锈钢包边：没输入不拆、输入了照常拆',
+      !mat(ssNone, '不锈钢包边发光字') && !!mat(ssYes, '不锈钢包边发光字'));
+
+    // 多面路径同样按需（补关键词后功能面出字去重仍生效）
+    const faces = [{ label: '前', w: 6, h: 2, qty: 1 }, { label: '上', w: 6, h: 0.3, qty: 1 }];
+    const multiNone = E.tryDoorRecipe('多面门头 铝塑板', { faces, depth: 0.2, recipeKey: 'alc' });
+    const multiYes = E.tryDoorRecipe('多面门头 铝塑板 发光字', { faces, depth: 0.2, recipeKey: 'alc' });
+    ck('DY', '多面路径：没输入不拆、输入了只由功能面出一次',
+      !mat(multiNone, '发光字') && !!mat(multiYes, '发光字') && mat(multiYes, '发光字').q === 4.8);
+
+    // 内核源码保留按需拆分判断（防回归）
+    const dySrc = fs.readFileSync(path.join(ROOT, 'estimate.js'), 'utf8');
+    ck('DY', '内核含 hasGlowInput 判断且过滤 i_led/发光字材料',
+      /hasGlowInput\s*=/.test(dySrc) && /x\.id !== 'i_led'/.test(dySrc) && /\/发光字\/\.test\(x\.n\)/.test(dySrc));
   }
 
   console.log(`\n=== 汇总：${PASS} 通过 / ${FAIL} 失败 ===`);

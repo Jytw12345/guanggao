@@ -20359,7 +20359,7 @@ async function assignWorker(pid) {
       const ok = await repo.setAssignedWorkers(pid, newIds);
       if (!ok) {
         clearAssignGuard(pid);
-        toast("分配失败，已恢复为云端数据");
+        toast("分配失败，已恢复为云端数据" + (window.__lastCloudError ? "：" + window.__lastCloudError : ""));
         await repo.loadAll(false);
         renderAll();
         return;
@@ -20667,7 +20667,7 @@ async function unassignWorker(pid, wid) {
     const okU = await repo.setAssignedWorkers(pid, next);
     if (!okU) {
       clearAssignGuard(pid);
-      toast("移除失败，已恢复为云端数据");
+      toast("移除失败，已恢复为云端数据" + (window.__lastCloudError ? "：" + window.__lastCloudError : ""));
       await repo.loadAll(false);
       renderAll();
       return;
@@ -33629,7 +33629,7 @@ async function timelineQuickAssignWorker(pid, wid) {
     const tlOk = await repo.setAssignedWorkers(pid, nextIds);
     if (!tlOk) {
       clearAssignGuard(pid);
-      toast("分配失败，已恢复为云端数据");
+      toast("分配失败，已恢复为云端数据" + (window.__lastCloudError ? "：" + window.__lastCloudError : ""));
       await repo.loadAll(false);
       renderTimelineInDetail();
       return;
@@ -33727,7 +33727,7 @@ async function timelineUnassignWorker(pid, wid) {
     const tlOk = await repo.setAssignedWorkers(pid, next);
     if (!tlOk) {
       clearAssignGuard(pid);
-      toast("移除失败，已恢复为云端数据");
+      toast("移除失败，已恢复为云端数据" + (window.__lastCloudError ? "：" + window.__lastCloudError : ""));
       await repo.loadAll(false);
       renderTimelineInDetail();
       return;
@@ -35786,9 +35786,9 @@ if ("serviceWorker" in navigator && window.location.protocol !== "file:") {
   }, true);
 
   // 当前前端版本号，由 release.js 按源文件内容自动计算并与 sw.js 的 VERSION 保持同步。
-  const APP_VERSION = "v157ae609";
+  const APP_VERSION = "v38d21fe2";
   // 展示用发布序号（每次内容变化 +1）；只给界面看，缓存/更新判断仍用上面的内容指纹。
-  const BUILD_NO = 172;
+  const BUILD_NO = 179;
   // 暴露给全局（「我的」页版本块 / 关于弹窗 / 版本状态查询使用）
   window.__APP_VERSION__ = APP_VERSION;
   window.__BUILD_NO__ = BUILD_NO;
@@ -39533,10 +39533,9 @@ function openEstimateModal(opts) {
               <button class="btn small ghost" onclick="estOpenQuickAdd()" title="手动点选施工项（可直接填数量）+ 搜索联想 + 批量加入">常用施工项</button>
               <button class="btn small ghost" onclick="estOpenScenes('combo')" title="整套方案 + 专项测算（脚手架 / 土建 / 精神堡垒）">方案库</button>
               <div class="action-more est-btnmore">
-                <button type="button" class="action-more-btn est-btnmore-btn" onclick="toggleActionMore(this,event)" title="智能转化 / 分面算料 / 历史记录">更多 ▾</button>
+                <button type="button" class="action-more-btn est-btnmore-btn" onclick="toggleActionMore(this,event)" title="智能转化 / 历史记录">更多 ▾</button>
                 <div class="action-more-menu">
                   <button class="action-more-item" onclick="closeAllActionMenus();estAiPolish()" id="estAiPolishBtn">✨ 智能转化（口语转标准项）</button>
-                  <button class="action-more-item" onclick="closeAllActionMenus();estOpenMultiDoor()">📐 分面算料（立体门头）</button>
                   <button class="action-more-item" onclick="closeAllActionMenus();estOpenHistory()">🕘 历史记录</button>
                 </div>
               </div>
@@ -39776,9 +39775,9 @@ const EST_AUTO_MAT = {
   i_lightbar:    { n: "LED漫反射灯条（12V）", cat: "LED漫反射灯条（12V）", u: "米" },
   // 「灯箱 12㎡」会被内核切到按㎡的门头灯箱安装项（2026-11-22），材料按整箱 400/㎡ 带出
   i_lightbox:    { n: "灯箱（单面）", cat: "灯箱（单面）", u: "㎡" },
-  // 桁架（2026-11-22）：背景架通常租不买。数量取内核给的 matQ（框架+后斜撑的总长），
-  // 不是人工口径的周长——少了后斜撑就会少租 40%。
-  i_truss:       { n: "桁架租赁", cat: "桁架租赁（含底座/横杆）", u: "米" },
+  // 桁架租赁（2026-12-23 改按㎡）：按背景宽×高面积带出，单价 18元/㎡。
+  // 旧口径 matQ=框架+后斜撑总长（按米），新口径内核不再给 matQ，回落用 h.q（面积）。
+  i_truss:       { n: "桁架租赁", cat: "桁架租赁（含底座/横杆）", u: "㎡" },
   // 2026-12-18 第 8 批：桁架绷布/绷布/文化墙造型/导视索引牌按㎡自动补料
   i_trusscloth:  { n: "黑底布/绷布（遮光）", cat: "黑底布/绷布（遮光）", u: "㎡" },
   i_tension:     { n: "黑底布/绷布（遮光）", cat: "黑底布/绷布（遮光）", u: "㎡" },
