@@ -35786,9 +35786,9 @@ if ("serviceWorker" in navigator && window.location.protocol !== "file:") {
   }, true);
 
   // 当前前端版本号，由 release.js 按源文件内容自动计算并与 sw.js 的 VERSION 保持同步。
-  const APP_VERSION = "v38d21fe2";
+  const APP_VERSION = "v928d2a1f";
   // 展示用发布序号（每次内容变化 +1）；只给界面看，缓存/更新判断仍用上面的内容指纹。
-  const BUILD_NO = 179;
+  const BUILD_NO = 195;
   // 暴露给全局（「我的」页版本块 / 关于弹窗 / 版本状态查询使用）
   window.__APP_VERSION__ = APP_VERSION;
   window.__BUILD_NO__ = BUILD_NO;
@@ -38902,6 +38902,37 @@ async function estUnknownCloudLog(t, hadCands) {
     _estUnkCloud = null;
   } catch (_) {}
 }
+/* 全员测算输入采集（2026-12-23）：每次拆解把原始施工内容 + 精简拆分结果静默上报，
+   供总经理/测算管理员汇总分析、反哺同义词/定额/内核修复。只写不读、失败静默、
+   不阻塞拆解、不碰金额链；RLS 保证全员仅能写自己、仅管理员可读。 */
+let _estInputLogLast = "", _estInputLogAt = 0;
+async function estInputCloudLog(txt, hits, source, ok) {
+  try {
+    if (MODE !== "cloud" || !sb) return;
+    const input = String(txt || "").trim().slice(0, 2000);
+    if (!input) return;
+    const me = currentProfile || {};
+    const storeId = (_estUI && _estUI.storeId) || (typeof myStore === "function" ? myStore() : "") || "";
+    const store = (cache.stores || []).find((s) => s && s.id === storeId);
+    const key = (me.id || "") + "|" + storeId + "|" + input;
+    if (key === _estInputLogLast && Date.now() - _estInputLogAt < 10000) return;
+    _estInputLogLast = key; _estInputLogAt = Date.now();
+    const rows = (hits || []).slice(0, 60).map((h) => ({
+      id: String(h.id || ""), n: String(h.n || ""),
+      q: Number(h.q) || 0, u: String(h.u || ""),
+    }));
+    await sb.from("estimate_input_logs").insert({
+      user_name: String(me.name || me.email || "").slice(0, 60),
+      store_id: String(storeId).slice(0, 40),
+      store_name: String((store && store.name) || "").slice(0, 60),
+      input,
+      source: String(source || "smartparse").slice(0, 20),
+      ok: ok !== false,
+      hits: rows,
+      total: (_estUI && _estUI.result) ? Math.round((Number(_estUI.result.grand) || 0) * 100) / 100 : 0,
+    });
+  } catch (_) {}
+}
 /* 合并视图：本机记录 + 云端收集按原文去重（云端计数为准——云端含本机那次），云端优先置顶时间排序 */
 function estUnknownMerged() {
   const map = new Map();
@@ -39409,6 +39440,7 @@ function estOpenHistory() {
     <div class="est-cfg-tip">历史仅存这台设备，可载入复用整份清单（施工项 / 单价 / 高度墙面都还原），不影响项目金额链。改清单后自动保存，也可命名保存。</div>
     <input class="input" placeholder="搜索名称 / 日期…" value="${esc(_estHistKw)}" oninput="estFilterHistory(this.value)" style="margin-bottom:10px;"/>
     <button class="btn primary" style="width:100%;margin-bottom:10px;" onclick="estSaveHistory()">💾 保存当前测算</button>
+    ${estCanManage() ? `<button class="btn small outline" style="width:100%;margin-bottom:10px;" onclick="estOpenInputLogs()">📋 查看全员测算输入（管理）</button>` : ""}
     <div id="estHistList"></div>`);
   estRenderHistList();
 }
@@ -39423,6 +39455,23 @@ function estStoreChange(storeId) {
   if (!_estUI) return;
   _estUI.storeId = storeId || "";
   estRecalc();
+}
+/* 协议价门店行默认收起（门店用户自动匹配本门店，不必显示）；工程部/总经理按需展开试算 */
+function estToggleStoreRow() {
+  const row = document.getElementById("estStoreRow");
+  if (!row) return;
+  row.hidden = !row.hidden;
+  if (!row.hidden) {
+    const sel = document.getElementById("estStoreSel");
+    if (sel) sel.focus();
+  }
+}
+/* 测算按钮行按测算器窗口宽度自适应：够宽时把「更多 ▾」内容平铺出来，窄窗口再收纳。
+   依据的是可拖拽缩放的测算器本身宽度，不是浏览器视口。 */
+function estUpdateBtnRow() {
+  const row = document.getElementById("estBtnRow");
+  if (!row) return;
+  row.classList.toggle("est-row-flat", row.clientWidth >= 480);
 }
 
 /* 载入历史：原样恢复清单 + 高度/墙面/报价，重算。当前清单非空时先确认，避免误覆盖 */
@@ -39478,6 +39527,105 @@ function estDelHistory(i) {
   if (estHistorySave(list)) { toast("已删除"); estOpenHistory(); }
 }
 
+/* ===== 全员测算输入日志（管理员）：汇总所有门店的原始施工内容 + 拆分结果 =====
+   数据源 estimate_input_logs（全员静默上报，RLS 仅管理员可读）；只读 + 导出，
+   用于收集真实提示词/漏词，反哺同义词、定额与内核修复。绝不写项目金额链。 */
+let _estLogRows = [], _estLogVisible = [], _estLogKw = "", _estLogStore = "";
+function estOpenInputLogs() {
+  if (typeof estCanManage === "function" && !estCanManage()) { toast("仅管理员可查看全员测算输入"); return; }
+  estShowDrawer("全员测算输入（管理）", `
+    <div class="est-cfg-tip">汇总全员智能拆解/导入时的<b>原始施工内容</b>与拆分结果，按门店和关键词筛选，可一键复制原文或导出 CSV 供修复词库与内核。仅管理员可见，只读不改金额。</div>
+    <div class="est-log-bar">
+      <input class="input" placeholder="搜原文 / 操作人 / 施工项…" value="${esc(_estLogKw)}" oninput="estFilterInputLogs(this.value)" style="flex:1 1 160px;"/>
+      <button type="button" class="btn small ghost" onclick="estLoadInputLogs()">刷新</button>
+      <button type="button" class="btn small outline" onclick="estExportInputLogs()">导出 CSV</button>
+    </div>
+    <div class="est-log-bar"><select class="input" id="estLogStoreSel" onchange="estLogStoreChange(this.value)" style="flex:1 1 auto;"></select></div>
+    <div class="est-log-stat" id="estLogStat"></div>
+    <div id="estLogList"></div>`);
+  estLoadInputLogs();
+}
+async function estLoadInputLogs() {
+  const box = document.getElementById("estLogList");
+  if (box) box.innerHTML = `<div class="est-result-empty">正在加载云端记录…</div>`;
+  try {
+    if (MODE !== "cloud" || !sb) throw new Error("本地模式无云端记录");
+    const { data, error } = await sb.from("estimate_input_logs")
+      .select("id,created_at,user_name,store_id,store_name,input,source,ok,hits,total")
+      .order("created_at", { ascending: false }).limit(300);
+    if (error) throw error;
+    _estLogRows = Array.isArray(data) ? data : [];
+    const sel = document.getElementById("estLogStoreSel");
+    if (sel) {
+      const stores = [...new Set(_estLogRows.map((r) => r.store_name || r.store_id).filter(Boolean))].sort();
+      sel.innerHTML = `<option value="">全部门店</option>` + stores.map((s) => `<option value="${esc(s)}"${s === _estLogStore ? " selected" : ""}>${esc(s)}</option>`).join("");
+    }
+    estRenderInputLogs();
+  } catch (e) {
+    const msg = String((e && e.message) || e || "");
+    if (box) box.innerHTML = `<div class="est-result-empty">❌ 读取失败：${esc(msg)}<br/>若首次启用，请先在云端执行 <code>supabase_estimate_logs.sql</code> 建表。</div>`;
+    const st = document.getElementById("estLogStat"); if (st) st.textContent = "";
+  }
+}
+function estLogStoreChange(v) { _estLogStore = v || ""; estRenderInputLogs(); }
+function estFilterInputLogs(v) { _estLogKw = v || ""; estRenderInputLogs(); }
+function estRenderInputLogs() {
+  const box = document.getElementById("estLogList");
+  if (!box) return;
+  const kw = (_estLogKw || "").trim().toLowerCase();
+  _estLogVisible = _estLogRows.filter((r) => {
+    if (_estLogStore && (r.store_name || r.store_id || "") !== _estLogStore) return false;
+    if (!kw) return true;
+    const hits = (r.hits || []).map((h) => h.n || "").join(" ");
+    return [r.input, r.user_name, r.store_name, hits].join(" ").toLowerCase().includes(kw);
+  });
+  const bad = _estLogVisible.filter((r) => r.ok === false).length;
+  const st = document.getElementById("estLogStat");
+  if (st) st.textContent = `显示 ${_estLogVisible.length} / ${_estLogRows.length} 条 · 未识别 ${bad} 条 · 最多取最近 300 条`;
+  const SRC = { smartparse: "智能拆解", import: "导入清单", ocr: "截图识别", unknown: "未识别" };
+  box.innerHTML = _estLogVisible.length ? _estLogVisible.map((r, i) => {
+    const hits = Array.isArray(r.hits) ? r.hits : [];
+    const at = String(r.created_at || "").replace("T", " ").slice(0, 16);
+    const tag = SRC[r.source] || r.source || "智能拆解";
+    return `<div class="est-log-item${r.ok === false ? " is-unknown" : ""}">
+      <div class="est-log-top">
+        <span class="est-log-who">${esc(r.store_name || "未选门店")} · ${esc(r.user_name || "未知用户")}</span>
+        <span class="est-log-badges"><em>${esc(tag)}</em>${r.ok === false ? "<b>⚠️ 未识别</b>" : ""}</span>
+      </div>
+      <div class="est-log-meta">${esc(at)} · ${hits.length} 项${r.total ? " · " + fmtEstMoney(r.total) : ""}</div>
+      <div class="est-log-input">${esc(r.input || "")}</div>
+      ${hits.length ? `<div class="est-log-hits">${hits.slice(0, 12).map((h) => `<span>${esc(h.n || h.id || "?")}${h.q ? " ×" + h.q + (h.u || "") : ""}</span>`).join("")}${hits.length > 12 ? `<span>…等 ${hits.length} 项</span>` : ""}</div>` : ""}
+      <div class="est-log-acts"><button class="hl" onclick="estCopyInputLog(${i})">复制原文</button></div>
+    </div>`;
+  }).join("") : `<div class="est-result-empty">${_estLogRows.length ? "没有匹配的记录" : "还没有采集到测算输入。全员点「智能拆解」后会自动上报。"}</div>`;
+}
+function estCopyInputLog(i) {
+  const r = _estLogVisible[i];
+  if (r) copyText(String(r.input || ""), "已复制原始输入");
+}
+function estCsvCell(v) {
+  return '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"';
+}
+function estExportInputLogs() {
+  const rows = _estLogVisible;
+  if (!rows.length) { toast("当前没有可导出的记录"); return; }
+  const head = ["时间", "门店", "操作人", "来源", "是否拆解成功", "原始输入(提示词)", "拆出施工项", "测算合计"];
+  const lines = [head.map(estCsvCell).join(",")];
+  rows.forEach((r) => {
+    const hits = (Array.isArray(r.hits) ? r.hits : [])
+      .map((h) => `${h.n || h.id || ""} ${h.q || ""}${h.u || ""}`.trim()).join("；");
+    lines.push([String(r.created_at || "").replace("T", " ").slice(0, 19), r.store_name || "", r.user_name || "",
+      r.source || "", r.ok === false ? "未识别" : "成功", r.input || "", hits, r.total || 0].map(estCsvCell).join(","));
+  });
+  const blob = new Blob(["\ufeff" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "全员测算输入_" + new Date().toISOString().slice(0, 10) + ".csv";
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 3000);
+  toast("已导出 " + rows.length + " 条测算输入");
+}
+
 let _estUI = null; // 当前测算器会话状态
 
 function openEstimateModal(opts) {
@@ -39486,6 +39634,8 @@ function openEstimateModal(opts) {
   // 协议价门店：从项目进入取项目所属门店；独立测算取本门店（工程部/总经理默认只用全部门店价，可在测算器里切换）
   const _proj = opts.projectId ? getProject(opts.projectId) : null;
   const _myStore = (typeof myStore === "function") ? myStore() : "";
+  // 门店用户自动匹配本门店协议价，无需手选；工程部/总经理无归属门店时才提供切换试算入口
+  const canPickStore = !_myStore || _myStore === ENGINEERING_STORE_ID;
   _estUI = {
     projectId: opts.projectId || "",
     storeId: opts.storeId || (_proj && _proj.storeId) || ((_myStore && _myStore !== ENGINEERING_STORE_ID) ? _myStore : ""),
@@ -39528,19 +39678,26 @@ function openEstimateModal(opts) {
           <div class="est-section">
             <label class="est-label">施工内容</label>
             <textarea id="estInput" class="input est-input" placeholder="例：5个1.2×2.4米无框画，门头 6米×2米，20个门牌" style="min-height:58px;" oninput="estDoorExtrasTyping()">${esc(prefill)}</textarea>
-            <div class="est-btnrow">
+            <div class="est-btnrow" id="estBtnRow">
               <button class="btn small est-parse-btn" onclick="estSmartParse()" title="按施工内容自动拆解：识别尺寸/数量/材质，匹配定额工时与材料"><span class="est-parse-ico" aria-hidden="true">✨</span>智能拆解</button>
               <button class="btn small ghost" onclick="estOpenQuickAdd()" title="手动点选施工项（可直接填数量）+ 搜索联想 + 批量加入">常用施工项</button>
               <button class="btn small ghost" onclick="estOpenScenes('combo')" title="整套方案 + 专项测算（脚手架 / 土建 / 精神堡垒）">方案库</button>
+              <button class="btn small ghost" onclick="estOpenImport()" title="导入 .xlsx 清单 / 施工内容截图 / 粘贴文本，先预览再拆分">导入清单</button>
               <div class="action-more est-btnmore">
-                <button type="button" class="action-more-btn est-btnmore-btn" onclick="toggleActionMore(this,event)" title="智能转化 / 历史记录">更多 ▾</button>
+                <button type="button" class="action-more-btn est-btnmore-btn" onclick="toggleActionMore(this.parentElement,event)" title="智能转化 / 历史记录">更多 ▾</button>
                 <div class="action-more-menu">
                   <button class="action-more-item" onclick="closeAllActionMenus();estAiPolish()" id="estAiPolishBtn">✨ 智能转化（口语转标准项）</button>
                   <button class="action-more-item" onclick="closeAllActionMenus();estOpenHistory()">🕘 历史记录</button>
+                  ${estCanManage() ? `<button class="action-more-item" onclick="closeAllActionMenus();estOpenInputLogs()" title="按门店汇总全员测算原始输入，便于收集提示词完善软件">📋 全员测算输入</button>` : ""}
+                  ${canPickStore ? `<button class="action-more-item" onclick="closeAllActionMenus();estToggleStoreRow()" title="工程部/总经理测算时试算某门店专属协议价">🏪 协议价门店</button>` : ""}
                 </div>
               </div>
+              <button class="est-extra-btn btn small ghost" onclick="estAiPolish()" title="口语转标准施工项">✨ 智能转化</button>
+              <button class="est-extra-btn btn small ghost" onclick="estOpenHistory()" title="查看本机保存的测算">🕘 历史记录</button>
+              ${estCanManage() ? `<button class="est-extra-btn btn small ghost" onclick="estOpenInputLogs()" title="按门店汇总全员测算原始输入">📋 全员输入</button>` : ""}
+              ${canPickStore ? `<button class="est-extra-btn btn small ghost" onclick="estToggleStoreRow()" title="试算某门店专属协议价">🏪 协议价门店</button>` : ""}
             </div>
-            <div class="est-store-row">
+            <div class="est-store-row" id="estStoreRow" hidden>
               <label for="estStoreSel" title="协议价按门店设置：选了门店后，有协议价的施工项按协议价计价，其余按定额工时计价">🏪 协议价门店</label>
               <select class="input" id="estStoreSel" onchange="estStoreChange(this.value)">${estStoreOptionsHtml(_estUI.storeId)}</select>
               <span class="est-tip" id="estPvTip">${esc(estPvLabel())}</span>
@@ -39571,7 +39728,7 @@ function openEstimateModal(opts) {
             </summary>
             <div class="est-adv-body" id="estAdvBody">
               <div id="estCond" class="est-cond"></div>
-              <div class="est-adv-note" id="estAdvNote"></div>
+              <details class="est-adv-explain"><summary>计价与工种单价说明</summary><div class="est-adv-note" id="estAdvNote"></div></details>
             </div>
           </details>
         </div>
@@ -39583,6 +39740,7 @@ function openEstimateModal(opts) {
     </div>`;
   document.body.appendChild(popup);
   estInitWindowControls(popup);
+  estUpdateBtnRow(); // 手机端不走 estInitWindowControls，这里统一按实际宽度定平铺/收纳
   estRenderDoorExtras(); // 预填的是门头就直接显示工艺勾选区
   document.body.classList.add("modal-open");
   document.documentElement.classList.add("modal-open");
@@ -39632,6 +39790,7 @@ function estInitWindowControls(popup) {
     shell.style.width = g.w + "px"; shell.style.height = g.h + "px";
     shell.style.maxWidth = "none"; shell.style.maxHeight = "none";
     shell._estFullH = g.h; // 用户期望的完整高度（有结果时恢复用）
+    estUpdateBtnRow();     // 拖动/缩放窗口时同步平铺或收纳「更多」内容
   };
   apply();
   _estShellEmpty = null; // 新窗口重新判断空态
@@ -39714,6 +39873,7 @@ function estSyncShellHeight(force) {
 
 function closeEstimateModal() {
   const m = document.getElementById("estimateModal");
+  estCloseDrawer(true); // 桌面抽屉挂在 body 上，测算器关闭时一并清理
   if (typeof _estWindowCleanup === "function") { _estWindowCleanup(); _estWindowCleanup = null; }
   if (m) m.remove();
   _estMinimized = false;
@@ -39736,6 +39896,9 @@ function estMinimize() {
   if (!_estUI || window.innerWidth <= 768) return;
   const m = document.getElementById("estimateModal");
   if (!m) return;
+  // 独立抽屉暂时隐藏（不销毁，参数草稿不丢），别浮在最小化后的页面上
+  const d = document.getElementById("estDrawer");
+  if (d) d.style.display = "none";
   m.style.display = "none";
   _estMinimized = true;
   // 从预约表单进入：表单此刻是 display:none 的裸 DOM，停泊保护防其他弹窗复用 #modal 时销毁
@@ -39756,6 +39919,8 @@ function estRestore() {
   const m = document.getElementById("estimateModal");
   if (!m) { _estMinimized = false; renderModalMinDock(); return; }
   m.style.display = "";
+  const d = document.getElementById("estDrawer");
+  if (d) d.style.display = "";
   _estMinimized = false;
   document.body.classList.add("modal-open");
   document.documentElement.classList.add("modal-open");
@@ -39779,8 +39944,9 @@ const EST_AUTO_MAT = {
   // 旧口径 matQ=框架+后斜撑总长（按米），新口径内核不再给 matQ，回落用 h.q（面积）。
   i_truss:       { n: "桁架租赁", cat: "桁架租赁（含底座/横杆）", u: "㎡" },
   // 2026-12-18 第 8 批：桁架绷布/绷布/文化墙造型/导视索引牌按㎡自动补料
-  i_trusscloth:  { n: "黑底布/绷布（遮光）", cat: "黑底布/绷布（遮光）", u: "㎡" },
-  i_tension:     { n: "黑底布/绷布（遮光）", cat: "黑底布/绷布（遮光）", u: "㎡" },
+  // 2026-12-23 会场会务：租赁单价入单价库⑭，施工项工时归零，自动带出租赁行（原黑底布映射已替换）
+  i_trusscloth: { n: "桁架绷布背景（含架体）（租赁）", cat: "桁架绷布背景（含架体）", u: "㎡" },
+  i_tension: { n: "绷布/画面绷紧（不含架）（租赁）", cat: "绷布/画面绷紧（不含架）", u: "㎡" },
   i_culturewall: { n: "文化墙造型板（UV/雪弗板）", cat: "文化墙造型板（UV/雪弗板）", u: "㎡" },
   i_indexsign:   { n: "亚克力/铝板索引牌", cat: "亚克力/铝板索引牌", u: "㎡" },
   // 2026-11-25 墙面基层：按面积带出材料。石膏板隔墙需「板+龙骨」两种材料，
@@ -39829,6 +39995,27 @@ const EST_AUTO_MAT = {
   i_highpolem:     { n: "高炮广告牌钢结构（含立柱）", cat: "高炮广告牌钢结构（含立柱）", u: "㎡" },
   i_wallbill:      { n: "墙面广告牌（铝板/镀锌板）", cat: "墙面广告牌（铝板/镀锌板）", u: "㎡" },
   i_fencead:       { n: "喷绘布画面", cat: "喷绘布画面", u: "㎡" },
+  i_stage:         { n: "舞台/主席台搭建（租赁）", cat: "舞台/主席台搭建", u: "㎡" },
+  i_carpet:        { n: "地毯铺设（租赁）", cat: "地毯铺设", u: "㎡" },
+  i_flagcer:       { n: "升旗仪式保障（租赁）", cat: "升旗仪式保障", u: "项" },
+  i_lamp:          { n: "灯具架设（租赁）", cat: "灯具架设", u: "台" },
+  i_audio:         { n: "音响架设（租赁）", cat: "音响架设", u: "台" },
+  i_ledscreen:     { n: "LED屏安装（租赁）", cat: "LED屏安装", u: "㎡" },
+  i_chair:         { n: "桌椅摆放（租赁）", cat: "桌椅摆放", u: "套" },
+  i_flower:        { n: "花艺/绿植布置（租赁）", cat: "花艺/绿植布置", u: "项" },
+  i_balloon:       { n: "拱门/气球布置（租赁）", cat: "拱门/气球布置", u: "个" },
+  i_camera:        { n: "摄影摄像位搭建（租赁）", cat: "摄影摄像位搭建", u: "项" },
+  i_venueline:     { n: "会场电源布线（租赁）", cat: "会场电源布线", u: "项" },
+  i_projector:     { n: "投影幕布/投影仪安装（租赁）", cat: "投影幕布/投影仪安装", u: "套" },
+  i_podium:        { n: "讲台/演讲台安装（租赁）", cat: "讲台/演讲台安装", u: "个" },
+  i_checkin:       { n: "签到台/签到系统搭建（租赁）", cat: "签到台/签到系统搭建", u: "套" },
+  i_barrier:       { n: "隔离带/一米线布置（租赁）", cat: "隔离带/一米线布置", u: "米" },
+  i_roadflag:      { n: "道旗/灯杆旗安装（租赁）", cat: "道旗/灯杆旗安装", u: "面" },
+  i_knifeflag:     { n: "刀旗/注水旗安装（租赁）", cat: "刀旗/注水旗安装", u: "个" },
+  i_lightingtest:  { n: "亮化调试（租赁）", cat: "亮化调试", u: "项" },
+  i_projlight:     { n: "投影灯/图案灯安装（租赁）", cat: "投影灯/图案灯安装", u: "台" },
+  i_grouplight:    { n: "地埋灯安装（租赁）", cat: "地埋灯安装", u: "台" },
+  i_lasertlight:   { n: "激光灯/灯光秀编程（租赁）", cat: "激光灯/灯光秀编程", u: "项" },
 };
 
 /* 机械工序 → 设备租赁自动关联（2026-11-25）：机械挖坑/高空车/吊篮只报了人工工时，
@@ -40084,7 +40271,22 @@ async function estAiInvokeDirect(body, timeoutMs) {
   }
 }
 
-async function estAiInvoke(body, timeoutMs = 16000, _retry = true) {
+/* 云端返回登录态失效（401 / INVALID_JWT）时：单飞刷新会话后重试一次，
+   与 cos-sign 的登录态自愈范式一致；不刷新就反复重登很烦人，也避免并发 refresh 轮换竞争。 */
+async function _estAiRefreshAndRetry(body, timeoutMs) {
+  try {
+    const s = await _refreshSessionShared(4000, "estimate-ai 刷新");
+    console.warn("[estimate-ai] 登录态失效，刷新会话后重试：", s ? "已刷新" : "刷新未成功");
+  } catch (e) { console.warn("[estimate-ai] 刷新会话异常：", e); }
+  return estAiInvoke(body, timeoutMs, false, false);
+}
+function _estAiIsJwtError(e) {
+  const st = (e && e.context && e.context.status) || (e && e.status) || 0;
+  const em = [e && e.message, e && e.code].filter(Boolean).map(String).join(" ");
+  return st === 401 || /INVALID_JWT|MISSING_JWT|登录态无效|未提供登录令牌/.test(em);
+}
+
+async function estAiInvoke(body, timeoutMs = 16000, _retry = true, _authRetry = true) {
   if (MODE !== "cloud" || !sb) return { data: null, error: new Error("本地模式不支持 AI 辅助") };
   try {
     const p = sb.functions.invoke("estimate-ai", { body });
@@ -40109,10 +40311,12 @@ async function estAiInvoke(body, timeoutMs = 16000, _retry = true) {
             // 带上后端完整 body：quotecheck 的 engineDetail（DeepSeek 是否配置/尝试/失败码）
             // 只有透传出来，前端才能给出可执行的提示，而不是笼统「主备均不可用」。
             e1.body = j;
+            if (_authRetry && _estAiIsJwtError(e1)) return _estAiRefreshAndRetry(body, timeoutMs);
             return { data: null, error: e1 };
           }
         }
       } catch (_) { /* body 读不到（如 404 返回 HTML）就退回原始 error */ }
+      if (_authRetry && _estAiIsJwtError(e0)) return _estAiRefreshAndRetry(body, timeoutMs);
       return { data: null, error: e0 };
     }
     return { data: res.data, error: null };
@@ -40130,6 +40334,11 @@ async function estAiInvoke(body, timeoutMs = 16000, _retry = true) {
       console.warn("[estimate-ai] supabase-js 通道失败，改用原生 fetch 直连：", msg, cause);
       const direct = await estAiInvokeDirect(body, timeoutMs);
       if (!direct.error) return direct;
+      if (_authRetry && direct.error && direct.error.status === 401) {
+        try { await _refreshSessionShared(4000, "estimate-ai 直连刷新"); } catch (_) {}
+        const direct2 = await estAiInvokeDirect(body, timeoutMs);
+        if (!direct2.error) return direct2;
+      }
       // 直连也失败：把两条通道的原因都带出来，前端能判断是链路断了还是深层网络问题。
       const dmsg = String((direct.error && direct.error.message) || "");
       const e2 = new Error("supabase-js：" + msg.slice(0, 50) + (cause ? "（" + cause.slice(0, 40) + "）" : "")
@@ -41379,6 +41588,7 @@ function estSmartParse(picked, skipCombo) {
     // 没直接认出 → 模糊候选（2026-11-22）：给最接近的施工项点选补充，比"请手动添加"少一步翻列表
     const cands = estFuzzyCandidates(txt);
     estUnknownLog(txt, !!cands.length); // 未识别词收集：整句记录供批量整理同义词映射
+    estInputCloudLog(txt, [], "unknown", false); // 采集未拆解原文，供管理员定位词库缺口
     if (cands.length) { estOpenCandidates(cands); return; }
     toast("没识别出施工项，请手动添加");
     return;
@@ -41393,7 +41603,7 @@ function estSmartParse(picked, skipCombo) {
   const autoMats = estAutoMaterialHits(parsed);
   if (autoMats.length) {
     const matSum = autoMats.reduce((s, m) => s + m.q * m.p, 0);
-    if (confirm(`检测到 ${autoMats.length} 项只算了安装/搭建工时（画面·板材·桁架租赁），是否按单价库补上材料费（约 ${fmtEstMoney(matSum)}）？\n\n补上后可在清单里改名称/单价，或点 × 删除。`)) {
+    if (confirm(`检测到 ${autoMats.length} 项画面/板材/会场租赁费（会场租赁项不计人工工时），是否按单价库补上（约 ${fmtEstMoney(matSum)}）？\n\n补上后可在清单里改名称/单价，或点 × 删除。`)) {
       autoMats.forEach((w) => estAddWork(w));
       matInfo = `，补材料 ${autoMats.length} 项（${fmtEstMoney(matSum)}）`;
     }
@@ -41449,6 +41659,8 @@ function estSmartParse(picked, skipCombo) {
   // 原文保留在输入框（2026-11-22 用户反馈）：只记 lastParsedText 防重复累加，不再清空。
   // 直接清空会让人以为输入丢了；保留后既能核对来源文字，改几个字还能继续拆解。
   _estUI.lastParsedText = txt;
+  estInputCloudLog(txt, parsed, _estUI.inputSource || "smartparse", true);
+  _estUI.inputSource = "";
   // 多面 faces 只在本次拆解生效，用完即清，避免下次普通「智能拆解」误带上一组旧面/旧字数
   _estUI.doorFaces = null;
   // 模式归位到立体箱体：否则上次生成的 faces 模式残留，下次打开弹窗直接停在逐面尺寸的 5 个空行，
@@ -42059,14 +42271,21 @@ function renderEstimateResult(r, ctx) {
   (_estUI.work || []).forEach((w, i) => {
     if (!window.Estimate || !Estimate.resolveItem || Estimate.resolveItem(w, ctx)) validIdx.push(i);
   });
-  const rowsHtml = (r.rows || []).map((x, j) => `
+  // 单价列（2026-12-23）：工程量 × 单价 = 费用，所有行（含材料）统一显示折合单价；
+  // 工时不再占列，仍在下方「总工时」与行内说明（标准 X 工时/㎡）里，不影响工期/人数建议。
+  const rowsHtml = (r.rows || []).map((x, j) => {
+    const q = Number(x.q) || 0, fee = Number(x.fee) || 0;
+    const up = q > 0 ? fee / q : 0;
+    const upTitle = x.ap && x.ap.isTiered ? "阶梯价折合均价，分档见下方说明" : `单价 ${fmtEstMoney(up)}/${x.u || "项"}`;
+    return `
     <tr>
       <td>${esc(x.n)}${x.isMat ? '<span class="est-mat-tag">材料</span>' : ''}${x.note ? `<div class="est-row-note">${esc(x.note)}</div>` : ''}</td>
       <td class="est-num">${x.q || ''}${esc(x.u || '')}</td>
-      <td class="est-num">${x.isMat ? '—' : fmtEstHours(x.hours)}</td>
-      <td class="est-num">${fmtEstMoney(x.fee)}</td>
+      <td class="est-num" title="${esc(upTitle)}">${q > 0 ? fmtEstMoney(up) : '—'}</td>
+      <td class="est-num">${fmtEstMoney(fee)}</td>
       <td class="est-row-act"><button class="est-row-del" onclick="estRemoveWork(${validIdx[j]})" title="从清单删掉这一项">×</button></td>
-    </tr>`).join("");
+    </tr>`;
+  }).join("");
   const crewTxt = r.crew ? (r.crew.solo ? "1 人即可" : `建议 <b>${r.crew.people} 人</b>，约 <b>${r.crew.planDays} 天</b>（${esc(r.crew.level || '')}）`) : "—";
   // 施工组织建议配合说明（2026-12-19）：门头/大字/吊装这类活物理上要两人以上，
   // 不能只按工时算成 1 人。列出"因为哪几项要几人"，纯建议不改金额。
@@ -42091,7 +42310,7 @@ function renderEstimateResult(r, ctx) {
   box.innerHTML = `
     <div class="est-result-title">测算结果 <button class="linkbtn" onclick="estOpenQuickAdd()">＋ 添加项</button> <button class="linkbtn" onclick="estSaveHistory()" title="保存到本机测算历史，可命名">💾 存历史</button></div>
     <table class="est-rtable">
-      <thead><tr><th>施工项</th><th>工程量</th><th>工时</th><th>费用</th><th></th></tr></thead>
+      <thead><tr><th>施工项</th><th>工程量</th><th>单价</th><th>费用</th><th></th></tr></thead>
       <tbody>${rowsHtml}</tbody>
     </table>
     <div class="est-totals">
@@ -42324,35 +42543,33 @@ function estOpenQuickAdd() {
       <div class="est-pick-chips">${chips}</div>
     </div>`;
   })();
-  // 校准 + 施工项增删入口（有测算管理权限者可见）
-  const adminBar = estCanManage()
-    ? `<div class="est-pick-admin"><span>施工项可增删改 / 全员共享</span><span class="est-pick-admin-btns"><button class="btn small outline" onclick="estOpenWhCalib()">✏️ 校准工时</button><button class="btn small outline" onclick="estOpenCfgHub('items')">⚙️ 管理施工项</button></span></div>`
+  // 校准 + 施工项增删入口（有测算管理权限者可见）：移到抽屉标题栏，不占吸顶区行数
+  const headAdmin = estCanManage()
+    ? `<span class="est-drawer-head-actions"><button class="btn small outline" onclick="estOpenWhCalib()" title="按金额校准标准工时">✏️ 校准工时</button><button class="btn small outline" onclick="estOpenCfgHub('items')" title="施工项增删改，保存后全员共享">⚙️ 管理施工项</button></span>`
     : "";
   const batch = `<div class="est-batch${_estBatchOpen ? " is-open" : ""}">
-    <button type="button" class="est-batch-toggle" onclick="estToggleBatch()" title="粘贴多行文本一次加入多条施工项（每行一项，可带数量）">⚡ 批量加入<span>每行一项，可带数量</span><b>${_estBatchOpen ? "▴" : "▾"}</b></button>
-    <div id="estBatchBody"${_estBatchOpen ? "" : " hidden"}>
-      <textarea id="estBatchText" class="input est-batch-text" rows="2" placeholder="门头安装 3&#10;发光字 5&#10;灯箱×2"></textarea>
-      <div class="est-batch-bar"><label>默认数量 <input type="number" id="estBatchQty" value="1" min="1" step="1"/></label><button class="btn small primary" onclick="estBatchAdd()">批量加入</button></div>
-    </div>
+    <button type="button" class="est-batch-toggle" onclick="estToggleBatch()" title="粘贴多行文本一次加入多条施工项（每行一项，可带数量）">⚡ 批量<b>${_estBatchOpen ? "▴" : "▾"}</b></button>
   </div>`;
-  // 每项数量提到抽屉顶部（2026-12-19）：点分类 chip / 搜索全加 / 加入勾选 都按这个数，
-  // 不必先加进清单再逐行改；加进清单后仍可在清单里单独改某一行。
-  const qtyBar = `<div class="est-pick-qtybar">
-    <label for="estPickQty">每项数量</label>
-    <input type="number" id="estPickQty" class="est-qty-input" value="1" min="0.5" step="0.5" title="点选 / 搜索 / 批量加入都按这个数量；加入后还能在清单里逐行改"/>
-    <span class="est-tip">点选、搜索、批量都按这个数，加入后可逐行改</span>
+  const batchBody = `<div id="estBatchBody" class="est-batch-body"${_estBatchOpen ? "" : " hidden"}>
+    <textarea id="estBatchText" class="input est-batch-text" rows="2" placeholder="门头安装 3&#10;发光字 5&#10;灯箱×2"></textarea>
+    <div class="est-batch-bar"><label>默认数量 <input type="number" id="estBatchQty" value="1" min="1" step="1"/></label><button class="btn small primary" onclick="estBatchAdd()">批量加入</button></div>
   </div>`;
-  const search = `<div class="est-pick-search">
+  // 数量 + 搜索 + 一键全加 + 批量开关收成一行：点 chip / 搜索全加 / 加入勾选都按这个数
+  const toolRow = `<div class="est-pick-bar">
+    <label class="est-pick-qtybar" for="estPickQty">数量 <input type="number" id="estPickQty" class="est-qty-input" value="1" min="0.5" step="0.5" title="点选 / 搜索 / 批量加入都按这个数量；加入后还能在清单里逐行改"/></label>
     <input class="input" id="estPickSearch" placeholder="搜名称加入（一键全加）…" oninput="estFilterPick(this.value)"/>
-    <button class="btn small primary" onclick="estAddMatched()" title="把搜索到的施工项一次全加进清单（每项数量取顶部「每项数量」）">一键全加</button>
+    <button class="btn small primary" onclick="estAddMatched()" title="把搜索到的施工项一次全加进清单（每项数量取左侧「数量」）">一键全加</button>
+    ${batch}
   </div>
+  ${batchBody}
   <div id="estMatchBar" class="est-match-bar" hidden>
     <label><input type="checkbox" id="estMatchAll" onchange="estToggleMatchAll(this.checked)"/> 全选</label>
     <span id="estMatchCount">匹配 0 项</span>
     <button class="btn small" onclick="estAddSelected()" title="只加入下面勾选的项，没勾就先勾几个">加入勾选</button>
-  </div>
-  <div id="estMatchList" class="est-match-list" hidden></div>`;
-  estShowDrawer("常用施工项（点选 / 联想 / 批量）", `${adminBar}${qtyBar}${batch}${search}${recentWrap}<div id="estPickList">${rows}</div>`);
+  </div>`;
+  // 顶部操作区（含搜索框）吸顶：滚动分类列表时搜索/数量/批量/加入勾选始终可见
+  const matchList = `<div id="estMatchList" class="est-match-list" hidden></div>`;
+  estShowDrawer("常用施工项（点选 / 联想 / 批量）", `<div class="est-pick-sticky">${toolRow}</div>${matchList}${recentWrap}<div id="estPickList">${rows}</div>`, headAdmin);
 }
 
 /* ===== 多面门头录入（2026-12-10）=====
@@ -43077,11 +43294,11 @@ function estOpenWhCalib() {
     return `<label class="est-calib-row" data-wh-label="${esc(it.id)}" data-tr="${esc(it.tr || "pg")}" data-u="${esc(it.u || "")}">
       <span title="${esc(it.n)} ｜ ${esc(tr)} ｜ ${esc(it.m || "")}">${esc(it.n)}${calibrated ? '<b class="est-calib-dot" title="已校准"></b>' : ''}</span>
       <em>${esc(it.u || "")}</em>
-      <input type="number" min="0" step="0.01" value="${cur}" data-wh="${esc(it.id)}" data-hd="${it.h}" oninput="estCalibRowInput(this)" title="标准工时/单位（默认 ${it.h}）· 工种 ${esc(tr)}"/>
-      <small title="折合人工（工时×工种单价，材料另计）">≈¥${calcPrice(it, cur)}</small></label>`;
+      <input class="est-calib-amt" type="number" min="0" step="0.01" value="${calcPrice(it, cur)}" placeholder="金额" data-amt="${esc(it.id)}" data-tr="${esc(it.tr || "pg")}" data-hd="${calcPrice(it, it.h)}" oninput="estCalibAmtInput(this)" title="① 填这里：金额（元/${esc(it.u || "")}，材料另计），自动换算工时 = 金额 ÷ 工种单价"/>
+      <input class="est-calib-h" type="number" min="0" step="0.01" value="${cur}" placeholder="工时" data-wh="${esc(it.id)}" data-hd="${it.h}" oninput="estCalibRowInput(this)" title="② 自动换算出的工时（默认 ${it.h}，一般不用填）· 工种 ${esc(tr)}"/></label>`;
   }).join("");
-  estShowDrawer("校准 · 单项标准工时", `
-    <div class="est-cfg-tip">改的是「标准工时 / 单位」，保存后全员测算立即生效，不影响历史快照。改回默认值可清掉校准标记。右侧 ≈¥ 是按本项工种单价折出的人工价（工种单价在「参数与单价」改），可与本地市场价对照。</div>
+  estShowDrawer("校准 · 按金额设工时", `
+    <div class="est-cfg-tip">👉 <b>只填蓝色「金额」列</b>（元/单位，材料另计），右侧灰色「工时」自动换算（金额 ÷ 工种单价），不用手填；保存后全员测算立即生效，不影响历史快照，改回默认金额可清掉校准标记。工种单价在「参数与单价」改。</div>
     <input class="input" id="estWhSearch" placeholder="搜索施工项…" oninput="estFilterWh(this.value)" style="margin-bottom:10px;"/>
     <div id="estWhList">${rows}</div>
     <div class="est-cfg-save">
@@ -43089,20 +43306,37 @@ function estOpenWhCalib() {
       <button class="btn primary" onclick="estSaveWhCalib()">保存校准</button>
     </div>`);
 }
-/* 校准页单行：改工时 → 本行 ≈¥ 立刻跟着变（不重渲染，避免失焦） */
+/* 校准页：输入金额 → 自动换算工时，同步工时框（不重渲染，避免失焦） */
+function estCalibAmtInput(el) {
+  if (!el) return;
+  const row = el.closest(".est-calib-row");
+  const hEl = row && row.querySelector("[data-wh]");
+  const amt = Number(el.value);
+  const valid = el.value !== "" && !isNaN(amt) && amt >= 0;
+  const rate = estRowTradeRate(el.dataset && el.dataset.tr ? el : (row || el));
+  if (hEl && valid && rate > 0) {
+    hEl.value = String(+(amt / rate).toFixed(4));
+    hEl.classList.toggle("is-calib", Math.abs(Number(hEl.value) - Number(hEl.dataset.hd)) > 0.001);
+  }
+  el.classList.toggle("is-calib", valid && Math.abs(amt - Number(el.dataset.hd)) > 0.5);
+}
+/* 校准页：直接改工时 → 本行金额同步（不重渲染，避免失焦） */
 function estCalibRowInput(el) {
   if (!el) return;
   const row = el.closest(".est-calib-row");
-  const small = row && row.querySelector("small");
+  const amtEl = row && row.querySelector("[data-amt]");
   const v = Number(el.value);
   const hd = Number(el.dataset.hd);
-  if (small && !isNaN(v) && v >= 0 && el.value !== "") {
+  const valid = el.value !== "" && !isNaN(v) && v >= 0;
+  if (amtEl && valid) {
     const rates = estCollectRates();
     const tk = row.dataset.tr && Estimate.TRADES[row.dataset.tr] ? row.dataset.tr : "pg";
     const rate = Estimate.tradeRate ? Estimate.tradeRate({ tr: tk }, rates) : 36;
-    small.textContent = `≈¥${Math.round(v * rate)}`;
+    const pr = Math.round(v * rate);
+    amtEl.value = String(pr);
+    amtEl.classList.toggle("is-calib", Math.abs(pr - Number(amtEl.dataset.hd)) > 0.5);
   }
-  el.classList.toggle("is-calib", el.value !== "" && !isNaN(v) && v >= 0 && !isNaN(hd) && Math.abs(v - hd) > 0.001);
+  el.classList.toggle("is-calib", valid && !isNaN(hd) && Math.abs(v - hd) > 0.001);
 }
 /* 工种单价改动 → 校准页所有 ≈¥ 同步重算 */
 function estFilterWh(q) {
@@ -43228,6 +43462,217 @@ function estBatchAdd() {
   renderEstimateWorkList(); estRecalc();
   if (ta) ta.value = "";
   toast(`已批量加入 ${ok} 项` + (equip.length ? `；自动关联设备 ${equip.length} 项` : "") + (fail.length ? `；未识别：${fail.slice(0, 3).join("、")}` : ""));
+}
+
+/* ===== 清单导入（2026-12-23）：Excel / 截图 OCR / 粘贴文本 → 可编辑预览 → 复用 estSmartParse =====
+   只读外部内容，不写库不改金额链；识别文本必须经用户核对后点「开始拆分」，
+   拆分沿用现有「累加 / 清除重算」确认，避免静默覆盖清单。 */
+function estImportStatus(msg) {
+  const el = document.getElementById("estImportStatus");
+  if (el) el.textContent = msg;
+}
+function estImportSetText(text, msg) {
+  const ta = document.getElementById("estImportText");
+  if (ta) ta.value = text;
+  estImportStatus(msg || "");
+}
+function estOpenImport() {
+  estShowDrawer("导入清单（Excel / 截图 / 文本）", `
+    <div class="est-import-tip">支持 <b>.xlsx / .csv</b> 清单、<b>施工内容截图/图片</b>（云端识别）或直接粘贴文本。<br/>
+    识别后先在下方<b>核对/修改</b>，再点「开始拆分」；不写库、不自动改金额。</div>
+    <div class="est-import-bar">
+      <input type="file" id="estImportFile" accept=".xlsx,.csv,.txt,.png,.jpg,.jpeg,.webp,image/*" hidden onchange="estImportFilePick(this)"/>
+      <button type="button" class="btn small primary" onclick="document.getElementById('estImportFile').click()">📥 选文件（Excel / 图片）</button>
+      <button type="button" class="btn small outline" onclick="estImportPasteImg()">📷 粘贴截图</button>
+      <button type="button" class="btn small ghost" onclick="estImportSetText('','已清空预览')">清空</button>
+    </div>
+    <div class="est-import-status" id="estImportStatus">也可直接把 Excel 单元格或截图复制后 Ctrl+V 到下面文本框。</div>
+    <textarea id="estImportText" class="input est-import-text" rows="10" placeholder="每行一条施工项：名称 数量单位 规格/材质备注&#10;例：一层护墙板 155平方 1200mm木饰面"></textarea>
+    <div class="est-import-bar">
+      <button type="button" class="btn small primary" onclick="estImportApply()">✨ 开始拆分</button>
+      <span class="est-tip">已有清单时会先问「累加 / 清除重算」，不会悄悄覆盖</span>
+    </div>`);
+  const d = document.getElementById("estDrawer");
+  if (d) {
+    d.addEventListener("paste", (e) => {
+      const items = e.clipboardData && e.clipboardData.items;
+      if (!items) return;
+      for (const it of items) {
+        if (it.type && it.type.indexOf("image/") === 0) {
+          const f = it.getAsFile();
+          if (f) { e.preventDefault(); estImportImage(f); return; }
+        }
+      }
+    });
+  }
+}
+function estImportCellText(v) {
+  if (v == null) return "";
+  if (typeof v === "object") {
+    if (Array.isArray(v.richText)) return v.richText.map((t) => t.text || "").join("").trim();
+    if (v.text != null) return String(v.text).trim();
+    if (v.result != null) return estImportCellText(v.result);
+    if (v.hyperlink != null) return String(v.hyperlink).trim();
+    return "";
+  }
+  return String(v).trim();
+}
+function estImportHeaderCols(map) {
+  const col = { idx: -1, name: -1, spec: -1, unit: -1, qty: -1, price: -1 };
+  Object.keys(map).forEach((k) => {
+    const c = map[k], i = Number(k);
+    if (/^(序号|编号|No\.?)$/i.test(c)) col.idx = i;
+    else if (/名称|项目|施工内容|清单项|品名/.test(c)) col.name = i;
+    else if (/规格|材质|备注|工艺|说明|尺寸|型号|做法/.test(c)) col.spec = i;
+    else if (/^单位$/.test(c)) col.unit = i;
+    else if (/数量|工程量|面积|米数|个数|套数/.test(c)) col.qty = i;
+    else if (/单价|合价|金额|总价|价格/.test(c)) col.price = i;
+  });
+  return col;
+}
+/* 按表头列语义拼行：把「单位=㎡、数量=155」规范成「155平方」，避免内核把裸数字丢掉或把序号当数量 */
+function estImportExcelLines(wb) {
+  const HEAD = /^(序号|编号|名称|项目名称|施工内容|规格|单位|数量|单价|合价|金额|总价|备注|说明|工艺|材料)$/;
+  const out = [];
+  (wb.worksheets || []).forEach((ws) => {
+    let cols = null;
+    ws.eachRow({ includeEmpty: false }, (row) => {
+      const map = {}, cells = [];
+      row.eachCell({ includeEmpty: false }, (cell, colNum) => {
+        const t = estImportCellText(cell.value);
+        if (t) { map[colNum] = t; cells.push(t); }
+      });
+      if (!cells.length) return;
+      if (cells.every((c) => HEAD.test(c))) {
+        cols = estImportHeaderCols(map);
+        return;
+      }
+      if (/^(合计|总计|小计|总价)\b/.test(cells[0])) return;
+      let line;
+      if (cols && (cols.qty >= 0 || cols.unit >= 0)) {
+        const parts = [];
+        Object.keys(map).map(Number).sort((a, b) => a - b).forEach((n) => {
+          if (n === cols.idx || n === cols.price || n === cols.qty || n === cols.unit) return;
+          if (!/^\d+(?:\.\d+)?$/.test(map[n])) parts.push(map[n]); // 跳过无表头的纯数字（多半是价格）
+        });
+        const qty = cols.qty >= 0 ? map[cols.qty] : "";
+        let unit = cols.unit >= 0 ? map[cols.unit] : "";
+        if (qty) { if (/㎡|平方米|平米/.test(unit)) unit = "平方"; parts.push(qty + unit); }
+        line = parts.join(" ").replace(/\s+/g, " ").trim();
+      } else {
+        line = cells.join(" ").replace(/\s+/g, " ").trim();
+      }
+      if (line) out.push(line);
+    });
+  });
+  return out;
+}
+async function estImportExcel(file) {
+  estImportStatus("正在读取 Excel（含图片的大表可能要几秒）…");
+  try {
+    const XLSX = await ensureExcelJS();
+    const wb = new XLSX.Workbook();
+    await wb.xlsx.load(await file.arrayBuffer());
+    const lines = estImportExcelLines(wb);
+    if (!lines.length) { estImportSetText("", "Excel 里没读到文字内容"); return; }
+    estImportSetText(lines.join("\n"), `已读取 ${lines.length} 行（${(wb.worksheets || []).length} 个工作表），核对后点「开始拆分」`);
+  } catch (e) {
+    estImportSetText("", "❌ Excel 读取失败：" + String((e && e.message) || e) + "（.xls 老格式请先另存为 .xlsx）");
+  }
+}
+async function estImportPlainText(file) {
+  try {
+    const buf = await file.arrayBuffer();
+    let txt = "";
+    try { txt = new TextDecoder("utf-8", { fatal: true }).decode(buf); }
+    catch (_) { txt = new TextDecoder("gbk").decode(buf); }
+    estImportSetText(txt.trim(), `已读取文本 ${txt.split(/\r?\n/).filter((x) => x.trim()).length} 行，核对后点「开始拆分」`);
+  } catch (e) {
+    estImportSetText("", "❌ 文本读取失败：" + String((e && e.message) || e));
+  }
+}
+function estImportCompressImage(file, maxSide = 1600, quality = 0.82) {
+  return new Promise((resolve, reject) => {
+    const fr = new FileReader();
+    fr.onerror = () => reject(new Error("图片读取失败"));
+    fr.onload = () => {
+      const img = new Image();
+      img.onerror = () => reject(new Error("图片解码失败"));
+      img.onload = () => {
+        let w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
+        if (!w || !h) { reject(new Error("无效图片")); return; }
+        const sc = Math.min(1, maxSide / Math.max(w, h));
+        w = Math.max(1, Math.round(w * sc)); h = Math.max(1, Math.round(h * sc));
+        const c = document.createElement("canvas"); c.width = w; c.height = h;
+        const ctx = c.getContext("2d");
+        if (ctx) { ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, w, h); ctx.drawImage(img, 0, 0, w, h); }
+        try { resolve(c.toDataURL("image/jpeg", quality)); }
+        catch (_) { reject(new Error("图片压缩失败")); }
+      };
+      img.src = String(fr.result);
+    };
+    fr.readAsDataURL(file);
+  });
+}
+async function estImportImage(file) {
+  estImportStatus("正在识别图片，请稍候（约 10~30 秒）…");
+  try {
+    if (MODE !== "cloud" || !sb) throw new Error("图片识别需要云端登录模式，本地模式请直接粘贴清单文本");
+    const dataUrl = await estImportCompressImage(file);
+    const res = await estAiInvoke({ mode: "ocr", image: dataUrl }, 60000);
+    if (res.error) throw res.error;
+    const txt = String((res.data && (res.data.text || res.data.raw)) || "").trim();
+    if (!txt) throw new Error("未识别出文字，请换更清晰的截图或手工粘贴文本");
+    window._estImportSrc = "ocr";
+    estImportSetText(txt, `已识别图片（${txt.split(/\r?\n/).length} 行），核对无误后点「开始拆分」`);
+  } catch (e) {
+    const msg = String((e && e.message) || e || "识别失败");
+    const hint = /404|not found|FunctionsFetchError|未部署/i.test(msg)
+      ? "云端 OCR 尚未部署，请执行 supabase functions deploy estimate-ai；也可直接粘贴 Excel 文本"
+      : "识别失败，可直接粘贴文本或改传 .xlsx 清单";
+    estImportStatus(`❌ ${msg}。${hint}`);
+  }
+}
+async function estImportPasteImg() {
+  if (!navigator.clipboard || !navigator.clipboard.read) {
+    estImportStatus("当前浏览器不支持主动读剪贴板，请在下方文本框按 Ctrl+V 粘贴截图，或点「选文件」");
+    return;
+  }
+  try {
+    const items = await navigator.clipboard.read();
+    for (const it of items) {
+      const t = (it.types || []).find((x) => x.indexOf("image/") === 0);
+      if (t) {
+        const b = await it.getType(t);
+        estImportImage(new File([b], "clipboard.png", { type: t }));
+        return;
+      }
+    }
+    estImportStatus("剪贴板里没有图片，可直接 Ctrl+V 粘贴文本或点「选文件」");
+  } catch (_) {
+    estImportStatus("读剪贴板被浏览器拒绝，请在下方文本框按 Ctrl+V 粘贴截图，或点「选文件」");
+  }
+}
+function estImportFilePick(input) {
+  const f = input.files && input.files[0];
+  input.value = "";
+  if (!f) return;
+  const nm = (f.name || "").toLowerCase();
+  if (/\.xlsx$/.test(nm)) estImportExcel(f);
+  else if (/\.csv$|\.txt$/.test(nm)) estImportPlainText(f);
+  else if (/\.xls$/.test(nm)) estImportStatus("❌ .xls 老格式暂不支持，请在 Excel 里另存为 .xlsx 后再导入");
+  else if (/^image\//.test(f.type) || /\.(png|jpe?g|webp|gif|bmp)$/.test(nm)) estImportImage(f);
+  else estImportStatus("❌ 不支持的文件类型，请选 .xlsx / .csv / .txt 或图片");
+}
+function estImportApply() {
+  const txt = String(document.getElementById("estImportText")?.value || "").trim();
+  if (!txt) { estImportStatus("预览为空，请先选文件或粘贴内容"); return; }
+  const inp = document.getElementById("estInput");
+  if (inp) inp.value = txt;
+  if (_estUI) _estUI.inputSource = window._estImportSrc || "import";
+  window._estImportSrc = "";
+  estCloseDrawer();
+  estSmartParse();
 }
 
 /* ===== 施工项管理：自定义项增删改排序 + 内置项隐藏/恢复（总经理） ===== */
@@ -43384,6 +43829,7 @@ function estRenderItemManage() {
     const calib = whCfg[it.id] != null && Number(whCfg[it.id]) !== Number(base.h);
     const tr = TRADES[it.tr] || null;
     const price = priceOf(it, cur);
+    const defPrice = priceOf(base, base.h); // 默认金额基准（用于金额校准高亮比对）
     // 材料徽标（2026-12-18）：在施工项列表就能看出这项有没有材料（绑定/同名/自动补），不用逐张翻计价卡
     const cardD = estItemCardData(it, "", estCfg());
     const matN = cardD.mats.length;
@@ -43396,8 +43842,8 @@ function estRenderItemManage() {
     return `<div class="est-item-bi" data-bi-row="${esc(it.id)}">
       <input type="checkbox" data-bi="${esc(it.id)}" ${hidden.has(it.id) ? '' : 'checked'} title="勾选=显示，取消勾选=隐藏"/>
       <span class="est-item-bi-n" title="${esc(tip)}"><b>${esc(it.n)}</b>${tr ? `<i class="est-item-tr" title="工种：${esc(tr.n)} · ${esc(tr.note)}">${esc(tr.n.slice(0, 2))}</i>` : ''}${it.hf ? `<i class="est-item-hf est-item-hfb" title="受高度系数影响：高空时改按高空工单价">高</i>` : '<i class="est-item-hf est-item-hfb" style="display:none" title="受高度系数影响">高</i>'}${calib ? '<i class="est-item-hf est-item-cal" title="工时已校准">校</i>' : ''}${edited ? '<i class="est-item-hf est-item-ovd" title="名称/单位/工种/方式已改，点 ✎ 可改回">改</i>' : ''}${matN ? `<i class="est-item-hf est-item-matb" title="${esc(matTip)}">料${matN > 1 ? matN : ""}</i>` : ''}${it.m ? `<em class="est-item-m">${esc(it.m)}</em>` : ''}</span>
-      <em class="est-item-bi-p" data-price="${esc(it.id)}" title="折合人工 ${price} 元/${esc(it.u)}（${esc(tr ? tr.n : "普工")} ${Estimate && Estimate.tradeRate ? Math.round(Estimate.tradeRate(it, params)) : ""} 元/时 × ${cur} 工时），材料另计">≈¥${price}/${esc(it.u)}</em>
-      <input class="est-item-bi-h${calib ? ' is-calib' : ''}" type="number" min="0" step="0.01" value="${cur}" data-wh="${esc(it.id)}" data-tr="${esc(it.tr || "pg")}" data-hd="${base.h}" data-u="${esc(it.u)}" oninput="estWhInput(this)" title="标准工时/单位（工时×工种单价）。改即校准，改回 ${base.h} 保存则恢复默认"/>
+      <input class="est-item-bi-p${calib ? ' is-calib' : ''}" type="number" min="0" step="0.01" value="${price}" placeholder="金额" data-price="${esc(it.id)}" data-amt="${esc(it.id)}" data-tr="${esc(it.tr || "pg")}" data-hd="${defPrice}" data-u="${esc(it.u)}" oninput="estAmtInput(this)" title="① 填这里：金额（元/${esc(it.u)}，材料另计），自动换算工时 = 金额 ÷ 工种单价（${esc(tr ? tr.n : "普工")} ${Estimate && Estimate.tradeRate ? Math.round(Estimate.tradeRate(it, params)) : ""} 元/时）"/>
+      <input class="est-item-bi-h${calib ? ' is-calib' : ''}" type="number" min="0" step="0.01" value="${cur}" placeholder="工时" data-wh="${esc(it.id)}" data-tr="${esc(it.tr || "pg")}" data-hd="${base.h}" data-u="${esc(it.u)}" oninput="estWhInput(this)" title="② 自动换算出的工时（灰色结果，一般不用填）；也可直接改反推金额，改回默认 ${base.h} 保存则恢复默认"/>
       <button class="est-item-ov-btn${edited ? " is-edited" : ""}" data-ov-btn="${esc(it.id)}" onclick="estItemOvToggle('${esc(it.id)}')" title="直接编辑这一项：名称 / 单位 / 工种 / 施工方式 / 高墙系数">✎</button>
       <div class="est-item-ov" data-ov-panel="${esc(it.id)}" hidden></div>
     </div>`;
@@ -43406,7 +43852,7 @@ function estRenderItemManage() {
   // 避免同一组数重复摆两遍；单价数值不影响本页任何计算（≈¥ 直接读 estCfg().params）。
   estShowDrawer("配置管理 · 施工项", estCfgHubTabs("items") + `
     <div class="est-item-manage">
-    <div class="est-cfg-tip est-item-tip" title="人工费 = 标准工时 × 工种单价。工种（普工/安装技工/焊工/电工/高空工/架子工/设计）决定单价，标「高」的项在高空时改按高空工单价，另可叠加墙面系数。≈¥＝折合人工（材料另计）。右侧「工时」框里的数就是本项校准值，直接改＝校准。">计价口径：<b>工时 × 工种单价</b> ＋ 高度/墙面系数；工种单价在「参数与单价」页签改。</div>
+    <div class="est-cfg-tip est-item-tip" title="人工费 = 标准工时 × 工种单价。工种（普工/安装技工/焊工/电工/高空工/架子工/设计）决定单价，标「高」的项在高空时改按高空工单价，另可叠加墙面系数。只需在蓝色「金额」框填单价金额，灰色「→工时」自动算好；材料另计。">👉 <b>只填蓝色「金额」列</b>（元/单位，材料另计），右边灰色「工时」<b>自动换算</b>（金额 ÷ 工种单价），不用手填；需要反推时也可直接改工时。工种单价在「参数与单价」页签改。</div>
     ${draft.length ? `
     <div class="est-item-head"><b>自定义施工项（${draft.length}）</b><button class="btn small outline" onclick="estItemNew()">＋ 新增项</button></div>
     <div class="est-item-cols"><span>名称</span><span>单位</span><span>工时</span><span>工种</span><span>高</span><span>墙</span><span></span><span></span><span></span></div>
@@ -43415,7 +43861,7 @@ function estRenderItemManage() {
     <div class="est-item-head"><b>自定义施工项（0）</b><span class="est-item-muted">还没有，点右侧「＋ 新增项」建</span><button class="btn small outline" onclick="estItemNew()">＋ 新增项</button></div>`}
     <div class="est-item-pools-hint">两个池：上方＝自建（云端共享）；下方＝预置（只能改名/隐藏/校准，<b>不能新增</b>）。清单手加的项点「存」入上方池。</div>
     <div class="est-item-head est-item-head2" title="✎＝编辑（改名/工种/方式）；工时框直接改＝校准，改回默认即恢复"><b>内置定额项（可直接编辑）</b><span class="est-item-muted">${hidden.size || ovCount ? `已隐藏 ${hidden.size} 项${ovCount ? ` · 改过 ${ovCount} 项` : ""}` : ""}</span></div>
-    <div class="est-item-cols est-item-cols-bi"><span>显示</span><span>名称 / 工种 / 施工方式</span><span>折合人工</span><span>工时</span><span></span></div>
+    <div class="est-item-cols est-item-cols-bi"><span>显示</span><span>名称 / 工种 / 施工方式</span><span>金额(元)</span><span>→ 工时</span><span></span></div>
     <input class="input" id="estItemBiSearch" placeholder="搜索内置项（名称 / 工种 / 施工方式）…" value="${esc(_estItemBuiltinQ)}" oninput="estItemBuiltinFilter(this.value)" style="margin-bottom:6px"/>
     <div id="estItemBuiltinList" class="est-item-bi-list">${builtinRows || '<div class="est-empty est-empty-compact">没有匹配的内置项</div>'}</div>
     <div class="est-item-io" title="「导出」只含自定义项与隐藏标记；内置项改动存 itemOverrides，随「📤 备份全部」一起备份。">
@@ -43451,7 +43897,13 @@ function estCollectRates() {
   });
   return p;
 }
-/* 整表 ≈¥ 重算（改工时/改工种/换单价后调用；不落库，保存时以输入框为准） */
+/* 取当前生效工种单价（供金额↔工时双向换算） */
+function estRowTradeRate(el) {
+  const p = estCollectRates();
+  const tk = (el && el.dataset && el.dataset.tr) || "pg";
+  return (Estimate && Estimate.tradeRate) ? Estimate.tradeRate({ tr: tk }, p) : 36;
+}
+/* 整表金额重算（改工时/改工种/换单价后调用；不落库，保存时以工时输入框为准） */
 function estItemRefreshAllPrices() {
   if (!document.querySelector("#estDrawer .est-item-bi")) return; // 不在施工项页就别碰草稿
   const p = estCollectRates();
@@ -43459,16 +43911,16 @@ function estItemRefreshAllPrices() {
   const rateOf = (tk) => (Estimate && Estimate.tradeRate) ? Estimate.tradeRate({ tr: TRADES[tk] ? tk : "pg" }, p) : 36;
   document.querySelectorAll("#estDrawer .est-item-bi").forEach((row) => {
     const hEl = row.querySelector("[data-wh]");
-    const priceEl = row.querySelector("[data-price]");
-    if (!hEl || !priceEl) return;
+    const amtEl = row.querySelector("[data-amt]");
+    if (!hEl || !amtEl) return;
     const v = Number(hEl.value);
     if (isNaN(v) || v < 0) return;
     const tk = TRADES[hEl.dataset.tr] ? hEl.dataset.tr : "pg";
     const rate = rateOf(tk);
     const pr = Math.round(v * rate);
     const tn = TRADES[tk] ? TRADES[tk].n : "普工";
-    priceEl.textContent = `≈¥${pr}/${hEl.dataset.u || ""}`;
-    priceEl.title = `折合人工 ${pr} 元/${hEl.dataset.u || ""}（${tn} ${Math.round(rate)} 元/时 × ${v} 工时），材料另计`;
+    if (!document.activeElement || document.activeElement !== amtEl) amtEl.value = String(pr); // 正在输金额时不覆盖
+    amtEl.title = `输入金额自动换算工时：${pr} 元/${hEl.dataset.u || ""}（${tn} ${Math.round(rate)} 元/时 × ${v} 工时），材料另计`;
   });
   estItemDraft().forEach((it, i) => {
     const el = document.querySelector(`#estDrawer [data-cprice="${i}"]`);
@@ -43484,14 +43936,35 @@ function estItemRefreshPrice(i) {
   if (!el) return;
   estItemRefreshAllPrices();
 }
-/* 内置定额项改工时：同行的「≈¥折合人工」立刻跟着变，并即时标记为已校准。
-   保存时仍以输入框最新值为准（estSaveItems 读 data-wh），这里只做显示同步，不落库。 */
+/* 内置定额项输入金额（元/单位）→ 自动换算工时 = 金额 ÷ 工种单价，同步工时框与校准高亮。
+   保存时仍以工时输入框最新值为准（estSaveItems 读 data-wh），这里只做显示同步，不落库。 */
+function estAmtInput(el) {
+  if (!el) return;
+  const row = el.closest(".est-item-bi");
+  const hEl = row && row.querySelector("[data-wh]");
+  const rate = estRowTradeRate(el);
+  const amt = Number(el.value);
+  const valid = el.value !== "" && !isNaN(amt) && amt >= 0 && rate > 0;
+  if (hEl && valid) {
+    hEl.value = String(+(amt / rate).toFixed(4));
+    hEl.classList.toggle("is-calib", Math.abs(Number(hEl.value) - Number(hEl.dataset.hd)) > 0.001);
+  }
+  el.classList.toggle("is-calib", valid && Math.abs(amt - Number(el.dataset.hd)) > 0.5);
+}
+/* 内置定额项直接改工时 → 同行金额输入同步，并标记为已校准 */
 function estWhInput(el) {
   if (!el) return;
-  estItemRefreshAllPrices();
+  const row = el.closest(".est-item-bi");
+  const amtEl = row && row.querySelector("[data-amt]");
+  const rate = estRowTradeRate(el);
   const v = Number(el.value);
-  const hd = Number(el.dataset.hd);
-  el.classList.toggle("is-calib", el.value !== "" && !isNaN(v) && v >= 0 && !isNaN(hd) && Math.abs(v - hd) > 0.001);
+  const valid = el.value !== "" && !isNaN(v) && v >= 0;
+  if (amtEl && valid) {
+    const pr = Math.round(v * rate);
+    amtEl.value = String(pr);
+    amtEl.classList.toggle("is-calib", Math.abs(pr - Number(amtEl.dataset.hd)) > 0.5);
+  }
+  el.classList.toggle("is-calib", valid && !isNaN(Number(el.dataset.hd)) && Math.abs(v - Number(el.dataset.hd)) > 0.001);
 }
 function estItemNew() {
   estItemDraft().push({ id: "uc_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 6), n: "", u: "项", h: 1, hf: false, wf: false, tr: "az" });
@@ -44023,7 +44496,7 @@ function estOpenPriceBook(keepScroll) {
       ${canEdit ? `<label class="btn small outline est-import-label" title="导入价格表 CSV（门店/施工项/起量/单价/计价方式），覆盖或按门店+施工项合并">📥 导入价格表<input type="file" accept=".csv,text/csv" onchange="estImportPriceTable(this)" hidden/></label>` : ""}
       <span class="est-pb-pv">${esc(estPvLabel())}</span>
     </div>
-    <div class="est-cfg-tip">门店在这里查「这项活付给工程部多少钱」：<b>协议价</b>是双方约定的结算单价，支持<b>阶梯价</b>——按数量分档（如 1 个一档、2–5 个一档、6 个起一档），不同量级执行不同单价；测算时优先按它计价，没设协议价的施工项按「工时 × 工种单价」计价。<br>阶梯规则：按本行数量落在哪一档，<b>全量按档</b>（默认）或<b>分段累进</b>（逐段累加）。三处价格分工：<b>人工</b>＝施工项工时 × 工种单价（施工项·工时 / 参数与单价）；<b>材料</b>＝单价库（材料/设备/机械/费率价目，可绑定到施工项或按同名/自动补带出）；<b>结算价</b>＝本页协议价。综合单价 = 人工 + 材料，仅供对照。${canEdit ? "有管理权限者可设置/编辑阶梯价（按门店或全部门店）、绑定材料、导出/导入价格表。" : "价格表可由有管理权限者导出，在 Excel/WPS 里改好再导入。"}</div>
+    <div class="est-cfg-tip">门店在这里查「这项活付给工程部多少钱」：<b>协议价</b>是双方约定的结算单价，支持<b>阶梯价</b>——按数量分档（如 1 个一档、2–5 个一档、6 个起一档），不同量级执行不同单价；测算时优先按它计价，没设协议价的施工项按「工时 × 工种单价」计价。<br>阶梯规则：按本行数量落在哪一档，<b>全量按档</b>（默认）或<b>分段累进</b>（逐段累加）。三处价格分工：<b>人工</b>＝施工项工时 × 工种单价（施工项·金额 / 参数与单价）；<b>材料</b>＝单价库（材料/设备/机械/费率价目，可绑定到施工项或按同名/自动补带出）；<b>结算价</b>＝本页协议价。综合单价 = 人工 + 材料，仅供对照。${canEdit ? "有管理权限者可设置/编辑阶梯价（按门店或全部门店）、绑定材料、导出/导入价格表。" : "价格表可由有管理权限者导出，在 Excel/WPS 里改好再导入。"}</div>
     <div id="estPbList">${body}</div>`);
   const nb = document.querySelector("#estDrawer .est-drawer-body");
   if (nb && keepTop) nb.scrollTop = keepTop;
@@ -44108,6 +44581,90 @@ function estExportPriceTable() {
   });
   estDownloadCsv("GG计价库-协议价表-" + new Date().toISOString().slice(0, 10) + ".csv", header, rows);
   toast(`已导出 ${scopes.length} 个价格范围 / ${items.length} 个施工项，Excel/WPS 编辑后可导入`);
+}
+/* 改价对照表（2026-12-23）：只导出「矫正/改过的价格」——当前生效配置 vs 内置默认逐项比对，
+   并补入价格版本历史里有明确原价的协议价改动；列 原价→现价→差额，Excel/WPS 可直接排版打印。
+   与「导出价格表/导出单价库」的区别：那两份是全量价目（可导回），这份只列改动项，用于核对与对外说明。 */
+function estExportPriceDiff() {
+  if (!estCanManage()) { toast("无测算管理权限，无法导出改价对照表"); return; }
+  const rows = [];
+  const push = (kind, cat, name, unit, from, to, note, noCalc) => {
+    const x = Number(from), y = Number(to);
+    const canNum = !noCalc && from !== "" && from != null && to !== "" && to != null && isFinite(x) && isFinite(y);
+    rows.push([
+      kind, cat, name, unit,
+      from == null ? "" : String(from), to == null ? "" : String(to),
+      canNum ? Math.round((y - x) * 100) / 100 : "",
+      canNum && x !== 0 ? (((y - x) / Math.abs(x)) * 100).toFixed(1) + "%" : "",
+      note || "",
+    ]);
+  };
+  // 1. 单价库：当前 vs 内核默认（按 id 优先、分类+名称兜底，兼容导入 CSV 后 id 变化）
+  const toObj = (groups) => (groups || []).map((g) => ({
+    cat: g.cat || "未分类",
+    rows: (g.rows || []).map((r) => ({ id: String(r.id || ""), n: String(r.n || ""), p: Number(r.p) || 0, u: String(r.u || "") })),
+  }));
+  const defRaw = ((window.Estimate && Estimate.CATALOG) || []).map((g) => ({
+    cat: g.cat, desc: g.desc,
+    rows: (g.rows || []).map((r) => ({ id: r[0], n: r[1], p: Number(r[2]) || 0, u: r[3] || "", note: r[4] || "" })),
+  }));
+  const cur = toObj(estCatalog()), def = toObj(defRaw);
+  const idx = (groups) => {
+    const byId = new Map(), byKey = new Map();
+    groups.forEach((g) => (g.rows || []).forEach((r) => {
+      if (r.id) byId.set(r.id, r);
+      byKey.set(g.cat + "|" + r.n, r);
+    }));
+    return { byId, byKey };
+  };
+  const ci = idx(cur), di = idx(def);
+  const normU = (u) => String(u || "").replace(/^元\//, "").trim(); // 内核默认写「元/㎡」、编辑态写「㎡」，同口径
+  const match = (r, cat, other) => (r.id && other.byId.get(r.id)) || other.byKey.get(cat + "|" + r.n) || null;
+  cur.forEach((g) => (g.rows || []).forEach((r) => {
+    const d = match(r, g.cat, di);
+    if (!d) { push("单价库·新增", g.cat, r.n, r.u, "", r.p, "用户新增价目"); return; }
+    const uChanged = normU(r.u) !== normU(d.u);
+    const notes = [];
+    if (Number(r.p) !== Number(d.p)) notes.push("改价");
+    if (uChanged) notes.push(`单位 ${d.u || "—"}→${r.u || "—"}`);
+    if (r.n !== d.n) notes.push(`原名 ${d.n}`);
+    if (notes.length) push("单价库", g.cat, r.n, r.u, d.p, r.p, notes.join("；"), uChanged);
+  }));
+  def.forEach((g) => (g.rows || []).forEach((r) => {
+    if (!match(r, g.cat, ci)) push("单价库·删除", g.cat, r.n, r.u, r.p, "", "已删除");
+  }));
+  // 2. 工种单价/测算参数：当前 vs 内置默认
+  const c = estCfg();
+  const dp = ((window.Estimate && Estimate.defaultConfig) ? Estimate.defaultConfig() : {}).params || {};
+  const labels = (window.Estimate && Estimate.WORK_PARAM_LABELS) || [];
+  [...new Set([...Object.keys(c.params || {}), ...Object.keys(dp)])].forEach((k) => {
+    const a = dp[k], b = (c.params || {})[k];
+    if (JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b)) return;
+    const lab = (labels.find((x) => x[0] === k) || [])[1] || k;
+    push("工种单价/参数", "参数与单价", lab, "", a == null ? "" : a, b == null ? "" : b, k);
+  });
+  // 3. 协议价：从价格版本历史取有明确原价的改动（按 path 聚合最早 from / 最新 to）
+  const itemName = (id) => ((window.Estimate && Estimate.WORK_ITEMS || []).find((x) => x.id === id) || {}).n || id;
+  const agMap = new Map();
+  (Array.isArray(c.pvLog) ? c.pvLog : []).forEach((entry) => (entry.changes || []).forEach((ch) => {
+    const m = String(ch.path || "").match(/^agreement\.([^.]+)\.(.+)$/);
+    if (!m) return;
+    const key = m[1] + "|" + m[2];
+    const e = agMap.get(key) || { from: ch.from, to: ch.to, scope: m[1], itemId: m[2], count: 0 };
+    if (e.count === 0) e.from = ch.from;
+    e.to = ch.to; e.count++;
+    agMap.set(key, e);
+  }));
+  agMap.forEach((e) => {
+    const fromTxt = estAgreementText(e.from), toTxt = estAgreementText(e.to);
+    if (fromTxt === toTxt) return;
+    const scopeName = e.scope === "*" ? "全部门店" : ((getStore(e.scope) || {}).name || e.scope);
+    push("协议价", scopeName, itemName(e.itemId), "", fromTxt, toTxt, `改价${e.count}次`);
+  });
+  if (!rows.length) { toast("当前价格与内置默认一致，没有改过的价格项"); return; }
+  estDownloadCsv("GG改价对照表-" + new Date().toISOString().slice(0, 10) + ".csv",
+    ["类别", "分类/门店", "项目", "单位", "原价", "现价", "差额", "差额%", "说明"], rows);
+  toast(`已导出 ${rows.length} 项改价对照（原价→现价→差额），Excel/WPS 可直接排版`);
 }
 /* 价格表导入：CSV（本系统导出的格式即可）；按 门店+施工项 归组，多行起量=多档；
    门店ID 为空/全部门店 → "*"；施工项按 ID 或名称匹配；单价/起量都空的行（未设置）忽略 */
@@ -44400,10 +44957,10 @@ function estOpenPriceLib() {
     : `<div class="est-pick-admin"><span>参考价 · 只读</span><button class="btn small outline" onclick="estOpenPriceBook()" title="按施工项查折合人工、综合单价与各门店协议价">计价库 · 按门店查价</button></div>`;
   const tip = isAdmin
     ? `<div class="est-cfg-tip">黄色底为编辑区；空名称行保存时自动忽略；改动保存后全员生效。<br>
-       <b>单价库是什么：</b>材料 / 设备 / 机械 / 费率价目（不只材料）。人工价在「施工项·工时」按「工时 × 工种单价」算；门店结算价在「计价库」按协议价（阶梯）算。<br>
+       <b>单价库是什么：</b>材料 / 设备 / 机械 / 费率价目（不只材料）。人工价在「施工项·金额」按「工时 × 工种单价」算；门店结算价在「计价库」按协议价（阶梯）算。<br>
        <b>参与测算的：</b>① 类型标「测算参数」的（运输元/公里、吊篮/吊车/挖机台班、辅材费率等）直接进测算；② 类型标「门头配方」的按精确同名进门头配方材料费；③ 类型标「墙面自动补」的识别到墙面基层项时按面积自动补料；④ 方案库按面积/周长计价的项按名称取本表单价；⑤ 手动添加的材料项/施工项绑定材料按本表价带出。<br>
        <b>参考价：</b>①②类整门成品参考价（铝塑板门头 650/㎡ 等）不直接进测算；可在「计价库」施工项卡片上绑定材料后计入综合单价（可绑多条 + 用量）。</div>`
-    : `<div class="est-cfg-tip">单价库 = <b>材料 / 设备 / 机械 / 费率</b>价目（不只是材料）：标「测算参数」的直接进测算，标「门头配方 / 墙面自动补」的按规则带出材料，标「参考价」的可绑定到施工项计入综合单价。人工在「施工项·工时」，门店结算价在「计价库」。</div>`;
+    : `<div class="est-cfg-tip">单价库 = <b>材料 / 设备 / 机械 / 费率</b>价目（不只是材料）：标「测算参数」的直接进测算，标「门头配方 / 墙面自动补」的按规则带出材料，标「参考价」的可绑定到施工项计入综合单价。人工在「施工项·金额」，门店结算价在「计价库」。</div>`;
   estShowDrawer("配置管理 · 完整单价库", (estCanManage() ? estCfgHubTabs("catalog") : "") + manageBar + searchBar + tip
     + (isAdmin ? estCatNameDatalistHtml() : "") + body + (isAdmin
     ? `<button type="button" class="btn small outline est-cat-addrow" onclick="estCatAdd()" style="margin-top:12px;">＋ 添加分类</button>`
@@ -45252,8 +45809,89 @@ function estCfgDelegatedTouch(e) {
   if (t.closest("[data-est-param],[data-est-door],[data-ex-def],[data-ex-use],#estDoorExBox")) estCfgTouch();
 }
 
-/* 通用右侧抽屉（覆盖在测算弹窗内） */
-function estShowDrawer(title, html) {
+/* 桌面端抽屉：独立浮动窗口，标题栏可拖动、右下角可拖拽调大小（手机端仍贴底全宽）。
+   几何存 localStorage，下次打开沿用；双击标题栏恢复默认位置。 */
+let _estDrawerCleanup = null;
+function estInitDrawerControls(d, shell) {
+  const KEY = "estimate_drawer_geom";
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(KEY) || "null"); } catch (_) {}
+  const defGeom = () => {
+    const vw = window.innerWidth, vh = window.innerHeight;
+    const sr = shell ? shell.getBoundingClientRect() : { left: 40, top: 24, right: 660, height: Math.round(vh * 0.9) };
+    const w = Math.min(620, vw - 24);
+    const h = Math.min(Math.round(sr.height || vh * 0.9), vh - 24);
+    const left = sr.right + 12 + w <= vw - 8 ? sr.right + 12 : Math.max(8, vw - w - 24);
+    return { w, h, left, top: Math.max(8, Math.min(sr.top || 24, vh - h - 8)) };
+  };
+  const clamp = (x) => {
+    const vw = window.innerWidth, vh = window.innerHeight;
+    const w = Math.max(360, Math.min(Number(x.w) || 600, vw - 16));
+    const h = Math.max(300, Math.min(Number(x.h) || 600, vh - 16));
+    return { w, h,
+      left: Math.max(8, Math.min(Number(x.left) || 8, vw - w - 8)),
+      top: Math.max(8, Math.min(Number(x.top) || 8, vh - h - 8)) };
+  };
+  let g = clamp(saved && saved.w ? saved : defGeom());
+  const apply = () => {
+    d.classList.add("est-drawer-floating");
+    d.style.left = g.left + "px"; d.style.top = g.top + "px";
+    d.style.width = g.w + "px"; d.style.height = g.h + "px";
+    d.style.right = "auto"; d.style.bottom = "auto";
+  };
+  const save = () => { try { localStorage.setItem(KEY, JSON.stringify(g)); } catch (_) {} };
+  apply();
+  const handle = document.createElement("div");
+  handle.className = "est-win-handle est-drawer-handle";
+  handle.title = "拖动调整抽屉大小（双击标题栏恢复默认）";
+  d.appendChild(handle);
+  let drag = null, resizing = null;
+  const onDown = (e) => {
+    if (e.button !== 0) return;
+    if (!e.target.closest(".est-drawer-head") || e.target.closest("button")) return;
+    e.stopPropagation(); e.preventDefault(); // 别让主测算窗口跟着一起拖
+    drag = { x: e.clientX, y: e.clientY, left: g.left, top: g.top };
+  };
+  const onResizeDown = (e) => {
+    if (e.button !== 0) return;
+    e.stopPropagation(); e.preventDefault();
+    const r = d.getBoundingClientRect();
+    resizing = { x: e.clientX, y: e.clientY, w: r.width, h: r.height };
+  };
+  const onMove = (e) => {
+    if (drag) { g = clamp({ ...g, left: drag.left + e.clientX - drag.x, top: drag.top + e.clientY - drag.y }); apply(); }
+  };
+  const onResizeMove = (e) => {
+    if (resizing) { g = clamp({ ...g, w: resizing.w + e.clientX - resizing.x, h: resizing.h + e.clientY - resizing.y }); apply(); }
+  };
+  const onUp = () => { if (drag) { drag = null; save(); } if (resizing) { resizing = null; save(); } };
+  const onDbl = (e) => {
+    if (!e.target.closest(".est-drawer-head") || e.target.closest("button")) return;
+    e.stopPropagation();
+    g = clamp(defGeom()); apply(); save();
+  };
+  const onWinResize = () => { g = clamp(g); apply(); };
+  d.addEventListener("pointerdown", onDown);
+  d.addEventListener("dblclick", onDbl);
+  handle.addEventListener("pointerdown", onResizeDown);
+  window.addEventListener("pointermove", onMove);
+  window.addEventListener("pointermove", onResizeMove);
+  window.addEventListener("pointerup", onUp);
+  window.addEventListener("resize", onWinResize);
+  _estDrawerCleanup = () => {
+    d.removeEventListener("pointerdown", onDown);
+    d.removeEventListener("dblclick", onDbl);
+    handle.removeEventListener("pointerdown", onResizeDown);
+    window.removeEventListener("pointermove", onMove);
+    window.removeEventListener("pointermove", onResizeMove);
+    window.removeEventListener("pointerup", onUp);
+    window.removeEventListener("resize", onWinResize);
+  };
+}
+
+/* 通用抽屉（桌面端独立浮动窗口，手机端贴底全宽） */
+function estShowDrawer(title, html, headExtra) {
+  if (typeof _estDrawerCleanup === "function") { _estDrawerCleanup(); _estDrawerCleanup = null; }
   let d = document.getElementById("estDrawer");
   if (d) d.remove();
   d = document.createElement("div");
@@ -45262,12 +45900,15 @@ function estShowDrawer(title, html) {
   // 配置中枢五页签：备份/恢复按钮提到标题栏（2026-11-24）。用 html 里是否含页签栏判断，
   // 非管理员的只读单价库页无页签栏 → 不注入，权限自动对齐。
   const headBackup = (typeof html === "string" && html.includes("est-hub-tabs") && typeof estHubBackupHtml === "function") ? estHubBackupHtml() : "";
-  d.innerHTML = `<div class="est-drawer-head"><h4>${esc(title)}</h4>${headBackup}<span class="est-dirty-badge" id="estCfgDirtyBadge" style="display:${_estCfgDirty ? "" : "none"}">● 未保存</span><button class="modal-close" onclick="estCloseDrawer()">×</button></div><div class="est-drawer-body">${html}</div>`;
+  d.innerHTML = `<div class="est-drawer-head"><h4>${esc(title)}</h4>${headBackup}${headExtra || ""}<span class="est-dirty-badge" id="estCfgDirtyBadge" style="display:${_estCfgDirty ? "" : "none"}">● 未保存</span><button class="modal-close" onclick="estCloseDrawer()">×</button></div><div class="est-drawer-body">${html}</div>`;
   d.addEventListener("input", estCfgDelegatedTouch);
   d.addEventListener("change", estCfgDelegatedTouch);
   const shell = document.querySelector("#estimateModal .est-shell");
-  if (shell) {
-    // 抽屉需要完整高度：空态收高时临时撑回记忆高度，关闭抽屉后再收回去
+  if (window.innerWidth > 768) {
+    document.body.appendChild(d);
+    estInitDrawerControls(d, shell);
+  } else if (shell) {
+    // 手机端贴底全宽，抽屉需要完整高度：空态收高时临时撑回记忆高度，关闭抽屉后再收回去
     if (shell._estFullH) shell.style.height = shell._estFullH + "px";
     shell.appendChild(d);
   }
@@ -45278,6 +45919,7 @@ function estCloseDrawer(force) {
     // 参数页改的是「待保存」状态：调价/勾选只存在草稿里，关掉就没了
     if (!confirm("参数/工艺有改动还没点「保存参数」，关闭后会丢掉这些改动。\n\n仍要关闭吗？")) return false;
   }
+  if (typeof _estDrawerCleanup === "function") { _estDrawerCleanup(); _estDrawerCleanup = null; }
   if (d) d.remove();
   estCfgDirtyClear();
   estSyncShellHeight(true); // 关抽屉后若清单为空，窗口重新按内容收高
@@ -45295,6 +45937,7 @@ let _estCfgHubTab = "items";
 function estHubBackupHtml() {
   return `<span class="est-hub-backup">
     <button class="btn small outline" onclick="estOpenPvHistory()" title="查看每次调价的版本号、改动人和改动内容，可回滚取值">🏷 价格版本 v${Number(estCfg().pv) || 0}</button>
+    <button class="btn small outline" onclick="estExportPriceDiff()" title="只导出矫正/改过的价格行（原价→现价→差额），Excel/WPS 可直接排版打印">📊 改价对照表</button>
     <button class="btn small outline" onclick="estExportAll()" title="一个文件备份施工项+方案模板+单价库+参数工时，换设备/迁移/误操作兜底">📤 备份全部</button>
     <label class="btn small outline est-import-label" title="恢复备份文件（覆盖当前全部测算配置）">📥 恢复<input type="file" accept=".json,application/json" onchange="estImportAll(this)" hidden/></label>
   </span>`;
@@ -45302,7 +45945,7 @@ function estHubBackupHtml() {
 function estCfgHubTabs(active) {
   const tab = (k, label) => `<button class="est-scene-tab${active === k ? " active" : ""}" onclick="estOpenCfgHub('${k}')">${label}</button>`;
   return `<div class="est-scene-tabs est-hub-tabs">
-    ${tab("book", "计价库")}${tab("params", "参数与单价")}${tab("items", "施工项·工时")}${tab("combo", "方案模板")}${tab("catalog", "单价库")}${tab("syn", "同义词")}
+    ${tab("book", "计价库")}${tab("params", "参数与单价")}${tab("items", "施工项·金额")}${tab("combo", "方案模板")}${tab("catalog", "单价库")}${tab("syn", "同义词")}
   </div>`;
 }
 function estOpenCfgHub(tab) {
@@ -45629,7 +46272,7 @@ function estOpenConfig() {
     </select><em>影响异形降效</em></label>
     <div id="estDoorExBox"></div>
     <h5>定额校准</h5>
-    <div class="est-cfg-tip">已校准 ${whCount} 项。逐项改工时：去「施工项·工时」页签看右侧「工时」框（直接改即校准，改回默认值即恢复）；工种单价就在本页上方改。下方「反推校准」可用真实完工数据生成定额。</div>
+    <div class="est-cfg-tip">已校准 ${whCount} 项。逐项改工时：去「施工项·金额」页签看右侧「工时」框（直接改即校准，改回默认值即恢复）；工种单价就在本页上方改。下方「反推校准」可用真实完工数据生成定额。</div>
     <details class="est-calib"><summary>反推校准 · 用真实完工数据生成定额</summary>
       <div class="est-calib-grid">
         <label>施工项<select class="input" id="estCalibItem">${(Estimate.WORK_ITEMS || []).map((it) => `<option value="${esc(it.id)}">${esc(it.n)}（${esc(it.u)}）</option>`).join("")}</select></label>
