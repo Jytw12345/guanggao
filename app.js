@@ -35786,9 +35786,9 @@ if ("serviceWorker" in navigator && window.location.protocol !== "file:") {
   }, true);
 
   // 当前前端版本号，由 release.js 按源文件内容自动计算并与 sw.js 的 VERSION 保持同步。
-  const APP_VERSION = "v928d2a1f";
+  const APP_VERSION = "va52acbdf";
   // 展示用发布序号（每次内容变化 +1）；只给界面看，缓存/更新判断仍用上面的内容指纹。
-  const BUILD_NO = 195;
+  const BUILD_NO = 196;
   // 暴露给全局（「我的」页版本块 / 关于弹窗 / 版本状态查询使用）
   window.__APP_VERSION__ = APP_VERSION;
   window.__BUILD_NO__ = BUILD_NO;
@@ -39445,9 +39445,16 @@ function estOpenHistory() {
   estRenderHistList();
 }
 
-/* 协议价门店下拉：空 = 只用全部门店默认协议价 */
+/* 协议价门店下拉：空 = 只用全部门店默认协议价。
+   门店用户（店长/店员）只有本门店一个选项，不能切到别家门店看或试算协议价；
+   工程部/总经理无归属门店，才可在全部门店与全部门店默认之间切换。 */
 function estStoreOptionsHtml(selected) {
   const stores = (cache.stores || []).filter((s) => s && s.id);
+  const mine = (typeof myStore === "function") ? myStore() : "";
+  if (mine && mine !== ENGINEERING_STORE_ID) {
+    const s = stores.find((x) => x.id === mine);
+    return `<option value="${esc(mine)}" selected>${esc(s ? s.name : "本门店")}</option>`;
+  }
   return `<option value=""${!selected ? " selected" : ""}>全部门店默认</option>` + stores.map((s) => `<option value="${esc(s.id)}"${s.id === selected ? " selected" : ""}>${esc(s.name)}</option>`).join("");
 }
 /* 切换协议价门店：只影响协议价取值，重算本单 */
@@ -44430,7 +44437,9 @@ async function estTierSave(itemId) {
 }
 function estOpenPriceBook(keepScroll) {
   if (!window.Estimate) return;
-  if (_estBookStore && !(cache.stores || []).some((s) => s.id === _estBookStore)) _estBookStore = "";
+  const _bookMine = (typeof myStore === "function") ? myStore() : "";
+  if (_bookMine && _bookMine !== ENGINEERING_STORE_ID) _estBookStore = _bookMine; // 门店用户锁定本门店协议价
+  else if (_estBookStore && !(cache.stores || []).some((s) => s.id === _estBookStore)) _estBookStore = "";
   const canEdit = estCanManage();
   const c = estCfg();
   const TRADES = Estimate.TRADES || {};

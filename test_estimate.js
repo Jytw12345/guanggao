@@ -7641,6 +7641,19 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
         return ctx._f({ status: 401, message: 'INVALID_JWT' }) === true
           && ctx._f({ status: 500, message: 'LLM_FAILED' }) === false;
       })());
+    // 门店店长不能自选/切换协议价门店（v194 隐藏入口 + 本版选项层硬锁）
+    const storeFn = slice('function estStoreOptionsHtml(selected) {', '/* 切换协议价门店');
+    const sc = { cache: { stores: [{ id: 's1', name: '一店' }, { id: 's2', name: '二店' }] },
+      ENGINEERING_STORE_ID: 'eng', esc: (s) => String(s), myStore: () => 's1', window: {} };
+    require('vm').createContext(sc);
+    require('vm').runInContext(storeFn + '\nthis._f = estStoreOptionsHtml;', sc);
+    const storeOpts = sc._f('s1');
+    sc.myStore = () => '';
+    const engOpts = sc._f('');
+    ck('EC', '门店用户协议价下拉只有本门店一个选项，工程部/总经理才可选全部门店',
+      (storeOpts.match(/<option /g) || []).length === 1 && storeOpts.includes('value="s1"')
+      && (engOpts.match(/<option /g) || []).length === 3 && engOpts.includes('全部门店默认')
+      && appSrc.includes('if (_bookMine && _bookMine !== ENGINEERING_STORE_ID) _estBookStore = _bookMine;'));
   }
 
   console.log(`\n=== 汇总：${PASS} 通过 / ${FAIL} 失败 ===`);
