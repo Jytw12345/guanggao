@@ -7668,6 +7668,28 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       && appSrc.includes('const at = estLogTime(r.created_at);')
       && appSrc.includes('lines.push([estLogTime(r.created_at, true),')
       && !appSrc.includes('String(r.created_at || "").replace("T", " ").slice(0, 16)'));
+    // 2026-12-24 全员测算输入真实流水：不规范口语门头拆解分叉（P0-1/P0-2 + P1 词库）
+    const A = '门头 442cm×140cm 镀锌方管龙骨 + 彩钢长城板底板 0.4mm 厚 10.84㎡ 折边收口 20.7m 大发光字 3个 75cm一个字 小发光字 16个 19cm 一个 标志 62cm 一个 正面底下 长条灯箱 25cm×442cm 铝合金扣板 15个 四面灯箱';
+    const B = '门头宽度442cm，高度140cm 镀锌方管龙骨 + 彩钢长城板底板（0.4mm厚）展开 10.84㎡，彩钢长城板折边收口20.7m,大发光字3个，75cm一个字，小发光字16个19cm一个，标志62cm一个，正面底下有一个长条灯箱高度25cm，长度442cm,正面门头左侧有15个PVC雕刻字，四周还有灯箱，还得拆除原门头';
+    const C = B.replace('，还得拆除原门头', '');
+    const D = '门头 6米×2米，镀锌方管龙骨，铝塑板底板，大发光字3个70cm，LED灯条，四周灯箱';
+    const q = (d, id) => { const h = (d.hits || []).find(x => x.id === id); return h ? h.q : 0; };
+    const dA = E.tryDoorRecipe(A, {}), dB = E.tryDoorRecipe(B, {}), dC = E.tryDoorRecipe(C, {}), dD = E.tryDoorRecipe(D, {});
+    ck('EC', 'parseSize 面积优先于两位小数尺寸分支，「10.84㎡」不再误算成 10×84cm=0.084㎡',
+      Math.abs(E.parseSize('10.84㎡').area - 10.84) < 1e-6
+      && Math.abs(E.parseSize('300×600').area - 18) < 1e-6);
+    ck('EC', '「宽度X，高度Y + 还得拆除原门头」识别为新建带拆旧，不被纯拆除判掉',
+      E.isDoorText(B) === true && E.isRemoveOnly(B) === false && E.isRemoveOnly('拆除原门头 10㎡') === true);
+    ck('EC', '口语门头 A：显式展开面积优先、字数不污染门头套数、灯箱不乘扣板个数',
+      dA && Math.abs(dA.area - 10.84) < 1e-6 && Math.abs(dA.w - 4.42) < 1e-6 && Math.abs(dA.h - 1.4) < 1e-6 && dA.qty === 1
+      && Math.abs(q(dA, 'i_steel') - 10.84) < 1e-6 && Math.abs(q(dA, 'i_fascia') - 10.84) < 1e-6
+      && Math.abs(q(dA, 'i_lightbox') - 1.105) < 1e-6 && Math.abs(q(dA, 'i_led') - 2.25) < 1e-6);
+    ck('EC', '口语门头 B/C：宽高分离写法与展开面积一致，B 仅比 C 多一条拆旧',
+      dB && dC && Math.abs(dB.area - 10.84) < 1e-6 && Math.abs(dC.area - 10.84) < 1e-6
+      && Math.abs(q(dB, 'i_steel') - 10.84) < 1e-6 && Math.abs(q(dC, 'i_steel') - 10.84) < 1e-6
+      && Math.abs(q(dB, 'i_fold') - 20.7) < 1e-6 && q(dB, 'i_remove') > 0 && q(dC, 'i_remove') === 0);
+    ck('EC', '规范门头写法不回归（6×2米 3套仍按 5 面展开 45.6㎡）',
+      dD && Math.abs(q(dD, 'i_steel') - 45.6) < 1e-6 && Math.abs(q(dD, 'i_fascia') - 45.6) < 1e-6);
   }
 
   console.log(`\n=== 汇总：${PASS} 通过 / ${FAIL} 失败 ===`);
