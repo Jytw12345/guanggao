@@ -35786,9 +35786,9 @@ if ("serviceWorker" in navigator && window.location.protocol !== "file:") {
   }, true);
 
   // 当前前端版本号，由 release.js 按源文件内容自动计算并与 sw.js 的 VERSION 保持同步。
-  const APP_VERSION = "v877f55f9";
+  const APP_VERSION = "v3ccf8ef4";
   // 展示用发布序号（每次内容变化 +1）；只给界面看，缓存/更新判断仍用上面的内容指纹。
-  const BUILD_NO = 203;
+  const BUILD_NO = 209;
   // 暴露给全局（「我的」页版本块 / 关于弹窗 / 版本状态查询使用）
   window.__APP_VERSION__ = APP_VERSION;
   window.__BUILD_NO__ = BUILD_NO;
@@ -39708,7 +39708,7 @@ function openEstimateModal(opts) {
                   ${canPickStore ? `<button class="action-more-item" onclick="closeAllActionMenus();estToggleStoreRow()" title="工程部/总经理测算时试算某门店专属协议价">🏪 协议价门店</button>` : ""}
                 </div>
               </div>
-              <button class="est-extra-btn btn small ghost" onclick="estAiPolish()" title="口语转标准施工项">✨ 智能转化</button>
+              <button class="est-extra-btn btn small ghost" id="estAiPolishFlatBtn" onclick="estAiPolish()" title="口语转标准施工项">✨ 智能转化</button>
               <button class="est-extra-btn btn small ghost" onclick="estOpenHistory()" title="查看本机保存的测算">🕘 历史记录</button>
               ${estCanManage() ? `<button class="est-extra-btn btn small ghost" onclick="estOpenInputLogs()" title="按门店汇总全员测算原始输入">📋 全员输入</button>` : ""}
               ${canPickStore ? `<button class="est-extra-btn btn small ghost" onclick="estToggleStoreRow()" title="试算某门店专属协议价">🏪 协议价门店</button>` : ""}
@@ -40471,18 +40471,29 @@ function estParseCount(txt) {
     return Array.isArray(p) ? p.length : 0;
   } catch (_) { return 0; }
 }
+/* 词表里的 [id:xxx] 是给 AI 填 mapped 的内部标准项编号，不能留在回填给用户的施工内容里 */
+function estStripIdTags(s) {
+  return String(s || "")
+    .replace(/\[\s*id\s*[:：]?\s*[a-z0-9_\-]+\s*\]/gi, " ")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+}
 
 async function estAiPolish() {
   if (!_estUI) return;
   const inp = document.getElementById("estInput");
   const txt = (inp && inp.value || "").trim();
   if (!txt) { toast("先写一句施工内容，再让 AI 标准化"); return; }
-  const btn = document.getElementById("estAiPolishBtn");
-  if (btn) { btn.disabled = true; btn.textContent = "⏳ 转化中…"; }
+  const polishBtns = [
+    { el: document.getElementById("estAiPolishBtn"), label: "✨ 智能转化（口语转标准项）" },
+    { el: document.getElementById("estAiPolishFlatBtn"), label: "✨ 智能转化" }
+  ].filter((b) => b.el);
+  polishBtns.forEach((b) => { b.el.disabled = true; b.el.textContent = "⏳ 转化中…"; });
+  toast("⏳ 正在智能转化，请稍候…", 1600);
   try {
     const vocab = estAiVocab();
     const { data, error } = await estAiInvoke({ mode: "polish", text: txt, vocab });
-    let optimized = (data && data.text) ? String(data.text).slice(0, 500) : "";
+    let optimized = (data && data.text) ? estStripIdTags(String(data.text).slice(0, 500)) : "";
     let fallbackNote = "";
     if (error || !optimized) {
       // AI 不可用也照做本地转化，不把「只加单位」的旧后端结果当成功
@@ -40511,7 +40522,7 @@ async function estAiPolish() {
     const label = mapped.map((id) => byId[id]).join("、");
     toast("AI 已转成标准项" + (label ? "：" + label : "") + (ch ? "（" + ch + "）" : "") + fallbackNote + "，确认后点智能拆解");
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = "✨ 智能转化"; }
+    polishBtns.forEach((b) => { b.el.disabled = false; b.el.textContent = b.label; });
   }
 }
 
@@ -42288,14 +42299,19 @@ function renderEstimateResult(r, ctx) {
     if (!window.Estimate || !Estimate.resolveItem || Estimate.resolveItem(w, ctx)) validIdx.push(i);
   });
   // 单价列（2026-12-23）：工程量 × 单价 = 费用，所有行（含材料）统一显示折合单价；
-  // 工时不再占列，仍在下方「总工时」与行内说明（标准 X 工时/㎡）里，不影响工期/人数建议。
+  // 工时不再占列，仍汇总在下方「总工时」，不影响工期/人数建议。
+  // 2026-12-25：每行下边注释改为「统计过程」（w.calc：面积怎么算的、展开/整张/字数等），
+  // 不再显示 resolveItem 生成的「标准 X 工时/㎡ · 工种价」；结算单仍读 rows[].note，口径不动。
   const rowsHtml = (r.rows || []).map((x, j) => {
     const q = Number(x.q) || 0, fee = Number(x.fee) || 0;
     const up = q > 0 ? fee / q : 0;
     const upTitle = x.ap && x.ap.isTiered ? "阶梯价折合均价，分档见下方说明" : `单价 ${fmtEstMoney(up)}/${x.u || "项"}`;
+    const w = (_estUI.work || [])[validIdx[j]] || {};
+    const calcTxt = String(w.calc || '').trim()
+      || (x.note && !/工时|元\/时/.test(x.note) ? String(x.note) : '');
     return `
     <tr>
-      <td>${esc(x.n)}${x.isMat ? '<span class="est-mat-tag">材料</span>' : ''}${x.note ? `<div class="est-row-note">${esc(x.note)}</div>` : ''}</td>
+      <td>${esc(x.n)}${x.isMat ? '<span class="est-mat-tag">材料</span>' : ''}${calcTxt ? `<div class="est-row-note">${esc(calcTxt)}</div>` : ''}</td>
       <td class="est-num">${x.q || ''}${esc(x.u || '')}</td>
       <td class="est-num" title="${esc(upTitle)}">${q > 0 ? fmtEstMoney(up) : '—'}</td>
       <td class="est-num">${fmtEstMoney(fee)}</td>

@@ -2025,6 +2025,20 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       /【头号任务】把口语说法替换成上表出现过的标准关键词/.test(aiSrc)
       && /只补单位、改标点、调整语序【都不算完成】/.test(aiSrc)
       && /text 里【至少出现一个上表关键词】/.test(aiSrc));
+    ck('BA', '智能转化点按即时反馈「转化中」：平铺与更多菜单按钮同步禁用复原',
+      appSrc.includes('id="estAiPolishFlatBtn"')
+      && /polishBtns\.forEach\(\(b\) => \{ b\.el\.disabled = true; b\.el\.textContent = "⏳ 转化中…"; \}\)/.test(appSrc)
+      && /toast\("⏳ 正在智能转化，请稍候…"/.test(appSrc)
+      && /polishBtns\.forEach\(\(b\) => \{ b\.el\.disabled = false; b\.el\.textContent = b\.label; \}\)/.test(appSrc));
+    const stripFn = slice('function estStripIdTags(', 'async function estAiPolish');
+    const sctx = { window: {} };
+    vm.createContext(sctx); vm.runInContext(stripFn + ';this.S=estStripIdTags;', sctx);
+    const sampleTag = '彩钢长城板底板 [id:i_fascia] 0.4mm 厚, 折边收口 [id:i_fold] 20.7m, 大发光字 [id:i_led] 3个 75cm, 拆除原门头 [id:i_remove]';
+    ck('BA', '回填文本清除 [id:xxx] 内部编号（服务端与前端双保险）',
+      sctx.S(sampleTag) === '彩钢长城板底板 0.4mm 厚, 折边收口 20.7m, 大发光字 3个 75cm, 拆除原门头'
+      && /estStripIdTags\(String\(data\.text/.test(appSrc)
+      && /stripIdTags\(String\(parsed\.text/.test(aiSrc)
+      && /【严禁】text 里出现 \[id:xxx\]/.test(aiSrc));
 
     // ⑥ 多套方案候选让用户选（2026-11-25）
     const matchFn = slice('function estComboMatches(', '/* 多套候选选择抽屉');
@@ -7386,6 +7400,11 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       esc: (s) => String(s == null ? '' : s),
       fmtEstMoney: (n) => '¥' + (Number(n) || 0).toFixed(2),
       validIdx: [0, 1, 2],
+      _estUI: { work: [
+        { calc: '5面展开 6.19+侧包=15.2㎡ × 1' },
+        { calc: '17.88㎡ × 1.1 → 按整张 6张 × 2.98㎡ = 17.88㎡' },
+        {}
+      ] },
       r: { rows: [
         { n: '门头钢板焊接/加固', u: '㎡', q: 15.2, hours: 18.1, fee: 678.30, note: '标准 1.19 工时/㎡ · 普工 36元/时' },
         { n: '铝塑板', u: '㎡', q: 17.88, fee: 1698.60, isMat: true, note: '材料 17.88㎡ × 95元' },
@@ -7407,6 +7426,11 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       html.includes('阶梯价折合均价，分档见下方说明'));
     ck('DV', '纯展示改动：费用列与工时汇总计算逻辑未动',
       a.includes('${fmtEstMoney(x.fee)}') && a.includes('fmtEstHours(r.totalHours)'));
+    ck('DV', '行注释显示面积/数量统计过程 w.calc，不再出现标准工时与工种价',
+      html.includes('5面展开 6.19+侧包=15.2㎡ × 1')
+      && html.includes('按整张 6张 × 2.98㎡ = 17.88㎡')
+      && !html.includes('标准 1.19 工时/㎡')
+      && !html.includes('36元/时'));
   }
 
   console.log('\n=== EA. 基础装修成本项导入：金额自动转工时 + 金额校准 UI（2026-12-23） ===');
@@ -7800,6 +7824,92 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
           && r5.hits.some((h) => h.type === 'mat' && h.n === '彩钢长城板/铝合金扣板' && Math.abs(h.q - 3.22) < 1e-6)
           && ['6米×2米 铝塑板', '10㎡ 喷绘布', '铝塑板 12㎡', '6米×2米 镀锌方管焊架子', '3个发光字60厘米']
             .every((t) => !E.isDoorText(t));
+      })());
+    ck('ED', 'A 档 P0：口语尺寸带×、字数误判套数、末尾拆旧不炸单/不漏单',
+      (() => {
+        const r1 = E.tryDoorRecipe('4米42×1米4 铝塑板底板 不锈钢包边 字60厘米5个 底下加个25公分长条灯箱', {});
+        const r2 = E.tryDoorRecipe('门头6米长2米高，铝塑板打底，不锈钢包边，上面3个75公分大发光字，小字16个19公分，标志62公分一个，正面底下25公分高长条灯箱，还有四面灯箱', {});
+        const r3 = E.tryDoorRecipe('门头 6米×2米 不锈钢包边 铝塑板 灯箱布 发光字 拆旧 脚手架', {});
+        const r4 = E.tryDoorRecipe('10个平方的铝塑板门头 发光字5个 60厘米', {});
+        return r1 && Math.abs(r1.w - 4.42) < 1e-6 && Math.abs(r1.h - 1.4) < 1e-6 && Math.abs(r1.area - 6.188) < 1e-6
+          && r1.qty === 1 && Math.abs(matQ(r1, '发光字') - 3) < 1e-6
+          && r2 && r2.qty === 1 && Math.abs(r2.area - 12) < 1e-6
+          && r3 && r3.recipe.key === 'alc' && Math.abs(r3.area - 12) < 1e-6
+          && r4 && Math.abs(r4.area - 10) < 1e-6 && r4.qty === 1 && Math.abs(matQ(r4, '发光字') - 3) < 1e-6;
+      })());
+    ck('ED', 'A 档 P1：中文数字尺寸/个平方/裸米数+高',
+      (() => {
+        const r1 = E.tryDoorRecipe('两米半高四米宽的铝塑板门头，四周不锈钢包边，做五个六十公分的发光字', {});
+        const r2 = E.tryDoorRecipe('门头大概三米二长 一米五高 铝塑板 带灯箱 还得拆原来的旧招牌', {});
+        const r3 = E.tryDoorRecipe('门头 6米2 高1米4 铝塑板', {});
+        return r1 && Math.abs(r1.w - 4) < 1e-6 && Math.abs(r1.h - 2.5) < 1e-6 && Math.abs(r1.area - 10) < 1e-6
+          && r2 && Math.abs(r2.w - 3.2) < 1e-6 && Math.abs(r2.h - 1.5) < 1e-6
+          && r3 && Math.abs(r3.w - 6.2) < 1e-6 && Math.abs(r3.h - 1.4) < 1e-6;
+      })());
+    ck('ED', 'B 档多组发光字分别计价：大/小/标志各按字数×字高独立成行',
+      (() => {
+        const r1 = E.tryDoorRecipe('门头 442cm×140cm 彩钢长城板底板 展开10.84㎡ 大发光字3个75cm一个字 小发光字16个19cm一个 标志62cm一个', {});
+        const r2 = E.tryDoorRecipe('门头6米长2米高，铝塑板打底，不锈钢包边，上面3个75公分大发光字，小字16个19公分，标志62公分一个', {});
+        const names = (r) => (r.hits || []).filter((h) => h.type === 'mat' && /发光字/.test(h.n)).map((h) => [h.n, h.q]);
+        const n1 = names(r1), n2 = names(r2);
+        return r1 && r1.qty === 1 && n1.length === 3
+          && n1[0][0] === '发光字（大发光字）' && Math.abs(n1[0][1] - 2.25) < 1e-6
+          && n1[1][0] === '发光字（小发光字）' && Math.abs(n1[1][1] - 3.04) < 1e-6
+          && n1[2][0] === '发光字（标志）' && Math.abs(n1[2][1] - 0.62) < 1e-6
+          && r2 && r2.qty === 1 && n2.length === 3 && Math.abs(n2[0][1] - 2.25) < 1e-6;
+      })());
+    ck('ED', '中文数字字数：五个六十公分/十六个十九公分/标志六十二公分一个均按字数×字高',
+      (() => {
+        const r1 = E.tryDoorRecipe('两米半高四米宽的铝塑板门头，四周不锈钢包边，做五个六十公分的发光字', {});
+        const r2 = E.tryDoorRecipe('门头6米长2米高，铝塑板打底，不锈钢包边，大发光字三个七十五公分，小字十六个十九公分，标志六十二公分一个', {});
+        const r3 = E.tryDoorRecipe('十个平方的铝塑板门头 发光字五个 六十厘米', {});
+        const names = (r) => (r.hits || []).filter((h) => h.type === 'mat' && /发光字/.test(h.n)).map((h) => [h.n, h.q]);
+        const n2 = names(r2);
+        return r1 && r1.qty === 1 && Math.abs(matQ(r1, '发光字') - 3) < 1e-6
+          && r2 && r2.qty === 1 && n2.length === 3
+          && Math.abs(n2[0][1] - 2.25) < 1e-6 && Math.abs(n2[1][1] - 3.04) < 1e-6 && Math.abs(n2[2][1] - 0.62) < 1e-6
+          && r3 && Math.abs(r3.area - 10) < 1e-6 && Math.abs(matQ(r3, '发光字') - 3) < 1e-6;
+      })());
+    ck('ED', '测算结果行注释显示统计过程 w.calc，不显示工时/工种价（结算单仍读 rows[].note）',
+      (() => {
+        const seg = appSrc.slice(appSrc.indexOf('const rowsHtml = (r.rows || []).map((x, j) => {'),
+          appSrc.indexOf('const crewTxt = r.crew ?'));
+        return seg.includes("const calcTxt = String(w.calc || '').trim()")
+          && seg.includes('est-row-note">${esc(calcTxt)}')
+          && !seg.includes('est-row-note">${esc(x.note)}')
+          && appSrc.includes('if (/工时 ×|标准 .* ?工时/.test(note)) return "工时定额"');
+      })());
+    ck('ED', '空格分隔多组字 + PVC雕刻字并存：大/小/标志各独立成行，PVC字按字数单行',
+      (() => {
+        const t = '门头 442cm×140cm, 镀锌方管龙骨 + 彩钢长城板底板 0.4mm 厚 10.84㎡, 彩钢长城板折边收口 20.7m, 大发光字 3个 75cm 一个字, 小发光字 16个 19cm 一个, 标志 62cm 一个, 正面底下长条灯箱 高度 25cm 长度 442cm, 正面门头左侧 PVC 雕刻字 15个, 四面灯箱, 拆除原门头';
+        const r = E.tryDoorRecipe(t, {});
+        return r && r.recipe.key === 'clad' && Math.abs(r.area - 10.84) < 1e-6
+          && Math.abs(matQ(r, '发光字（大发光字）') - 2.25) < 1e-6
+          && Math.abs(matQ(r, '发光字（小发光字）') - 3.04) < 1e-6
+          && Math.abs(matQ(r, '发光字（标志）') - 0.62) < 1e-6
+          && (r.hits || []).some(h => h.id === 'i_pvcword' && h.q === 15)
+          && !matQ(r, 'PVC字');
+      })());
+    ck('ED', 'A+ 独立工序补拆：门头句内夹带的折边收口/拆旧/脚手架/运输/测量/独立灯箱不再被吞',
+      (() => {
+        const r14 = E.tryDoorRecipe('门头 442cm×140cm 彩钢长城板底板 0.4mm厚 展开10.84㎡ 折边收口20.7m 大发光字3个75cm一个字', {});
+        const r18 = E.tryDoorRecipe('门头大概三米二长 一米五高 铝塑板 带灯箱 还得拆原来的旧招牌', {});
+        const r26 = E.tryDoorRecipe('门头 6米×2米 铝塑板 发光字 拆旧 脚手架 运输 10公里 测量', {});
+        return r14 && Math.abs(q(r14, 'i_fold') - 20.7) < 1e-6
+          && r18 && Math.abs(q(r18, 'i_lb') - 1) < 1e-6 && Math.abs(q(r18, 'i_remove') - 4.8) < 1e-6
+          && r26 && Math.abs(q(r26, 'i_remove') - 12) < 1e-6 && q(r26, 'i_scaffold') === 1
+          && q(r26, 'i_transport') === 1 && q(r26, 'i_measure') === 1;
+      })());
+    ck('ED', 'A+ 拆旧按门头面积：未给面积按展开面积×套数估，给面积/纯拆除单保持原口径',
+      (() => {
+        const r1 = E.tryDoorRecipe('门头 442cm×140cm, 彩钢长城板底板 0.4mm 厚 10.84㎡, 折边收口 20.7m, 拆除原门头', {});
+        const r2 = E.tryDoorRecipe('门头 6米×2米 铝塑板 拆除原门头 10㎡', {});
+        const r3 = E.tryDoorRecipe('门头 6米×2米 3套 铝塑板 拆旧', {});
+        const pure = E.parseSpec('拆除原门头 10㎡', {});
+        return r1 && Math.abs(q(r1, 'i_remove') - 10.84) < 1e-6
+          && r2 && Math.abs(q(r2, 'i_remove') - 10) < 1e-6
+          && r3 && Math.abs(q(r3, 'i_remove') - 36) < 1e-6
+          && pure.length === 1 && pure[0].id === 'i_remove' && pure[0].q === 10;
       })());
   }
 
