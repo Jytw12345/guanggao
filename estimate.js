@@ -2067,6 +2067,19 @@ const EXTRA_MIN_DEPTH = 0.1;
       const rest = out.text.replace(m[0], ' ');
       if (MIXED_PANEL_WORD.test(rest)) { out.text = rest; out.extras.push({ key: 'canopy' }); }
     }
+    // 4) 口语位置角色：「边上是铝合金扣板」「边上用不锈钢」「四周是铝塑板」→ 包边增项；
+    //    「底下/底部用长城板」是主面材，不在此列，继续参与主配方匹配。
+    const posMat = '(不锈钢|304|201|铝塑板|镀锌板|彩钢板|铁皮|铝单板|钛金板|铜板|彩钢长城板|长城板|铝合金扣板|铝扣板|亚克力)';
+    m = out.text.match(new RegExp('(?:四周|周边|周围|边上|侧面|边框)\\s*(?:是|用|做|采用)?\\s*' + posMat, 'i'));
+    if (m) {
+      const rest = out.text.replace(m[0], ' ');
+      if (MIXED_PANEL_WORD.test(rest)) {
+        const mat = m[1].toLowerCase();
+        if (/^(不锈钢|304|201)$/.test(mat)) out.extras.push({ key: 'ssedge', n: '不锈钢板包边', p: 320 });
+        else { const pm = MIXED_EDGE_MAT[mat] || ['铝塑板', 95]; out.extras.push({ key: 'edge', n: pm[0], p: pm[1] }); }
+        out.text = rest;
+      }
+    }
     return out;
   }
 
@@ -2511,7 +2524,13 @@ const EXTRA_MIN_DEPTH = 0.1;
     const s = String(t || '');
     if (isRemoveOnly(s)) return false;
     if (/门头|店招|门脸/.test(s)) return true;
-    if (/招牌/.test(s)) { const z = parseSize(s) || parseDoorWH(s); return !!(z && (z.area || (z.w && z.h))); }
+    const z = parseSize(s) || parseDoorWH(s);
+    if (/招牌/.test(s)) return !!(z && (z.area || (z.w && z.h)));
+    // 2026-12-25 P2：省略门头词时，必须「可解析尺寸 + 门头面材词 + 门头特征词」三者同时成立
+    // 才进门头配方，避免普通清单（「6米×2米 铝塑板」「10㎡ 喷绘布」）被误判。
+    if (z && (z.area > 0 || (z.w > 0 && z.h > 0))
+      && MIXED_PANEL_WORD.test(s)
+      && /包边|边框|收边|收口|折边|压边|灯箱|发光字|led字|灯字|雨棚|遮阳篷|方管|龙骨|骨架|打底|铺面|格栅|干挂/i.test(s)) return true;
     return false;
   }
   /* 门头「厚度」识别（2026-11-25）：文字写了厚 20厘米 / 20cm厚 / 厚度0.3米 时，

@@ -7785,6 +7785,22 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
           && r2 && r2.recipe.key === 'alc' && Math.abs(matQ(r2, '不锈钢板包边') - 3.68) < 1e-6 && Math.abs(matQ(r2, '发光字') - 4.8) < 1e-6
           && r3 && r3.recipe.key === 'clad' && Math.abs(matQ(r3, '不锈钢板包边') - 2.53) < 1e-6;
       })());
+    ck('ED', '口语 P2：省略门头词按尺寸+面材+特征词判门头，普通清单不误判',
+      (() => {
+        const r1 = E.tryDoorRecipe('6米×2米 铝塑板 加不锈钢包边', {});
+        const r2 = E.tryDoorRecipe('宽5米高1米8 灯箱布 铝塑板包边 加灯条', {});
+        const r3 = E.tryDoorRecipe('4米×1.2米 喷绘布 镀锌板收边', {});
+        const r4 = E.tryDoorRecipe('6米乘2米 镀锌板 亚克力发光字', {});
+        const r5 = E.tryDoorRecipe('做个5米宽2米高的招牌，底下用长城板，边上是铝合金扣板，正面再来一排发光字', {});
+        return r1 && r1.recipe.key === 'alc' && Math.abs(matQ(r1, '不锈钢板包边') - 3.68) < 1e-6
+          && r2 && r2.recipe.key === 'lightbox' && Math.abs(matQ(r2, '铝塑板') - 3.13) < 1e-6
+          && r3 && r3.recipe.key === 'spray' && Math.abs(matQ(r3, '镀锌板/彩钢板') - 2.39) < 1e-6
+          && r4 && r4.recipe.key === 'sheet' && Math.abs(matQ(r4, '亚克力吸塑发光字') - 4.8) < 1e-6
+          && r5 && r5.recipe.key === 'clad' && q(r5, 'i_seal') > 0
+          && r5.hits.some((h) => h.type === 'mat' && h.n === '彩钢长城板/铝合金扣板' && Math.abs(h.q - 3.22) < 1e-6)
+          && ['6米×2米 铝塑板', '10㎡ 喷绘布', '铝塑板 12㎡', '6米×2米 镀锌方管焊架子', '3个发光字60厘米']
+            .every((t) => !E.isDoorText(t));
+      })());
   }
 
   console.log(`\n=== 汇总：${PASS} 通过 / ${FAIL} 失败 ===`);
