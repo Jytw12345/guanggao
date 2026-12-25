@@ -149,6 +149,14 @@ const CATALOG = [
     ["dm:screw","自攻钉/铆钉（含密封胶）",0.4,"元/个","约 20 个/㎡"],
     ["dm:drip","檐口铝板(成型)",55,"元/米","含折 U 加工"],
     ["dm:canopy","雨棚板（阳光板）",120,"元/㎡","出挑 0.8 米（配方）"],
+    // 2026-12-25 门头面材补全：与下方 6 个新配方 mat 精确同名，改价即改对应配方材料费。
+    ["dm:alupanel","铝单板/铝蜂窝板",220,"元/㎡","2.5mm 铝单板 / 铝蜂窝板进价；损耗×1.1 在配方里"],
+    ["dm:aluclip","铝合金角码/挂件",2,"元/个","干挂/固定 @5 个/㎡"],
+    ["dm:cladp","彩钢长城板/铝合金扣板",55,"元/㎡","0.4mm 彩钢长城板或 0.6mm 铝扣板进价；损耗×1.1 在配方里"],
+    ["dm:perfp","冲孔铝板",150,"元/㎡","2–3mm 铝板冲孔进价；损耗×1.1 在配方里"],
+    ["dm:pc","阳光板/耐力板(PC)",65,"元/㎡","4–6mm 聚碳酸酯板进价；损耗×1.1 在配方里"],
+    ["dm:pcbar","铝合金压条",18,"元/米","PC 板四边收口压条，含配件"],
+    ["dm:metalp","钛金板/铜板",320,"元/㎡","钛金板/紫铜板饰面进价；铜价波动大"],
   ]},
   {cat:"⑫ 墙面基层材料", desc:"元/㎡，按墙面面积自动补（可改可删）", rows:[
     ["wm:level","墙面找平石膏/砂浆",14,"元/㎡","石膏找平 12–18，水泥砂浆找平略高"],
@@ -815,6 +823,9 @@ const SMART_DICT = [
   {k:['石材干挂','干挂石材','瓷砖干挂','干挂瓷砖','石材幕墙','石材安装'], id:'i_stone'},
   {k:['真石漆','外墙涂料','外墙漆','质感涂料','涂料喷涂'], id:'i_coat'},
   {k:['铝板标识牌','铝板标牌','铝板牌'], id:'i_alusign'},
+  // 2026-12-25：镂空/雕花/冲孔铝板在非门头语境（如墙面/背景「镂空铝板 10㎡」）按铝板面板安装拆；
+  // 门头语境由 tryDoorRecipe 的 perf 配方承接，extra 里排除 i_alusign 防双算。
+  {k:['镂空铝板','雕花铝板','冲孔铝板','穿孔铝板'], id:'i_alusign'},
   {k:['楼顶钢架焊接','楼顶钢架','屋顶钢架'], id:'i_roofsteel'},
   {k:['背架制作','背架','挂件制作'], id:'i_backframe'},
   {k:['立柱焊接','基座焊接','门柱焊接','立柱基座'], id:'i_postbase'},
@@ -1229,7 +1240,7 @@ const DOOR_RECIPES = {
       {n:'结构胶',      u:'支', by:'perim', k:0.3, p:25}
     ]
   },
-  pvc:{ label:'PVC字门头（不发光）', match:['pvc','PVC','不发光'], glow:false,
+  pvc:{ label:'PVC字门头（不发光）', match:['pvc','PVC','不发光','雪弗板','安迪板'], glow:false,
     work:[
       {id:'i_steel',  by:'area', k:1,   u:'㎡', note:'钢架/底座焊接'},
       {id:'i_fascia', by:'area', k:1,   u:'㎡', note:'面板安装'},
@@ -1321,6 +1332,73 @@ const DOOR_RECIPES = {
       {n:'热镀锌方管(骨架)', u:'㎡', by:'area5', k:1, p:17},
       {n:'镀锌板/彩钢板',       u:'㎡', by:'area', k:1.1, p:42},
       {n:'自攻钉/铆钉（含密封胶）', u:'个', by:'area', k:20, p:0.4}
+    ]
+  },
+  /* ===== 2026-12-25 门头面材补全 =====
+     此前这 5 类常见写法都掉进 generic（按铝塑板 95/㎡ 计价），实际面材从 55 到 320/㎡ 不等。
+     全部走「骨架 + 面层」标准工时（i_steel / i_fascia 在 FACE_AREA_WORK_IDS 内，5 面展开自动生效），
+     autoGlow:true 表示只在原文明确提到发光字时才补字，不默认按面积 40% 估字。*/
+  alupanel:{ label:'铝单板/铝蜂窝板门头', match:['铝单板','蜂窝铝板','铝蜂窝板','蜂窝板','铝板烤漆'], glow:false, autoGlow:true,
+    work:[
+      {id:'i_steel', by:'area',  k:1, u:'㎡', note:'骨架焊接（横撑+竖龙骨）'},
+      {id:'i_fascia',by:'area',  k:1, u:'㎡', note:'铝单板/蜂窝板折边→角码固定→打胶'},
+      {id:'i_glue',  by:'perim', k:1, u:'米', note:'板缝打胶密封'}
+    ],
+    mat:[
+      {n:'热镀锌方管(骨架)', u:'㎡', by:'area5', k:1, p:17},
+      {n:'铝单板/铝蜂窝板',   u:'㎡', by:'area',  k:1.1, p:220, sheet:true, wrap:true},
+      {n:'铝合金角码/挂件',   u:'个', by:'area',  k:5,   p:2},
+      {n:'结构胶',            u:'支', by:'perim', k:0.3, p:25}
+    ]
+  },
+  clad:{ label:'长城板/铝扣板门头', match:['长城板','扣板'], glow:false, autoGlow:true,
+    work:[
+      {id:'i_steel', by:'area', k:1, u:'㎡', note:'骨架焊接'},
+      {id:'i_fascia',by:'area', k:1, u:'㎡', note:'长城板/扣板就位→卡扣固定→折边收口'}
+    ],
+    mat:[
+      {n:'热镀锌方管(骨架)', u:'㎡', by:'area5', k:1, p:17},
+      {n:'彩钢长城板/铝合金扣板', u:'㎡', by:'area', k:1.1, p:55, sheet:true, wrap:true},
+      {n:'自攻钉/铆钉（含密封胶）', u:'个', by:'area', k:20, p:0.4}
+    ]
+  },
+  perf:{ label:'冲孔/镂空/穿孔板门头', match:['冲孔','穿孔','镂空','雕花'], glow:false, autoGlow:true,
+    work:[
+      {id:'i_steel', by:'area',  k:1, u:'㎡', note:'钢架焊接'},
+      {id:'i_fascia',by:'area',  k:1, u:'㎡', note:'冲孔板安装→铆固→找平'},
+      {id:'i_glue',  by:'perim', k:1, u:'米', note:'四周打胶密封'}
+    ],
+    mat:[
+      {n:'热镀锌方管(骨架)', u:'㎡', by:'area5', k:1, p:17},
+      {n:'冲孔铝板',          u:'㎡', by:'area',  k:1.1, p:150, sheet:true, wrap:true},
+      {n:'不锈钢铆钉/干挂件', u:'个', by:'area',  k:10,  p:2},
+      {n:'结构胶',            u:'支', by:'perim', k:0.3, p:25}
+    ]
+  },
+  pc:{ label:'阳光板/耐力板(PC)门头', match:['阳光板','耐力板','pc板','聚碳酸酯板'], glow:false, autoGlow:true,
+    work:[
+      {id:'i_steel', by:'area',  k:1, u:'㎡', note:'骨架焊接（含抗风横撑）'},
+      {id:'i_fascia',by:'area',  k:1, u:'㎡', note:'PC板裁切→上压条→打胶'},
+      {id:'i_glue',  by:'perim', k:1, u:'米', note:'四边压条打胶防水'}
+    ],
+    mat:[
+      {n:'热镀锌方管(骨架)', u:'㎡', by:'area5', k:1, p:17},
+      {n:'阳光板/耐力板(PC)',u:'㎡', by:'area',  k:1.1, p:65, sheet:true, wrap:true},
+      {n:'铝合金压条',        u:'米', by:'perim', k:1,  p:18},
+      {n:'结构胶',            u:'支', by:'perim', k:0.3, p:25}
+    ]
+  },
+  metal:{ label:'钛金板/铜板门头', match:['钛金板','紫铜板','黄铜板','青铜板','铜板','铜皮'], glow:false, autoGlow:true,
+    work:[
+      {id:'i_steel', by:'area',  k:1, u:'㎡', note:'钢架焊接'},
+      {id:'i_fascia',by:'area',  k:1, u:'㎡', note:'钛金/铜板折边→焊接固定→抛光'},
+      {id:'i_glue',  by:'perim', k:1, u:'米', note:'收边打胶密封'}
+    ],
+    mat:[
+      {n:'热镀锌方管(骨架)', u:'㎡', by:'area5', k:1, p:17},
+      {n:'钛金板/铜板',       u:'㎡', by:'area',  k:1.1, p:320, sheet:true, wrap:true},
+      {n:'不锈钢铆钉/干挂件', u:'个', by:'area',  k:10, p:2},
+      {n:'结构胶',            u:'支', by:'perim', k:0.3, p:25}
     ]
   },
   generic:{ label:'普通门头（未识别材质·默认铝塑板工艺）', match:[], glow:true,
@@ -1933,9 +2011,13 @@ const EXTRA_MIN_DEPTH = 0.1;
   // ============ 门头识别与配方展开 ============
   function matchDoorRecipe(t) {
     const s = t.toLowerCase();
-    // 顺序即优先级（2026-11-22 扩到 10 种）：不锈钢必须先于镀锌/彩钢（「不锈钢板」含「钢板」），
-    // 亚克力先于 PVC，真石漆先于石材（「真石漆」不被误当石材干挂）。
-    for (const key of ['ss', 'alc', 'acr', 'lvf', 'coat', 'stone', 'sheet', 'pvc', 'lightbox', 'spray']) {
+    // 顺序即优先级：专词/长词在前，泛词在后。
+    // - 不锈钢必须先于镀锌/彩钢（「不锈钢板」含「钢板」）；
+    // - alupanel 先于 perf（「镂空铝单板」基材是铝单板220/㎡，不按冲孔板150/㎡）；
+    //   alupanel/perf/clad/pc/metal 均先于 alc（「铝单板」「镂空铝板」含「铝板」，
+    //   「彩钢长城板」含「彩钢」，若放后面会被 alc/sheet 抢走）；
+    // - 亚克力先于 PVC，真石漆先于石材（「真石漆」不被误当石材干挂）。
+    for (const key of ['ss', 'alupanel', 'perf', 'clad', 'pc', 'metal', 'alc', 'acr', 'lvf', 'coat', 'stone', 'sheet', 'pvc', 'lightbox', 'spray']) {
       const r = DOOR_RECIPES[key];
       if (r && r.match && r.match.some(k => s.indexOf(k.toLowerCase()) >= 0)) return Object.assign({ key }, r);
     }
@@ -2746,7 +2828,7 @@ const EXTRA_MIN_DEPTH = 0.1;
     extra.forEach(e => {
       if (e.type === 'lib' && covered.has(e.id)) return;
       // i_ledz 是「单独发光字 N个」的按字口径；门头配方已按字数×字高出 i_led，不能再补一次
-      if (e.type === 'lib' && /^(i_door|i_fascia|i_led|i_ledz|i_wire|i_steel|i_ssword|i_acrword|i_banner)$/.test(e.id)) return;
+      if (e.type === 'lib' && /^(i_door|i_fascia|i_led|i_ledz|i_wire|i_steel|i_ssword|i_acrword|i_banner|i_alusign)$/.test(e.id)) return;
       hits.push(e);
     });
     // charQty/charH 回传：GG 层据此判断发光字面积是真按字数算、还是按门头面积 40% 暂估

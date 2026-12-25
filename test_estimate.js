@@ -7690,6 +7690,52 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       && Math.abs(q(dB, 'i_fold') - 20.7) < 1e-6 && q(dB, 'i_remove') > 0 && q(dC, 'i_remove') === 0);
     ck('EC', '规范门头写法不回归（6×2米 3套仍按 5 面展开 45.6㎡）',
       dD && Math.abs(q(dD, 'i_steel') - 45.6) < 1e-6 && Math.abs(q(dD, 'i_fascia') - 45.6) < 1e-6);
+    // 2026-12-25 门头面材配方补全：5 类新材质 + 雪弗板归 PVC；不锈钢既有口径不动。
+    const catNames = new Set();
+    (E.CATALOG || []).forEach((g) => (g.rows || []).forEach((r) => catNames.add(r[1])));
+    const doorMatNames = new Set();
+    Object.keys(E.DOOR_RECIPES || {}).forEach((k) => (E.DOOR_RECIPES[k].mat || []).forEach((m) => doorMatNames.add(m.n)));
+    const newCases = [
+      ['铝单板门头 6×2米', 'alupanel', '铝单板/铝蜂窝板'],
+      ['铝蜂窝板门头 6×2米', 'alupanel', '铝单板/铝蜂窝板'],
+      ['彩钢长城板门头 6×2米', 'clad', '彩钢长城板/铝合金扣板'],
+      ['铝合金扣板门头 6×2米', 'clad', '彩钢长城板/铝合金扣板'],
+      ['冲孔铝板门头 6×2米', 'perf', '冲孔铝板'],
+      ['穿孔板门头 6×2米', 'perf', '冲孔铝板'],
+      ['阳光板门头 6×2米', 'pc', '阳光板/耐力板(PC)'],
+      ['耐力板门头 6×2米', 'pc', '阳光板/耐力板(PC)'],
+      ['钛金板门头 6×2米', 'metal', '钛金板/铜板'],
+      ['紫铜板门头 6×2米', 'metal', '钛金板/铜板'],
+    ];
+    ck('ED', '5 类新门头面材 + 雪弗板精确命中，不锈钢既有口径不回归',
+      newCases.every(([txt, key]) => E.matchDoorRecipe(txt).key === key)
+      && E.matchDoorRecipe('雪弗板门头 6×2米').key === 'pvc'
+      && ['不锈钢板门头 6×2米', '不锈钢包边门头 6×2米'].every((txt) => E.matchDoorRecipe(txt).key === 'ss'));
+    ck('ED', '全部门头配方材料在单价库均有精确同名（改价可覆盖）',
+      doorMatNames.size > 0 && [...doorMatNames].every((n) => catNames.has(n)));
+    ck('ED', '新配方按 5 面展开骨架/面层，不默认估发光字',
+      newCases.every(([txt, key, panel]) => {
+        const r = E.tryDoorRecipe(txt, {});
+        return r && r.recipe.key === key
+          && Math.abs(q(r, 'i_steel') - 15.2) < 1e-6 && Math.abs(q(r, 'i_fascia') - 15.2) < 1e-6
+          && q(r, 'i_led') === 0
+          && (r.hits || []).some((h) => h.type === 'mat' && h.n === panel && h.q > 0);
+      }));
+    ck('ED', '新配方写发光字时才补字；口语门头 A/B 命中长城板且不再出铝塑板',
+      newCases.every(([txt]) => q(E.tryDoorRecipe(txt + ' 发光字60厘米3个', {}), 'i_led') > 0)
+      && [dA, dB].every((d) => d.recipe.key === 'clad'
+        && d.hits.some((h) => h.type === 'mat' && h.n === '彩钢长城板/铝合金扣板')
+        && !d.hits.some((h) => h.type === 'mat' && h.n === '铝塑板')));
+    ck('ED', '镂空/雕花铝板：门头走 perf（不落 alc 误带灯料），非门头清单也可拆',
+      ['镂空铝板门头 6×2米', '雕花铝板门头 6×2米', '铝板镂空门头 6×2米'].every((t) => {
+        const r = E.tryDoorRecipe(t, {});
+        return r && r.recipe.key === 'perf'
+          && r.hits.some((h) => h.type === 'mat' && h.n === '冲孔铝板')
+          && !r.hits.some((h) => h.type === 'mat' && h.n === '铝塑板')
+          && !r.hits.some((h) => h.type === 'lib' && h.id === 'i_wire');
+      })
+      && E.matchDoorRecipe('镂空铝单板门头 6×2米').key === 'alupanel'
+      && ids('镂空铝板 10㎡').some(([id, q]) => id === 'i_alusign' && q === 10));
   }
 
   console.log(`\n=== 汇总：${PASS} 通过 / ${FAIL} 失败 ===`);
