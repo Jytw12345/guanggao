@@ -7736,6 +7736,55 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       })
       && E.matchDoorRecipe('镂空铝单板门头 6×2米').key === 'alupanel'
       && ids('镂空铝板 10㎡').some(([id, q]) => id === 'i_alusign' && q === 10));
+    // 2026-12-25 A 档混合材质门头：带角色词（底板/包边/边框/雨棚/独立字）自动增补，不漏主材
+    const matQ = (d, n) => { const h = (d && d.hits || []).find(x => x.type === 'mat' && x.n === n); return h ? h.q : 0; };
+    const mixCases = [
+      ['门头 6×2米 铝塑板底板 + 不锈钢包边 + 发光字60厘米5个', 'alc', '铝塑板', 17.88, '不锈钢板包边', 3.68],
+      ['门头 6×2米 不锈钢包边 + 铝塑板底板 + 发光字', 'alc', '铝塑板', 17.88, '不锈钢板包边', 3.68],
+      ['门头 6×2米 灯箱布 + 铝塑板包边', 'lightbox', '灯箱布（3M/透光布）', 13.2, '铝塑板', 3.68],
+      ['门头 6×2米 喷绘布 + 镀锌板边框', 'spray', '喷绘布画面', 13.2, '镀锌板/彩钢板', 3.68],
+      ['门头 6×2米 长城板 + 钛金板包边', 'clad', '彩钢长城板/铝合金扣板', 17.88, '钛金板/铜板', 3.68],
+    ];
+    ck('ED', '混合门头·底板/画面 + 包边/边框：主配方与包边同时出，不漏主材',
+      mixCases.every(([t, key, mn, mq, en, eq2]) => {
+        const r = E.tryDoorRecipe(t, {});
+        return r && r.recipe.key === key
+          && Math.abs(matQ(r, mn) - mq) < 1e-6 && Math.abs(matQ(r, en) - eq2) < 1e-6
+          && q(r, 'i_seal') > 0;
+      }));
+    ck('ED', '混合门头·独立字/雨棚：按原文指定字种与雨棚增项，不误当整面面板',
+      (() => {
+        const r7 = E.tryDoorRecipe('门头 6×2米 石材干挂 + 不锈钢包边发光字', {});
+        const r8 = E.tryDoorRecipe('门头 6×2米 真石漆 + PVC字', {});
+        const r10 = E.tryDoorRecipe('门头 6×2米 铝塑板 + 阳光板雨棚', {});
+        const r16 = E.tryDoorRecipe('门头 6×2米 镀锌板 + 亚克力发光字', {});
+        return r7.recipe.key === 'stone' && Math.abs(matQ(r7, '不锈钢包边发光字') - 4.8) < 1e-6
+          && r8.recipe.key === 'coat' && Math.abs(matQ(r8, 'PVC字') - 4.8) < 1e-6
+          && r10.recipe.key === 'alc' && Math.abs(matQ(r10, '雨棚板（阳光板）') - 4.8) < 1e-6 && q(r10, 'i_backframe') > 0
+          && r16.recipe.key === 'sheet' && Math.abs(matQ(r16, '亚克力吸塑发光字') - 4.8) < 1e-6;
+      })());
+    ck('ED', '口语尺寸 P0：米+厘米连写/双米数连写/口语招牌不塌陷',
+      (() => {
+        const r1 = E.tryDoorRecipe('门头宽4米42高1米4，铝塑板底板，四周包不锈钢边，上面装3个75的发光字', {});
+        const r2 = E.tryDoorRecipe('做个5米宽2米高的招牌，底下用长城板，边上是铝合金扣板，正面再来一排发光字', {});
+        const r3 = E.tryDoorRecipe('6米2米门头 铝塑板 不锈钢包边 发光字 还有个雨棚', {});
+        const r4 = E.tryDoorRecipe('石材干挂门头 6米乘2米 加不锈钢包边发光字', {});
+        const r5 = E.tryDoorRecipe('门口那个长4米高1米5的门脸，镀锌方管焊架子，彩钢长城板铺面，不锈钢折边，发光字60厘米5个', {});
+        return r1 && Math.abs(r1.w - 4.42) < 1e-6 && Math.abs(r1.h - 1.4) < 1e-6
+          && r2 && r2.recipe.key === 'clad' && Math.abs(r2.w - 5) < 1e-6 && Math.abs(r2.h - 2) < 1e-6
+          && r3 && Math.abs(r3.w - 6) < 1e-6 && Math.abs(r3.h - 2) < 1e-6
+          && r4 && Math.abs(r4.w - 6) < 1e-6 && Math.abs(r4.h - 2) < 1e-6
+          && r5 && Math.abs(r5.w - 4) < 1e-6 && Math.abs(r5.h - 1.5) < 1e-6;
+      })());
+    ck('ED', '口语角色词 P1：四周包X边/不锈钢折边/包边与发光字空格并存',
+      (() => {
+        const r1 = E.tryDoorRecipe('门头宽4米42高1米4，铝塑板底板，四周包不锈钢边，上面装3个75的发光字', {});
+        const r2 = E.tryDoorRecipe('店招6米×2米 铝塑板打底 不锈钢包边 发光字，另外旁边加个灯箱', {});
+        const r3 = E.tryDoorRecipe('门口那个长4米高1米5的门脸，镀锌方管焊架子，彩钢长城板铺面，不锈钢折边，发光字60厘米5个', {});
+        return r1 && r1.recipe.key === 'alc' && Math.abs(matQ(r1, '不锈钢板包边') - 2.68) < 1e-6
+          && r2 && r2.recipe.key === 'alc' && Math.abs(matQ(r2, '不锈钢板包边') - 3.68) < 1e-6 && Math.abs(matQ(r2, '发光字') - 4.8) < 1e-6
+          && r3 && r3.recipe.key === 'clad' && Math.abs(matQ(r3, '不锈钢板包边') - 2.53) < 1e-6;
+      })());
   }
 
   console.log(`\n=== 汇总：${PASS} 通过 / ${FAIL} 失败 ===`);

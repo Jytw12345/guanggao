@@ -2008,6 +2008,68 @@ const EXTRA_MIN_DEPTH = 0.1;
   }
   function splitItems(t) { return t.split(/[，,、；;。\n\r]+/).map(s => s.trim()).filter(Boolean); }
 
+  // ============ 混合材质门头（A 档：带明确语义角色的组合，2026-12-25）============
+  /* 单配方引擎只能选一个主材质；对「X底板/面板 + 包边/边框/雨棚/独立字」这类
+     角色明确的写法，先把辅材从匹配文本剥离，转成与 DOOR_EXTRAS 同口径的自动增项，
+     避免底板整块漏算、或灯箱布被包边词抢走。
+     两种主材并列且无角色词（如「铝塑板+铝方通」）维持单配方，需分面录入或手补。*/
+  const MIXED_PANEL_WORD = /铝塑板|铝单板|铝蜂窝板|蜂窝板|长城板|扣板|冲孔|穿孔|镂空|雕花|阳光板|耐力板|pc板|灯箱布|卡布|拉布|喷绘|石材|瓷砖|岩板|真石漆|涂料|镀锌板|彩钢板|铁皮|瓦楞板|亚克力|pvc|雪弗板|钛金板|铜板|铝方通|格栅|铝板/i;
+  const MIXED_EDGE_MAT = {
+    '铝塑板': ['铝塑板', 95], '镀锌板': ['镀锌板/彩钢板', 20], '彩钢板': ['镀锌板/彩钢板', 20],
+    '铁皮': ['镀锌板/彩钢板', 20], '铝单板': ['铝单板/铝蜂窝板', 220], '钛金板': ['钛金板/铜板', 320],
+    '铜板': ['钛金板/铜板', 320], '长城板': ['彩钢长城板/铝合金扣板', 55],
+    '彩钢长城板': ['彩钢长城板/铝合金扣板', 55], '铝合金扣板': ['彩钢长城板/铝合金扣板', 55],
+    '铝扣板': ['彩钢长城板/铝合金扣板', 55], '亚克力': ['亚克力面板', 280]
+  };
+  function mixedDoorRoles(t) {
+    const out = { text: String(t || ''), extras: [], word: null };
+    // 0) 独立字辅材（PVC字/钛金字/不锈钢包边发光字/亚克力发光字）：先于包边剥离，
+    //    「不锈钢包边发光字」紧连才算字种，中间有空格的「不锈钢包边 发光字」留给包边规则。
+    //    发光字保留「发光字」触发字面积；字种与单价按原文指定，不按主配方默认发光字算。
+    const wordP = [
+      { re: /(?:PVC)\s*(?:雕刻字|发光字|字)/i, n: 'PVC字', p: 180 },
+      { re: /(?:不锈钢包边)(?:发光字|字)/i, n: '不锈钢包边发光字', p: 600 },
+      { re: /(?:亚克力)\s*(?:吸塑发光字|发光字)/i, n: '亚克力吸塑发光字', p: 450 },
+      { re: /(?:钛金)\s*(?:发光字|字)/i, n: '钛金字', p: 450 }
+    ];
+    for (const w of wordP) {
+      const wm = out.text.match(w.re);
+      if (!wm) continue;
+      const rest = out.text.replace(wm[0], ' ');
+      if (!MIXED_PANEL_WORD.test(rest)) break;
+      out.word = { n: w.n, p: w.p };
+      out.text = /发光字/.test(wm[0]) ? rest + ' 发光字' : rest;
+      break;
+    }
+    let m;
+    // 1) 不锈钢包边（口语：「四周包不锈钢边」「不锈钢折边」「不锈钢压边」）→ ssedge 同口径。
+    //    负向不再跨空格：只排除紧连的「不锈钢包边发光字」，允许「不锈钢包边 发光字」两组并存。
+    m = out.text.match(/(?:(?:不锈钢|304|201)\s*(?:板)?\s*(?:包边|边框|收边|折边|压边)|(?:四周|周边|周围|边上|边上用)?\s*(?:包|围|折)\s*(?:不锈钢|304|201)\s*(?:板)?\s*边)(?!(?:的)?(?:发光字|led字|灯字|字))/i);
+    if (m) {
+      const rest = out.text.replace(m[0], ' ');
+      if (MIXED_PANEL_WORD.test(rest)) { out.text = rest; out.extras.push({ key: 'ssedge', n: '不锈钢板包边', p: 320 }); }
+    }
+    // 2) 其它板包边/边框（口语：「包铝塑板边」「铝塑板折边」「镀锌板收口」）→ edge 同口径，
+    //    材料按原文派生且单价库精确同名可覆盖。
+    const edgeMat = '(铝塑板|镀锌板|彩钢板|铁皮|铝单板|钛金板|铜板|彩钢长城板|长城板|铝合金扣板|铝扣板|亚克力)';
+    m = out.text.match(new RegExp(edgeMat + '\\s*(?:板)?\\s*(?:包边|边框|收边|收口|折边|压边)|(?:包|折)\\s*' + edgeMat + '\\s*边', 'i'));
+    if (m) {
+      const rest = out.text.replace(m[0], ' ');
+      if (MIXED_PANEL_WORD.test(rest)) {
+        const mat = (m[1] || m[2]).toLowerCase();
+        const pm = MIXED_EDGE_MAT[mat] || ['铝塑板', 95];
+        out.text = rest; out.extras.push({ key: 'edge', n: pm[0], p: pm[1] });
+      }
+    }
+    // 3) 雨棚（连同前置材质词一起剥，避免「阳光板雨棚」把阳光板当整面门头面板）→ canopy 同口径
+    m = out.text.match(/(?:(?:阳光板|耐力板|pc板|彩钢瓦|铝合金)\s*)?(?:雨棚|遮阳篷)/i);
+    if (m) {
+      const rest = out.text.replace(m[0], ' ');
+      if (MIXED_PANEL_WORD.test(rest)) { out.text = rest; out.extras.push({ key: 'canopy' }); }
+    }
+    return out;
+  }
+
   // ============ 门头识别与配方展开 ============
   function matchDoorRecipe(t) {
     const s = t.toLowerCase();
@@ -2449,7 +2511,7 @@ const EXTRA_MIN_DEPTH = 0.1;
     const s = String(t || '');
     if (isRemoveOnly(s)) return false;
     if (/门头|店招|门脸/.test(s)) return true;
-    if (/招牌/.test(s)) { const z = parseSize(s); return !!(z && z.area); }
+    if (/招牌/.test(s)) { const z = parseSize(s) || parseDoorWH(s); return !!(z && (z.area || (z.w && z.h))); }
     return false;
   }
   /* 门头「厚度」识别（2026-11-25）：文字写了厚 20厘米 / 20cm厚 / 厚度0.3米 时，
@@ -2540,8 +2602,15 @@ const EXTRA_MIN_DEPTH = 0.1;
   // 2026-12-24：口语「宽度442cm，高度140cm」「宽4.42米高1.4米」「长度442cm，高度25cm」分离写法。
   // 原来只有「442cm×140cm」这种带 × 的尺寸串才会被识别，宽度/高度分开写时 tryDoorRecipe 直接 return null
   // 或把小数点当乘号（0.084㎡）。单位必写，且排除「字高75cm」「灯箱高度25cm」等修饰尺寸。
+  // 2026-12-25 P0：口语「米+厘米连写」（「4米42」=4.42米、「1米4」=1.4米）。
+  // 一位小数按十分位、两位按百分位；后面紧跟量词/单位/方向词时不转（「6米2个」「6米2米」不吃亏）。
+  function spokenCmToMeter(s) {
+    return String(s || '').replace(/(\d+)\s*米\s*(\d{1,2})(?![\d个块张面根套幅条件处片只支台组人米厘公毫乘xX×*＊.])/gi,
+      (all, a, b) => (Math.round((parseFloat(a) + parseFloat(b) / (b.length === 1 ? 10 : 100)) * 100) / 100) + '米');
+  }
   function parseDoorWH(t) {
-    const s = String(t || '');
+    const raw = String(t || '');
+    const s = spokenCmToMeter(raw);
     const U = '(mm|毫米|cm|厘米|公分|米|m)';
     const N = '(\\d+(?:\\.\\d+)?)';
     const toM = (v, u) => {
@@ -2550,17 +2619,28 @@ const EXTRA_MIN_DEPTH = 0.1;
       if (/cm|厘米|公分/i.test(u)) return n / 100;
       return n;
     };
-    const clean = (m) => m && !/字|灯箱|标牌|射灯|电源/.test(s.slice(Math.max(0, m.index - 3), m.index));
+    const clean = (src, m) => m && !/字|灯箱|标牌|射灯|电源/.test(src.slice(Math.max(0, m.index - 3), m.index));
     const wm = s.match(new RegExp('(?:宽度|宽)\\s*' + N + '\\s*' + U, 'i'));
     const hm = s.match(new RegExp('(?:高度|高)\\s*' + N + '\\s*' + U, 'i'));
-    let w = clean(wm) ? toM(wm[1], wm[2]) : 0;
-    let h = clean(hm) ? toM(hm[1], hm[2]) : 0;
+    let w = clean(s, wm) ? toM(wm[1], wm[2]) : 0;
+    let h = clean(s, hm) ? toM(hm[1], hm[2]) : 0;
     if (!w) {
       const lm = s.match(new RegExp('(?:长度|长)\\s*' + N + '\\s*' + U, 'i'));
-      if (clean(lm)) w = toM(lm[1], lm[2]);
+      if (clean(s, lm)) w = toM(lm[1], lm[2]);
     }
-    if (!(w > 0) || !(h > 0) || w > 50 || h > 50) return null;
-    return { w: Math.max(w, h), h: Math.min(w, h), desc: w + '×' + h + '米（宽高分离原文）' };
+    if ((w > 0 && h > 0) && w <= 50 && h <= 50) {
+      return { w: Math.max(w, h), h: Math.min(w, h), desc: w + '×' + h + '米（宽高分离原文）' };
+    }
+    // 双米数连写：「6米2米门头」「6米乘2米」「5米宽2米高」「5米长2米宽」；
+    // 带 ×/x/* 的规范写法仍交给 parseSize，不改原有口径。
+    const pm = s.match(new RegExp(N + '\\s*米\\s*(?:乘\\s*|(?:宽|长)\\s*)?' + N + '\\s*米(?:\\s*(?:高|宽|长))?', 'i'));
+    if (pm && clean(s, pm)) {
+      const a = parseFloat(pm[1]), b = parseFloat(pm[2]);
+      if (a > 0 && b > 0 && a <= 50 && b <= 50) {
+        return { w: Math.max(a, b), h: Math.min(a, b), desc: a + '×' + b + '米（口语双米数）' };
+      }
+    }
+    return null;
   }
   // 原文明确写了「展开10.84㎡ / 展开面积10.84㎡ / 面积10.84㎡」时，这是整单净展开面积，
   // 优先使用且不再叠加侧包，也不再乘字数/个数。裸「10.84㎡」仅在与尺寸串面积不一致时认作展开面积。
@@ -2695,10 +2775,12 @@ const EXTRA_MIN_DEPTH = 0.1;
       const isOther = /^(射灯|灯|电源|灯条|字|发光|不锈钢|亚克力|pvc|钛金|螺丝|螺杆|螺栓|膨胀)/i.test(afterKey); // 「5个射灯/不锈钢发光字」等：数量属于其他物料，不是门头套数
       if (!/[×x*＊.]\s*$/.test(before) && !isOther) qty = parseFloat(qm[1]) || 1;
     }
+    // 混合材质门头：先剥掉明确角色的辅材（包边/边框/雨棚/独立字），主配方按底板/面板材质匹配
+    const mixed = mixedDoorRoles(t);
     // 多面录入可由 UI 指定材质配方（cfg.recipeKey），覆盖从合成文本匹配的结果
     const recipe = (cfg.recipeKey && DOOR_RECIPES[cfg.recipeKey])
       ? Object.assign({ key: cfg.recipeKey }, DOOR_RECIPES[cfg.recipeKey])
-      : matchDoorRecipe(t);
+      : matchDoorRecipe(mixed.text);
     const elCfg = cfg.params || WORK_PARAM_DEFAULT;
     // 文字写明厚度时，本次拆解覆盖配置的侧包深度/骨架厚度（配置值不动）；
     // 没写厚度则完全沿用旧口径（v429：不污染高频正常路径）。
@@ -2805,6 +2887,41 @@ const EXTRA_MIN_DEPTH = 0.1;
         exd.work.forEach(x => ex.work.push(x));
         exd.mat.forEach(x => ex.mat.push(x));
       }
+    }
+    /* 混合材质自动增项（A 档，2026-12-25）：与 DOOR_EXTRAS 的 ssedge/edge/canopy 同口径，
+       直接追加到本次拆解结果，不改 UI 勾选状态、不污染历史单；单价库同名覆盖在下方照常生效。*/
+    if (mixed.extras.length) {
+      const effDepth = ex.depth > 0 ? ex.depth : EXTRA_MIN_DEPTH;
+      const nDoors = qty > 0 ? qty : 1;
+      mixed.extras.forEach((role) => {
+        if (role.key === 'canopy') {
+          const cArea = Math.round(w * 0.8 * nDoors * 100) / 100;
+          ex.work.push({ id: 'i_backframe', q: Math.round(cArea * 1.5 * 100) / 100, u: '㎡', extraKey: role.key,
+            note: '雨棚骨架焊接+安装', calc: `雨棚 ${w}×0.8×${nDoors}套 ×1.5` });
+          ex.mat.push({ n: '雨棚板（阳光板）', u: '㎡', q: cArea, p: 120, sheets: 0, wrap: false, extraKey: role.key,
+            calc: `雨棚 ${w}×0.8×${nDoors}套` });
+        } else {
+          const useSs = role.key === 'ssedge';
+          const edgeArea = Math.round(ex.perim * effDepth * 1.15 * 100) / 100;
+          ex.work.push({ id: 'i_seal', q: Math.round(ex.perim * effDepth * (useSs ? 1.2 : 1) * 100) / 100, u: '㎡', extraKey: role.key,
+            note: useSs ? '不锈钢折边→咬口→固定' : '折边收口→固定→打胶', calc: '周长×侧包深×系数' });
+          ex.mat.push({ n: role.n, u: '㎡', q: edgeArea, p: role.p, sheets: 0, wrap: false, extraKey: role.key,
+            calc: useSs ? '不锈钢包边：周长×侧包深×1.15' : '包边/边框：周长×侧包深×1.15' });
+        }
+      });
+    }
+    // 混合独立字：移除主配方默认估字，按原文指定的字种/单价补（有字数时按字数×字高算面积）
+    if (mixed.word) {
+      ex.work = ex.work.filter(x => x.id !== 'i_led');
+      ex.mat = ex.mat.filter(x => !(x.n && /发光字/.test(x.n)));
+      const qtyN2 = qty > 0 ? qty : 1;
+      const ca = (charQty && charH) ? charAreaSqm(charH, charW) : null;
+      const glowArea = ca ? Math.round(charQty * ca.area * 100) / 100 : Math.round(ex.area * 0.4 / qtyN2 * 100) / 100;
+      const charTxt = ca ? (charQty + '个字 · 字高' + charH + '米') : '按门头面积 40% 估字';
+      ex.work.push({ id: 'i_led', q: Math.round(glowArea * qtyN2 * 100) / 100, u: '㎡',
+        note: mixed.word.n + '安装', calc: charTxt + ' ≈ ' + glowArea + '㎡/套' });
+      ex.mat.push({ n: mixed.word.n, u: '㎡', q: Math.round(glowArea * qtyN2 * 100) / 100, p: mixed.word.p,
+        sheets: 0, wrap: false, calc: charTxt + ' ≈ ' + glowArea + '㎡/套' });
     }
     /* 单价库同名行覆盖配方材料价（2026-11-23）：只认精确同名，不做模糊匹配——
        单价库「铝塑板门头 650/㎡」是整门成品口径，绝不能套到材料行「铝塑板 95/㎡」上。
