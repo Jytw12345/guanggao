@@ -627,7 +627,7 @@ const SMART_DICT = [
   {k:['折边收口','折边折弯'], id:'i_fold'},
   {k:['长条灯箱','四面灯箱','四周灯箱'], id:'i_lightbox'},
   // 2026-12-23 中德广场党群服务中心清单：文化墙/基础装修细分词（长词在前，避免被车贴/KT板/木工/灯光抢）
-  {k:['玻璃防撞条','防撞条','玻璃窗贴','窗户贴','二楼玻璃贴','透明PVC超薄玻璃贴','磨砂玻璃贴'], id:'i_windowfilm'},
+  {k:['玻璃防撞条','防撞条','玻璃窗贴','窗户贴','二楼玻璃贴','透明PVC超薄玻璃贴','磨砂玻璃贴','磨砂膜','磨砂贴膜','磨砂玻璃膜'], id:'i_windowfilm'},
   {k:['PVC基层材质','覆亚克力','亚克力覆面','立体PVC字','立体字'], id:'i_pvcword'},
   {k:['三角亚克力磁吸板','亚克力磁吸','磁吸品牌墙','磁吸板','磁吸画面'], id:'i_acrylic'},
   {k:['宣绒布UV画面','宣绒布','定制UV画面','UV画面'], id:'i_wallsticker'},
@@ -867,7 +867,8 @@ const SMART_DICT = [
   {k:['铝塑板干挂','干挂铝塑板'], id:'i_aluclad'},
   {k:['铝塑板安装'], id:'i_fascia'},
   {k:['门式脚手架','移动脚手架','门架'], id:'i_mobilescaffold'},
-  {k:['安全网','防护网','密目网','护栏'], id:'i_safetynet'},
+  // 2026-12-28：「铁艺围栏 18米 高1.8米」与护栏同口径按长×高面积（parseFenceWH 已认「围栏」）
+  {k:['安全网','防护网','密目网','护栏','铁艺围栏','围栏','铁艺护栏','护栏网'], id:'i_safetynet'},
   {k:['生命线','安全绳','防坠器'], id:'i_lifeline'},
   {k:['结构验算','安全鉴定','结构鉴定','结构检测'], id:'i_structcheck'},
   {k:['荷载检测','承重检测','拉拔检测','荷载试验'], id:'i_loadtest'},
@@ -1070,14 +1071,18 @@ const SPECIAL_CALCS={
       const platH=Math.max(0,p.h-1.5);
       const layers=Math.max(1,Math.ceil(platH/1.7));
       const groups=Math.max(1,Math.ceil(p.w/1.8));
-      const units=layers*groups;
+      // 原文明确写了组数（「脚手架 4组」）时直接按组数计，不再用默认高度/宽度推导成 9 组
+      const byText=p.groups>0 ? Math.round(p.groups) : 0;
+      const units=byText || layers*groups;
+      const calcTxt=byText ? `按原文 ${byText}组` : `${layers}层×${groups}组 = ${units}组`;
       const warn=p.h>7?'高度超过 7 米：需专项施工方案 + 连墙件，四组以上连接稳固；建议让专业架子工搭设。'
         :p.h>3?'高度超过 3 米：两组须连接稳固、设连墙件，作业层设 1.2m 护栏 + 挡脚板。':'';
       return {
-        info:`平台高 ${platH.toFixed(1)}m → ${layers} 层 × ${groups} 组 = <b>${units} 组</b>门架单元`,
+        info:byText ? `原文写明 ${byText}组，按原文计 = <b>${units} 组</b>门架单元`
+          : `平台高 ${platH.toFixed(1)}m → ${layers} 层 × ${groups} 组 = <b>${units} 组</b>门架单元`,
         warn,
-        work:[{kind:'cqty',n:'脚手架搭拆人工',u:'组',q:units,p:p.erect,calc:`${layers}层×${groups}组 = ${units}组 × ${p.erect}元`}],
-        mat:[{n:'门式脚手架租赁',u:'组·天',q:units*p.days,p:p.rent,calc:`${units}组 × ${p.days}天 × ${p.rent}元`}]
+        work:[{kind:'cqty',n:'脚手架搭拆人工',u:'组',q:units,p:p.erect,calc:`${calcTxt} × ${p.erect}元`}],
+        mat:[{n:'门式脚手架租赁',u:'组·天',q:units*p.days,p:p.rent,calc:`${calcTxt} × ${p.days}天 × ${p.rent}元`}]
       };
     }
   },
@@ -1636,6 +1641,19 @@ const EXTRA_MIN_DEPTH = 0.1;
     return null;
   }
 
+  // 2026-12-28 B 批：围挡/喷绘/护栏「长30米 高2米」「30米 高2米」「高2米 长30米」合成面积。
+  // 只在明确围挡/喷绘/护栏语境下调用，避免普通「3米 高2米」误当面积。
+  function parseFenceWH(s) {
+    const t = String(s || '');
+    const a = t.match(/(\d+(?:\.\d+)?)\s*米\s*长?\s*[，,、\s]*高\s*(\d+(?:\.\d+)?)\s*米/i);
+    const b = t.match(/高\s*(\d+(?:\.\d+)?)\s*米\s*[，,、\s]*长?\s*(\d+(?:\.\d+)?)\s*米/i);
+    const m = a || b;
+    if (!m) return null;
+    const w = parseFloat(a ? m[1] : m[2]), h = parseFloat(a ? m[2] : m[1]);
+    if (!(w > 0 && h > 0)) return null;
+    return { w, h, area: Math.round(w * h * 1000) / 1000, perim: 2 * (w + h), desc: w + '×' + h + '米' };
+  }
+
   // 尺寸解析（整套方案按面积/周长计价用）：比 parseSize 多返回 w/h/perim；
   // 只写了「N㎡」没有长宽时 perim=0、areaOnly=true（按周长计价的项拿不到量，回退默认数量）。
   function parseDims(t) {
@@ -1659,6 +1677,8 @@ const EXTRA_MIN_DEPTH = 0.1;
     }
     m = t.match(/(\d+(?:\.\d+)?)\s*(?:㎡|m2|平方米|平方|平米)/i);
     if (m) return { w: 0, h: 0, area: parseFloat(m[1]), perim: 0, desc: parseFloat(m[1]) + '㎡', areaOnly: true };
+    // 2026-12-28 B 批：围挡/喷绘/护栏「长30米 高2米」也供整套方案按面积算量
+    if (/(?:围挡|围栏|护栏|挡板|喷绘)/i.test(t)) return parseFenceWH(t);
     return null;
   }
 
@@ -1689,16 +1709,20 @@ const EXTRA_MIN_DEPTH = 0.1;
     // 2026-12-28 P0：口语清单「3根3米杆子预埋安装+2个80x100cm铝板+1个60x90cm铝板」里
     // 加号连接的数量段原先只按逗号切，会和前一段物品名黏在一起，导致数量错位（3根杆→2个坑）。
     // 仅把「+数字+量词」前的加号当切段点；门头混合材质「铝塑板+铝方通」不含此结构，不受影响。
-    t = t.replace(/\s*\+\s*(?=\d+(?:\.\d+)?\s*(?:个|块|张|面|根|套|幅|条|件|处|片|只|支|台|组|座))/g, '，');
+    // 2026-12-28 P1：用换行而非逗号切，保证每段 pi 不同、lastAreaQty 不跨段串量。
+    // 仅把「+数字+量词」前的加号当切段点；「钢架+喷绘布 3×2」共享尺寸、「铝塑板+铝方通」均不受影响。
+    // 真正的组合式加号清单由 app 层 estRouteMultiSegments 逐段调用本函数，实现段内数量隔离。
+    t = t.replace(/\s*\+\s*(?=\d+(?:\.\d+)?\s*(?:个|块|张|面|根|套|幅|条|件|处|片|只|支|台|组|座))/g, '\n');
     const raw = t.split(/[，,、；;。：:\n\r]+/).map(s => s.trim()).filter(Boolean);
     let globalQty = null;
     {
-      const qa = t.match(/(\d+(?:\.\d+)?)\s*(?:个|块|张|面|根|套|幅|条|件|处|片|只|支|台|组|座)/g) || [];
-      if (qa.length === 1) { const n = parseFloat(qa[0]); if (n > 0) globalQty = n; }
+      // 段内数量隔离：多段输入时，唯一数量词只能归本段，不能套给其它段
+      const qa = t.match(/(\d+(?:\.\d+)?)\s*(?:个|块|张|面|根|套|幅|条|件|处|片|只|支|台|组|座|扇|把|对|间|辆|樘)/g) || [];
+      if (raw.length === 1 && qa.length === 1) { const n = parseFloat(qa[0]); if (n > 0) globalQty = n; }
     }
     const segs = [];
     raw.forEach((part, pi) => {
-      const re = /(\d+(?:\.\d+)?)\s*(个|块|张|面|根|套|幅|条|件|处|片|只|支|台|组|座)/g;
+      const re = /(\d+(?:\.\d+)?)\s*(个|块|张|面|根|套|幅|条|件|处|片|只|支|台|组|座|扇|把|对|间|辆|樘)/g;
       const cuts = []; let m;
       while ((m = re.exec(part)) !== null) cuts.push({ i: m.index, len: m[0].length });
       if (cuts.length <= 1) {
@@ -1744,14 +1768,16 @@ const EXTRA_MIN_DEPTH = 0.1;
       if (!seg) return;
       if (pi !== lastPart) { lastPart = pi; lastAreaQty = null; }
       let qty = null, fromGlobal = false;
-      const qm = seg.match(/(\d+(?:\.\d+)?)\s*(?:个|块|张|面|根|套|幅|条|件|处|片|只|支|台|组|座)/);
+      const qm = seg.match(/(\d+(?:\.\d+)?)\s*(?:个|块|张|面|根|套|幅|条|件|处|片|只|支|台|组|座|扇|把|对|间|辆|樘)/);
       if (qm) { qty = parseFloat(qm[1]); }
       else if (globalQty) { qty = globalQty; fromGlobal = true; }
       // 「门头招牌 6×2米 发光字5个60厘米」里的 5 是字的个数，不是 5 个门头。
       // 部件（发光字）被整体项 HOLISTIC 并掉后数量词还留在句子里 → 不能当整体项的套数。
       const charQty = !!(qm && /字\s*$/.test(seg.slice(Math.max(0, qm.index - 3), qm.index)));
-      // 尺寸：优先本段自带；没有就用同批摘出来的尺寸词（「搭桁架 绷喷绘布 3.5*4米」）
-      const sz = parseSize(seg) || (sizeStr ? parseSize(sizeStr) : null);
+      // 尺寸：优先本段自带；没有就用同批摘出来的尺寸词（「搭桁架 绷喷绘布 3.5*4米」）；
+      // 围挡/喷绘/护栏「长30米 高2米」按 30×2=60㎡ 合成面积
+      const sz = parseSize(seg) || (sizeStr ? parseSize(sizeStr) : null)
+        || (/(?:围挡|围栏|护栏|挡板|喷绘)/i.test(seg) ? parseFenceWH(seg) : null);
       let matches = [];
       // 整体项（一个整体含若干部件）：与部件同现时只算整体，否则同一面墙收两遍
       const HOLISTIC = { i_door: 1, i_board: 1, i_lb: 1, i_lightbox: 1, i_stage: 1, i_bgt: 1, i_softfilm: 1, i_suctionlb: 1 };
@@ -1897,7 +1923,13 @@ const EXTRA_MIN_DEPTH = 0.1;
         let it = getWorkItem(match.r.id); if (!it) return;
         // 纯米数兼容（2026-12-23）：桁架改按㎡后，用户仍可能写「桁架 20米」。
         // 这类没有宽×高的口语输入，把米数当工程量数字沿用（单位按㎡核对），不丢量、也不蹭后面的画面面积。
-        const meterFallback = it.u === '米' || it.id === 'i_truss';
+        // 2026-12-28：桁架既有「桁架 20米」纯米数口语，也有「桁架 10米×3米」宽×高尺寸串；
+        // 只有 meterQty 与紧邻的「数字米×数字米」尺寸串一致时才按面积（10×3=30㎡），
+        // 「桁架搭建 20米 喷绘布 6*3米」的 20 米属桁架自己，不蹭后面的画面尺寸。
+        const trussOwnDims = !!(sz && sz.area && meterQty != null
+          && (Math.abs(sz.w - meterQty) < 1e-6 || Math.abs(sz.h - meterQty) < 1e-6)
+          && new RegExp('(?:^|[^0-9.])' + meterQty + '\\s*米\\s*[×x*＊]\\s*\\d+(?:\\.\\d+)?\\s*米').test(seg));
+        const meterFallback = it.u === '米' || (it.id === 'i_truss' && !trussOwnDims);
         let areaUnit = AREA_UNITS.indexOf(it.u) >= 0;
         // 2026-12-23 清单式独立米数（「吧台桌 7.3米 靠玻璃桌eo颗粒板」）：整句只有一个独立米数、
         // 且无面积/尺寸串时，按㎡项也按该米数计工程量，避免退化成 1㎡；「6×3米」有尺寸串不触发。
@@ -1954,7 +1986,9 @@ const EXTRA_MIN_DEPTH = 0.1;
           calc = (mul > 1 ? mul + '套 × ' : '') + sz.desc + ' → 框架 ' + +(u.frame * mul).toFixed(2) + '米 + 后斜撑 '
             + +(u.brace * mul).toFixed(2) + '米 = ' + matQ + '米 ≈ ' + (u.sections * mul) + '节（' + u.sectionLen + '米/节）';
         } else if (useQty && useQty > 0) {
-          q = useQty; calc = (fromGlobal ? '整套×' + useQty + ' → ' : '') + useQty + it.u + (sz ? ' · ' + sz.desc : '');
+          const unitHint = qm && /扇|把|间|樘|对/.test(qm[0])
+            ? `（原文按${qm[0].replace(/[\d.\s]/g, '')}，工程量请核对）` : '';
+          q = useQty; calc = (fromGlobal ? '整套×' + useQty + ' → ' : '') + useQty + it.u + unitHint + (sz ? ' · ' + sz.desc : '');
         } else if (sz && sz.area) {
           // 只写了面积/尺寸，但该项按「个/套/台…」计价（2026-11-22 修）：
           // 原来直接把平方米数当个数（「灯箱 12㎡」→ 12 个灯箱，报价翻十几倍）。
@@ -1967,7 +2001,8 @@ const EXTRA_MIN_DEPTH = 0.1;
             q = +sz.area.toFixed(3);
             calc = sz.desc + ' = ' + q + '㎡ → 改按「' + tw.n + '」面积口径计价';
             lastAreaQty = q;
-          } else if (fam) {
+          } else if (fam || it.u === '字') {
+            // 「文化墙 5米×2.5米 亚克力字」：按字计价项不得把尺寸面积 12.5 当字数，退 1 字并提示核对
             q = 1;
             calc = sz.desc + '（' + sz.area.toFixed(2) + '㎡）→ 暂按 1' + it.u + '估，数量请核对';
           } else {
@@ -2520,7 +2555,11 @@ const EXTRA_MIN_DEPTH = 0.1;
     // 不因顺带提了一句拆旧就把整单判成纯拆除；「门头拆除 6×2米」等开头纯拆仍保持 true。
     const headPure = /^\s*(?:门头|店招|招牌|门脸)\s*(?:拆除|拆旧|拆掉)/.test(s);
     if (!headPure) {
-      const rest2 = rest.replace(/(?:[,，;；。\s]*(?:还得|还要|顺带|顺便|以及|并)?\s*(?:拆(?:除|旧|掉)?|撤除|清拆)\s*(?:原|旧)?\s*(?:门头|店招|招牌|门脸|脚手架|旧料|旧招牌)?)/gi, '');
+      // 2026-12-28 P0：倒装「门头拆旧 / 招牌拆除」同样是拆除语义，先整体剥离；
+      // 否则「喷绘布 8米×4米 + 门头拆旧 + 垃圾清运」剥离「拆旧」后剩下的「门头」
+      // 配合句首尺寸会被判成新建门头配方（多算钢架/方管，还吞掉垃圾清运）。
+      const rest1 = rest.replace(/(?:门头|店招|招牌|门脸)\s*(?:拆(?:除|旧|掉)?|撤除|清拆)/gi, '');
+      const rest2 = rest1.replace(/(?:[,，;；。\s]*(?:还得|还要|顺带|顺便|以及|并)?\s*(?:拆(?:除|旧|掉)?|撤除|清拆)\s*(?:原|旧)?\s*(?:门头|店招|招牌|门脸|脚手架|旧料|旧招牌)?)/gi, '');
       if (rest2 !== rest && /门头|店招|门脸|招牌/.test(rest2) && /\d/.test(rest2)) return false;
     }
     return true;
@@ -2815,9 +2854,16 @@ const EXTRA_MIN_DEPTH = 0.1;
     if (rawFaces && !faces.length) return null; // 传了 faces 但全无效：不退回单一尺寸路径，直接不识别
     // 2026-12-24：「宽度442cm，高度140cm」分离写法与「展开10.84㎡」显式面积
     const whSep = !faces ? parseDoorWH(t) : null;
+    // 2026-12-28 P0：门头主尺寸优先于后置辅件尺寸。「门头6x2米，发光字3个75cm，灯箱25cm×442cm」
+    // 原先 parseSize 的 cm 分支先命中灯箱 25×442cm=1.105㎡，把 6×2米 门头整体塌缩。
+    // 只剥掉「灯箱/发光字/字/贴纸/画面/标牌」等辅件名紧跟的尺寸×尺寸段供 parseSize 用，
+    // 不改 parseSize 全局口径，也不影响字数/显式面积等后续解析（仍读原始 t）。
+    const tSize = (!faces && !whSep)
+      ? t.replace(/(?:灯箱|发光字|字|贴纸|画面|标牌|标识牌|导视牌)[^，,、；;。+＋门头店招门脸招牌]{0,10}?\d+(?:\.\d+)?\s*(?:cm|厘米|公分|mm|毫米|米|m)?\s*[×x*＊.]\s*\d+(?:\.\d+)?\s*(?:cm|厘米|公分|mm|毫米|米|m)?/gi, ' ')
+      : t;
     const sz = whSep
       ? { w: whSep.w, h: whSep.h, area: whSep.w * whSep.h, perim: 2 * (whSep.w + whSep.h), desc: whSep.desc }
-      : parseSize(t);
+      : parseSize(tSize);
     const expArea = !faces ? parseExplicitArea(t, sz) : null;
     if (!faces && !sz && !expArea) return null;
     let w = 0, h = 0;
@@ -2866,7 +2912,11 @@ const EXTRA_MIN_DEPTH = 0.1;
       // 「个」前后允许任意段带单位的尺寸（字高/字宽，如「发光字高1.2米宽0.8米5个」「发光字5个高1.2米宽0.8米」）。
       // 用 (?:数字+单位 的?)* 吞掉这些尺寸段，只把「数字+个」当字数，避免尺寸夹在中间就匹配失败。
       const m5 = t.match(/(?:发光字|字)\s*[,，]?\s*(?:(?:高|宽)?\s*(?:\d+(?:\.\d+)?)\s*(?:mm|毫米|cm|厘米|公分|米|m)\s*(?:的)?\s*[,，]?\s*)*(\d+(?:\.\d+)?)\s*个\s*(?:(?:高|宽)?\s*(?:\d+(?:\.\d+)?)\s*(?:mm|毫米|cm|厘米|公分|米|m)\s*(?:的)?\s*[,，]?\s*)*/i);
-      const tailOk = m5 && /^(制作|安装|加工|焊接|施工|亮化|底下|上面|正面|侧面|旁边|另外|再加|还有|顺便|以及|并|底|顶|$|[，,、；;。\s])/i.test(t.slice(m5.index + m5[0].length));
+      // 2026-12-28 P0：「发光字4个 60厘米 + 拆旧门头」「发光字3个 75cm，灯箱25cm×442cm」里
+      // N个 后紧跟字高尺寸，已明确是字数而非门头套数或后续物料数量；不认 +/灯箱 会让 m5 失配，
+      // 随后 qm 把「4个」当门头套数，6×2米翻成 48㎡。仅「个」后无尺寸段时才靠白名单挡「5个射灯」。
+      const hasCharSize = m5 && /个\s*(?:(?:高|宽)?\s*\d+(?:\.\d+)?\s*(?:mm|毫米|cm|厘米|公分|米|m))/i.test(m5[0]);
+      const tailOk = m5 && (hasCharSize || /^(制作|安装|加工|焊接|施工|亮化|底下|上面|正面|侧面|旁边|另外|再加|还有|顺便|以及|并|底|顶|$|[+＋，,、；;。\s])/i.test(t.slice(m5.index + m5[0].length)));
       if (tailOk) cm = m5;
     }
     if (cm) {
@@ -2887,7 +2937,12 @@ const EXTRA_MIN_DEPTH = 0.1;
     if (/发光字|字/i.test(t)) {
       // 只认「宽+数字+单位」正向写法（如 宽0.8米 / 宽80厘米）；不认「数字+单位+宽」反向式，
       // 否则「高1.2米宽0.8米」里的「1.2米宽」会把字高误当字宽。
-      const wm = t.match(/宽(?!度)\s*(\d+(?:\.\d+)?)\s*(mm|毫米|cm|厘米|公分|米|m)?/i);
+      // 2026-12-28 P0：只在「发光字/字」之后的片段找字宽，并剔掉「宽X米高Y米」门头宽高连写，
+      // 否则「6米宽2米高铝塑板门头发光字五个字高六十厘米」会把门头宽 2米 当字宽（5×0.6×2=6㎡，应 3㎡）。
+      const gi = t.search(/发光字|LED字|灯字/);
+      const charCtx = (gi >= 0 ? t.slice(gi) : t.slice(t.search(/字/)))
+        .replace(/宽\s*\d+(?:\.\d+)?\s*(?:mm|毫米|cm|厘米|公分|米|m)?\s*高/gi, ' ');
+      const wm = charCtx.match(/宽(?!度)\s*(\d+(?:\.\d+)?)\s*(mm|毫米|cm|厘米|公分|米|m)?/i);
       if (wm) {
         const v = parseFloat(wm[1]);
         const cu = wm[2] || '';

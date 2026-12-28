@@ -250,6 +250,7 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     estCfg: () => ({ door: {}, synonyms: {} }),
     estCombos: () => [], estComboCoverScore: () => ({ hits: 0, total: 0 }), estComboHits: () => [],
     estComboMatches: () => ({ exact: [], cover: [] }), estOpenComboChoice: () => {},
+    estRouteMultiSegments: () => null,
     estOpenParseModeChoice: (t) => { pc._estOpenChoice = t; },
     estSpecialHits: () => ({ hits: [], spec: { label: '' } }),
     estParseWithCustom: (t) => [{ id: 'i_t', n: t, u: '项', q: 1 }],
@@ -1078,8 +1079,8 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
   console.log('\n=== AC. 单价库覆盖配方材料价 ===');
   ck('AC', '内核：配方材料行支持 catP 精确同名覆盖',
     estSrc.includes('cfg.catP') && estSrc.includes("x.calc += ' · 单价库'"));
-  ck('AC', 'app：三处 tryDoorRecipe 调用都传 catP',
-    (appSrc.match(/catP: estCatPriceMap\(\)/g) || []).length === 3 && appSrc.includes('function estCatPriceMap()'));
+  ck('AC', 'app：所有 tryDoorRecipe 调用都传 catP',
+    (appSrc.match(/catP: estCatPriceMap\(\)/g) || []).length >= 3 && appSrc.includes('function estCatPriceMap()'));
   const m1 = xsb.Estimate.tryDoorRecipe('门头 6米×2米 灯箱布', { catP: { '灯箱布（3M/透光布）': 50 } });
   const cloth1 = (m1.hits || []).find((h) => h.type === 'mat' && h.n === '灯箱布（3M/透光布）');
   ck('AC', '运行时：同名行覆盖配方价 35→50 并标注来源',
@@ -7751,8 +7752,11 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       dB && dC && Math.abs(dB.area - 10.84) < 1e-6 && Math.abs(dC.area - 10.84) < 1e-6
       && Math.abs(q(dB, 'i_steel') - 10.84) < 1e-6 && Math.abs(q(dC, 'i_steel') - 10.84) < 1e-6
       && Math.abs(q(dB, 'i_fold') - 20.7) < 1e-6 && q(dB, 'i_remove') > 0 && q(dC, 'i_remove') === 0);
-    ck('EC', '规范门头写法不回归（6×2米 3套仍按 5 面展开 45.6㎡）',
-      dD && Math.abs(q(dD, 'i_steel') - 45.6) < 1e-6 && Math.abs(q(dD, 'i_fascia') - 45.6) < 1e-6);
+    // 2026-12-28 P0-1 语义升级：旧版把「大发光字3个70cm」的 3 个当门头套数（45.6㎡），
+    // 与同组 A 用例「字数不污染门头套数」矛盾。现统一为门头 1 套 12㎡（5面 15.2㎡）+ 字 3×0.7=2.1㎡。
+    ck('EC', '规范门头写法不回归（6×2米 1套按 5 面展开 15.2㎡，3个70cm 仅计字数）',
+      dD && Math.abs(q(dD, 'i_steel') - 15.2) < 1e-6 && Math.abs(q(dD, 'i_fascia') - 15.2) < 1e-6
+      && Math.abs(q(dD, 'i_led') - 2.1) < 1e-6);
     // 2026-12-25 门头面材配方补全：5 类新材质 + 雪弗板归 PVC；不锈钢既有口径不动。
     const catNames = new Set();
     (E.CATALOG || []).forEach((g) => (g.rows || []).forEach((r) => catNames.add(r[1])));
@@ -8257,6 +8261,318 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       && /alter table public\.estimate_input_logs add column if not exists corrections/.test(sql)
       && /create policy "est_input_logs_update"[\s\S]{0,160}using \(user_id = auth\.uid\(\)\) with check \(user_id = auth\.uid\(\)\)/.test(sql)
       && /create policy "est_input_logs_delete"[\s\S]{0,180}public\.my_role\(\) = 'manager' or public\.my_can\('estimate_manage'\)/.test(sql));
+  }
+
+  // 2026-12-28 EJ：组合式/多施工项按段路由 + 方案点名消歧 + 段内数量隔离
+  {
+    const segSrc = appSrc.slice(appSrc.indexOf('function estScaffoldParams('),
+      appSrc.indexOf('/* 智能拆解：调内核 parseSpec */'));
+    const comboSrc = appSrc.slice(appSrc.indexOf('function estComboHits('),
+      appSrc.indexOf('/* 多套候选选择抽屉'));
+    const specialSrc = appSrc.slice(appSrc.indexOf('function estSpecialHits('),
+      appSrc.indexOf('/* ===== ', appSrc.indexOf('function estSpecialHits(')));
+    const mj = {
+      console, window: { Estimate: E }, Estimate: E, esc: (s) => String(s || ''),
+      estCfg: () => ({ door: {}, synonyms: {}, params: {} }),
+      estCombos: () => E.SCENE_COMBOS, estCatPriceMap: () => ({}), estCatalogPriceFor: () => null,
+      estCatalog: () => E.CATALOG, estParseWithCustom: (t) => E.parseSpec(t, {}),
+      estCatalogTextHits: () => [], _estUI: { doorExtras: {} },
+    };
+    vm.createContext(mj);
+    vm.runInContext(segSrc + '\n' + comboSrc + '\n' + specialSrc
+      + '\nthis.__api = { estSplitMultiSegments, estRouteMultiSegments, estComboMatches, estScaffoldParams, estSpecialHits };', mj);
+    const { estSplitMultiSegments, estRouteMultiSegments, estComboMatches } = mj.__api;
+    const pick = (r, kw) => (r && r.parsed || []).find((h) => String(h.n || '').includes(kw));
+    const count = (r, kw) => (r && r.parsed || []).filter((h) => String(h.n || '').includes(kw)).length;
+
+    ck('EJ', '门头语境与单场景不切段，只有多施工项清单才分段',
+      estSplitMultiSegments('门头 6米×2米 铝塑板 发光字4个 60厘米 + 拆旧门头 + 运输10公里').length === 1
+      && estSplitMultiSegments('指示牌 3套').length === 1
+      && estSplitMultiSegments('道旗 20套 + 刀旗 10套 + 横幅 8条 + 易拉宝 6个').length === 4
+      && estRouteMultiSegments('指示牌 3套') === null);
+
+    const rFlag = estRouteMultiSegments('道旗 20套 + 刀旗 10套 + 横幅 8条 + 易拉宝 6个');
+    const fl = (kw) => pick(rFlag, kw);
+    ck('EJ', '组合式 A：道旗/刀旗/横幅/易拉宝 4 项全出且各自数量不串',
+      rFlag && rFlag.parsePath === 'multi' && rFlag.parsed.length === 4
+      && fl('道旗').q === 20 && fl('刀旗').q === 10 && fl('横幅').q === 8 && fl('易拉宝').q === 6);
+
+    const rStage = estRouteMultiSegments('舞台搭建 40㎡ + 桁架背景 6米×3米 + 线阵音响 + 演讲台 + 长条桌10张 + 贵宾椅20把');
+    ck('EJ', '组合式 B：舞台/桁架/演讲台各归其量，不再把「10张」乘成 180㎡（桁架 6×3米按 18㎡）',
+      rStage && pick(rStage, '舞台/主席台搭建').q === 40 && pick(rStage, '桁架搭建').q === 18
+      && pick(rStage, '讲台/演讲台安装').q === 1
+      && !rStage.parsed.some((h) => h.q === 180));
+
+    const rDeco = estRouteMultiSegments('店铺室内装修整套 80㎡ + 墙面基层涂饰 + 玻璃贴膜 10㎡');
+    ck('EJ', '组合式 C：整套方案只展开点名段，单项段不被整套覆盖重复算',
+      rDeco && pick(rDeco, '玻璃贴膜/磨砂贴').q === 10
+      && count(rDeco, '墙面找平') === 1 && count(rDeco, '乳胶漆粉刷') === 1);
+
+    const rTwo = estRouteMultiSegments('党建文化墙整套 + 企业形象墙整套');
+    ck('EJ', '组合式 D：两套并列方案分别展开，不再互相包含吞并',
+      rTwo && /党建文化墙整套/.test(rTwo.autoInfo) && /企业形象墙整套/.test(rTwo.autoInfo)
+      && count(rTwo, '文化墙造型安装') === 2);
+
+    const ambig = E.SCENE_COMBOS.filter((c) => estComboMatches(c.n, E.SCENE_COMBOS).exact.length !== 1);
+    ck('EJ', 'P1 消歧：63 套方案点名全部单一命中（最长核心名优先，0 歧义）',
+      E.SCENE_COMBOS.length >= 60 && ambig.length === 0,
+      ambig.map((x) => x.n).join(', '));
+
+    const specNoCross = E.parseSpec('舞台 5套，横幅', {});
+    ck('EJ', 'P1 段内数量隔离：多段输入时唯一数量词不跨段套用给其它段',
+      specNoCross.length === 2 && specNoCross[0].q === 5 && specNoCross[1].q === 1
+      && !rStage.parsed.some((h) => h.q === 180));
+
+    ck('EJ', '主链接入：estSmartParse 仅在多施工项清单命中时走分段路由，门头路径保持原样',
+      /const multi = \(!picked && !skipCombo\) \? estRouteMultiSegments\(txt\) : null;/.test(appSrc)
+      && /if \(multi\) \{\s*parsed = multi\.parsed;/.test(appSrc)
+      && /\} else if \(isDoorText && Estimate\.tryDoorRecipe\)/.test(appSrc)
+      && !/projectAmount|laborFee|booking_adj/.test(segSrc));
+
+    // 2026-12-28 v219 P0 回归：v218 分段路由把跨 + 号强耦合的立杆交通指示牌拆散
+    const poleRaw = '3根3米杆子预埋安装+2个80x100cm方形铝板+1个60x90cm方形铝板+2个圆形铝板+60cm贴纸2张+A4贴纸两张';
+    const rPole = estRouteMultiSegments(poleRaw);
+    const pit = pick(rPole, '人工挖坑栽立柱'), con = pick(rPole, '混凝土浇筑基础');
+    const sign = pick(rPole, '交通标识牌/路牌安装'), uv = pick(rPole, 'UV板/写真裱板安装');
+    ck('EK', '立杆专项不被分段路由拆散：3坑+3浇筑+2.705㎡交通牌+2.705㎡裱贴，无室内墙贴/铝板标识牌',
+      rPole && rPole.parsePath === 'polesign' && rPole.parsed.length === 4
+      && pit && pit.q === 3 && con && con.q === 3
+      && sign && Math.abs(sign.q - 2.705) < 0.001 && uv && Math.abs(uv.q - 2.705) < 0.001
+      && /缺直径|直径待核对/.test(rPole.guessReason || '')
+      && !rPole.parsed.some((h) => /墙贴|铝板标识牌/.test(h.n || '')));
+
+    const rPoleMix = estRouteMultiSegments('3根3米杆子预埋安装+2个80x100cm方形铝板+2个圆形铝板+围挡30米');
+    ck('EK', '立杆专项与独立施工项混搭：专项完整保留且围挡段照常识别合并',
+      rPoleMix && rPoleMix.parsed.length === 5 && pick(rPoleMix, '交通标识牌/路牌安装')
+      && pick(rPoleMix, '工地围挡安装').q === 30);
+
+    const rPoleDia = estRouteMultiSegments('2根2.5米立柱预埋安装+1个80x100cm铝板+2个圆形铝板直径60cm');
+    ck('EK', '立杆专项写了圆形直径时不再标猜测，面积按实算 1.365㎡',
+      rPoleDia && !rPoleDia.guessReason
+      && Math.abs(pick(rPoleDia, '交通标识牌/路牌安装').q - 1.365) < 0.001);
+
+    // 2026-12-28 v220 P0 三条金额级错量
+    const dq = (d, id) => { const h = (d.hits || []).find(x => x.id === id); return h ? h.q : 0; };
+    const p1 = E.tryDoorRecipe('门头 6米×2米 铝塑板 发光字4个 60厘米 + 拆旧门头 + 运输10公里', {});
+    ck('EL', 'P0-1：「发光字4个 60厘米 + 并列项」不把 4 当门头套数，6×2米保持 12㎡（15.2㎡ 5面）',
+      p1 && Math.abs(p1.area - 12) < 1e-6 && p1.qty === 1 && p1.charQty === 4
+      && Math.abs(dq(p1, 'i_steel') - 15.2) < 1e-6 && Math.abs(dq(p1, 'i_led') - 2.4) < 1e-6);
+
+    const p2 = E.tryDoorRecipe('门头6x2米，发光字3个 75cm，灯箱25cm×442cm', {});
+    const p2lb = E.tryDoorRecipe('3M灯箱布门头 6×2米', {});
+    ck('EL', 'P0-2：门头主尺寸优先于后置灯箱尺寸，6×2米=12㎡ 且灯箱 1.105㎡ 独立保留；灯箱布门头不误伤',
+      p2 && Math.abs(p2.area - 12) < 1e-6 && p2.charQty === 3
+      && Math.abs(dq(p2, 'i_steel') - 15.2) < 1e-6 && Math.abs(dq(p2, 'i_led') - 2.25) < 1e-6
+      && Math.abs(dq(p2, 'i_lightbox') - 1.105) < 1e-6
+      && p2lb && p2lb.recipe.key === 'lightbox' && Math.abs(p2lb.area - 12) < 1e-6);
+
+    const p3 = E.tryDoorRecipe('6米宽2米高铝塑板门头发光字五个字高六十厘米', {});
+    const p3w = E.tryDoorRecipe('门头6米宽2米高 发光字 高1.2米 宽0.8米 5个', {});
+    ck('EL', 'P0-3：门头宽高连写「6米宽2米高」不当字宽，5×0.6=3㎡；真正字宽「宽0.8米」仍照常生效',
+      p3 && Math.abs(p3.area - 12) < 1e-6 && Math.abs(dq(p3, 'i_led') - 3) < 1e-6
+      && p3w && Math.abs(dq(p3w, 'i_led') - 4.8) < 1e-6);
+
+    // 2026-12-28 EM（A 批）：整套×N 乘数、专项互斥、脚手架原文组数、扇量词、面积不串字数
+    const rCombo3 = estRouteMultiSegments('停车场导视牌整套 3套 + 地面打孔装螺丝');
+    ck('EM', 'A1：整套×3 不再被自身方案名屏蔽，各工序按 3 套放大',
+      rCombo3 && rCombo3.parsed.length === 5
+      && pick(rCombo3, '人工挖坑栽立柱').q === 3
+      && pick(rCombo3, '指示牌/导视牌安装').q === 3
+      && pick(rCombo3, '喷绘/写真画面更换').q === 9
+      && /if \(x === combo\) return false;/.test(appSrc)
+      && /if \(x === c\) return false;/.test(appSrc));
+
+    const rMon = estRouteMultiSegments('精神堡垒 3米高 + 土建基础 1个');
+    const monHits = rMon ? rMon.parsed : mj.__api.estSpecialHits('monument').hits;
+    ck('EM', 'A1：精神堡垒专项自带基础时不再叠加土建基础，无两套基坑/混凝土',
+      rMon === null && appSrc.includes('!/精神堡垒|立式标识/.test(txt)')
+      && monHits.length === 12
+      && monHits.filter((h) => /基坑/.test(h.n || '')).length === 1
+      && monHits.filter((h) => /商品混凝土/.test(h.n || '')).length === 1);
+
+    const sc4 = E.SPECIAL_CALCS.scaffold.compute({ h: 6, w: 4, days: 2, rent: 12, erect: 60, groups: 4 });
+    const scDef = E.SPECIAL_CALCS.scaffold.compute({ h: 6, w: 4, days: 2, rent: 12, erect: 60 });
+    const rSc = estRouteMultiSegments('脚手架 4组 + 吊篮 2台');
+    ck('EM', 'A2：脚手架原文写「4组」直接按 4 组计，无原文仍按默认 3层×3组=9组',
+      sc4.work[0].q === 4 && sc4.mat[0].q === 8 && scDef.work[0].q === 9
+      && rSc && pick(rSc, '脚手架搭拆人工').q === 4 && pick(rSc, '门式脚手架租赁').q === 8);
+
+    const spFan = E.parseSpec('玻璃门贴膜 3扇', {});
+    ck('EM', 'A3：「扇」进量词表，3扇不再退化为 1㎡且标注原文口径',
+      spFan.length === 1 && spFan[0].q === 3 && /原文按扇/.test(spFan[0].calc || ''));
+
+    const spWall = E.parseSpec('文化墙 5米×2.5米 亚克力字', {});
+    const wallShape = spWall.find((h) => /文化墙造型/.test(h.n || ''));
+    const wallWord = spWall.find((h) => /亚克力字/.test(h.n || ''));
+    ck('EM', 'A3：计字单位不再把尺寸面积 12.5 塞给字数，退 1 字并提示核对',
+      wallShape && Math.abs(wallShape.q - 12.5) < 0.001
+      && wallWord && wallWord.q === 1 && /暂按 1字估/.test(wallWord.calc || ''));
+
+    const rDoorReg = E.tryDoorRecipe('门头 6米×2米 铝塑板 发光字4个 60厘米 + 拆旧门头 + 运输10公里', {});
+    ck('EM', 'A 批门头全量回归：门头配方 12㎡/15.2㎡/字 2.4㎡ 不受量词与面积保护影响',
+      rDoorReg && Math.abs(rDoorReg.area - 12) < 1e-6
+      && Math.abs(dq(rDoorReg, 'i_steel') - 15.2) < 1e-6 && Math.abs(dq(rDoorReg, 'i_led') - 2.4) < 1e-6);
+
+    // 2026-12-28 BN（B 批）：门头路径独占截断 + 围挡长高面积
+    const rDoorPlan = estRouteMultiSegments('发光字门头整套 + 灯箱画面更换 + 外墙清洗');
+    ck('BN', 'B1：「发光字门头整套 + 灯箱画面更换 + 外墙清洗」不再被门头尺寸护栏截断为 0 项',
+      rDoorPlan && rDoorPlan.parsed.length === 7
+      && pick(rDoorPlan, '门头/招牌整体安装') && pick(rDoorPlan, '发光字安装')
+      && pick(rDoorPlan, '灯箱安装（成品）') && pick(rDoorPlan, '外墙清洗'));
+
+    const rDoorPlusLb = estRouteMultiSegments('6米×2米 铝塑板门头 + 3米×1米 卡布灯箱');
+    ck('BN', 'B1：门头 + 独立带尺寸卡布灯箱切段合并，门头 15.2㎡ 与独立灯箱 3㎡ 都在',
+      rDoorPlusLb && rDoorPlusLb.parsed.length === 10
+      && Math.abs(pick(rDoorPlusLb, '门头钢架焊接/加固').q - 15.2) < 0.001
+      && Math.abs(pick(rDoorPlusLb, '门头灯箱安装').q - 3) < 0.001);
+
+    const longDoor = '门头 442cm×140cm 镀锌方管龙骨 + 彩钢长城板底板 0.4mm 厚 10.84㎡ 折边收口 20.7m 大发光字 3个 75cm一个字 小发光字 16个 19cm 一个 标志 62cm 一个 正面底下 长条灯箱 25cm×442cm 铝合金扣板 15个 四面灯箱';
+    const dLong = E.tryDoorRecipe(longDoor, {});
+    ck('BN', 'B1 门头全量回归：门头内部加号、拆旧/运输并列仍不切段，442cm 长句保持 10.84㎡ 整体配方',
+      estSplitMultiSegments(longDoor).length === 1
+      && estSplitMultiSegments('门头 6米×2米 铝塑板 发光字4个 60厘米 + 拆旧门头 + 运输10公里').length === 1
+      && dLong && Math.abs(dLong.area - 10.84) < 1e-6 && dLong.hits.length === 14
+      && /namedPlan/.test(appSrc));
+
+    const spFence = E.parseSpec('围挡 30米 高2米 喷绘布画面', {});
+    const spFenceRev = E.parseSpec('围挡 高2米 长30米', {});
+    const dimFence = E.parseDims('围挡 30米 高2米');
+    ck('BN', 'B2：围挡「长30米 高2米」正反写法均按 60㎡，parseDims 同步给整套方案',
+      spFence.length === 2 && spFence.every((h) => Math.abs(h.q - 60) < 0.001)
+      && spFenceRev.length === 1 && Math.abs(spFenceRev[0].q - 60) < 0.001
+      && dimFence && Math.abs(dimFence.area - 60) < 0.001);
+
+    const rFence = estRouteMultiSegments('围挡 30米 高2米 喷绘布画面 + 拆旧围挡 + 清运');
+    ck('BN', 'B2 主链：围挡/喷绘布各 60㎡，拆旧与清运照常合并',
+      rFence && Math.abs(pick(rFence, '工地围挡安装').q - 60) < 0.001
+      && Math.abs(pick(rFence, '喷绘布张拉').q - 60) < 0.001
+      && pick(rFence, '旧字/旧招牌拆除') && pick(rFence, '建筑垃圾清运'));
+  }
+
+  // 2026-12-28 BO（两条金额级 P0）：倒装「门头拆旧」不进门头新做配方；新做形象墙不误命中发光字维修整套
+  {
+    const comboSrc2 = appSrc.slice(appSrc.indexOf('function estComboHits('),
+      appSrc.indexOf('/* 多套候选选择抽屉'));
+    const segSrc2 = appSrc.slice(appSrc.indexOf('function estScaffoldParams('),
+      appSrc.indexOf('/* 智能拆解：调内核 parseSpec'));
+    const specialSrc2 = appSrc.slice(appSrc.indexOf('function estSpecialHits('),
+      appSrc.indexOf('/* ===== ', appSrc.indexOf('function estSpecialHits(')));
+    const mj2 = {
+      console, window: { Estimate: E }, Estimate: E, esc: (s) => String(s || ''),
+      estCfg: () => ({ door: {}, synonyms: {}, params: {} }),
+      estCombos: () => E.SCENE_COMBOS, estCatPriceMap: () => ({}), estCatalogPriceFor: () => null,
+      estCatalog: () => E.CATALOG, estParseWithCustom: (t) => E.parseSpec(t, {}),
+      estCatalogTextHits: () => [], _estUI: { doorExtras: {} },
+    };
+    vm.createContext(mj2);
+    vm.runInContext(segSrc2 + '\n' + comboSrc2 + '\n' + specialSrc2
+      + '\nthis.__api = { estRouteMultiSegments, estComboMatches };', mj2);
+    const { estRouteMultiSegments, estComboMatches } = mj2.__api;
+    const pick2 = (r, kw) => (r && r.parsed || []).find((h) => String(h.n || '').includes(kw));
+    const hasId = (r, id) => (r && r.parsed || []).some((h) => h.id === id);
+
+    const rmRaw = '喷绘布 8米×4米 + 门头拆旧 + 垃圾清运';
+    const rRm = estRouteMultiSegments(rmRaw);
+    ck('BO', 'P0-1：倒装「门头拆旧」按拆除语义，喷绘布32㎡+拆旧+清运不误进门头新做配方',
+      E.isRemoveOnly(rmRaw) === true && E.isDoorText(rmRaw) === false && E.tryDoorRecipe(rmRaw, {}) === null
+      && rRm && Math.abs(pick2(rRm, '喷绘布张拉').q - 32) < 0.001
+      && pick2(rRm, '旧字/旧招牌拆除') && pick2(rRm, '建筑垃圾清运')
+      && !hasId(rRm, 'i_door') && !hasId(rRm, 'i_steel'));
+    ck('BO', 'P0-1 不误伤：新建+顺带拆旧门头仍走门头配方（12㎡/10.84㎡）',
+      !E.isRemoveOnly('门头 6米×2米 铝塑板 发光字4个 60厘米 + 拆旧门头 + 运输10公里')
+      && Math.abs(E.tryDoorRecipe('门头 6米×2米 铝塑板 发光字4个 60厘米 + 拆旧门头 + 运输10公里', {}).area - 12) < 1e-6
+      && !E.isRemoveOnly('门头 442cm×140cm 镀锌方管龙骨 + 彩钢长城板底板 0.4mm 厚 10.84㎡ 折边收口 20.7m 大发光字 3个 75cm一个字 小发光字 16个 19cm 一个 标志 62cm 一个 正面底下 长条灯箱 25cm×442cm 铝合金扣板 15个 四面灯箱')
+      && Math.abs(E.tryDoorRecipe('门头 442cm×140cm 镀锌方管龙骨 + 彩钢长城板底板 0.4mm 厚 10.84㎡ 折边收口 20.7m 大发光字 3个 75cm一个字 小发光字 16个 19cm 一个 标志 62cm 一个 正面底下 长条灯箱 25cm×442cm 铝合金扣板 15个 四面灯箱', {}).area - 10.84) < 1e-6);
+
+    const wallNew = '形象墙 5米×2.5米 发光字';
+    const mWallNew = estComboMatches(wallNew, E.SCENE_COMBOS);
+    const spWallNew = E.parseSpec(wallNew, {});
+    ck('BO', 'P0-2：新做形象墙不被 cover 层误命中「发光字维修整套」，按背景墙12.5㎡拆',
+      !mWallNew.cover.some((x) => x.c.n === '发光字维修整套')
+      && spWallNew.length === 1 && spWallNew[0].id === 'i_bgt' && Math.abs(spWallNew[0].q - 12.5) < 0.001
+      && !spWallNew.some((h) => h.id === 'i_repair' || h.id === 'i_ledchange'));
+    ck('BO', 'P0-2 不误伤：显式维修词仍命中发光字维修整套（点名路径）',
+      estComboMatches('发光字维修整套', E.SCENE_COMBOS).exact.some((x) => x.c.n === '发光字维修整套')
+      && estComboMatches('形象墙 发光字维修 3个', E.SCENE_COMBOS).exact.some((x) => x.c.n === '发光字维修整套'));
+
+    // 2026-12-28 BP：第1类返工信号——分段尺寸丢失导致喷绘布/桁架面积塌缩
+    const trussDims = E.parseSpec('桁架 10米×3米', {});
+    const trussMeter = E.parseSpec('桁架 20米', {});
+    ck('BP', '桁架宽×高按面积 30㎡，纯米数「桁架 20米」仍按 20㎡兜底',
+      trussDims.length === 1 && trussDims[0].id === 'i_truss' && Math.abs(trussDims[0].q - 30) < 0.001
+      && trussMeter.length === 1 && trussMeter[0].id === 'i_truss' && Math.abs(trussMeter[0].q - 20) < 0.001);
+    const rShare = estRouteMultiSegments('桁架背景 6米×3米 + 喷绘布画面');
+    ck('BP', '同句唯一尺寸继承：桁架 18㎡ + 无尺寸喷绘布画面 18㎡，不再塌缩成 1㎡',
+      rShare && Math.abs(pick2(rShare, '桁架搭建').q - 18) < 0.001
+      && Math.abs(pick2(rShare, '喷绘布张拉').q - 18) < 0.001);
+    const rOwn = estRouteMultiSegments('户外喷绘 10米×3米 + 桁架 10米×3米 + 运输20公里');
+    ck('BP', '多段各自带尺寸不误继承：喷绘布 30㎡ + 桁架 30㎡ + 运输 1趟',
+      rOwn && Math.abs(pick2(rOwn, '喷绘布张拉').q - 30) < 0.001
+      && Math.abs(pick2(rOwn, '桁架搭建').q - 30) < 0.001
+      && pick2(rOwn, '市内运输（装卸人工）').q === 1);
+  }
+
+  // 2026-12-28 BQ（TOP2–5）：会场租赁简写、多段并列与面积继承、无尺寸占位显性化、铁艺围栏按面积
+  {
+    const segSrcQ = appSrc.slice(appSrc.indexOf('function estSplitMultiSegments(txt) {'),
+      appSrc.indexOf('/* 智能拆解：调内核 parseSpec'));
+    const comboSrcQ = appSrc.slice(appSrc.indexOf('function estComboHits('),
+      appSrc.indexOf('/* 多套候选选择抽屉'));
+    const specialSrcQ = appSrc.slice(appSrc.indexOf('function estSpecialHits('),
+      appSrc.indexOf('/* ===== ', appSrc.indexOf('function estSpecialHits(')));
+    const mjQ = {
+      console, window: { Estimate: E }, Estimate: E, esc: (s) => String(s || ''),
+      estCfg: () => ({ door: {}, synonyms: {}, params: {} }),
+      estCombos: () => E.SCENE_COMBOS, estCatPriceMap: () => ({}), estCatalogPriceFor: () => null,
+      estCatalog: () => E.CATALOG, estParseWithCustom: (t) => E.parseSpec(t, {}),
+      estCatalogTextHits: () => [], _estUI: { doorExtras: {} },
+    };
+    vm.createContext(mjQ);
+    vm.runInContext(segSrcQ + '\n' + comboSrcQ + '\n' + specialSrcQ
+      + '\nthis.__api = { estRouteMultiSegments, estVenueRentalHits, estUnknownPlusSegs };', mjQ);
+    const { estRouteMultiSegments, estVenueRentalHits, estUnknownPlusSegs } = mjQ.__api;
+    const pickQ = (r, kw) => (r && r.parsed || []).find((h) => String(h.n || '').includes(kw));
+    const hasIdQ = (r, id) => (r && r.parsed || []).some((h) => h.id === id);
+
+    const rVenue = estRouteMultiSegments('舞台搭建 40㎡ + 桁架背景 6米×3米 + 线阵音响 2套 + 演讲台 + 长条桌10张 + 贵宾椅20把');
+    ck('BQ', 'TOP2 会场租赁简写：线阵音响2套/长条桌10套/贵宾椅20套按单价库出，不再误判灯具架设',
+      rVenue && Math.abs(pickQ(rVenue, '舞台/主席台搭建').q - 40) < 0.001
+      && Math.abs(pickQ(rVenue, '桁架搭建').q - 18) < 0.001
+      && pickQ(rVenue, '线阵音响4+2').q === 2 && pickQ(rVenue, '长条桌1.2').q === 10
+      && pickQ(rVenue, '贵宾椅子').q === 20 && !hasIdQ(rVenue, 'i_lamp'));
+    const rVenue2 = estRouteMultiSegments('会场设备租赁 音柱音响 2套 + 长条桌1.2米 10张');
+    ck('BQ', 'TOP2：音柱音响2套不误判灯具架设，长条桌规格「1.2米」不抢数量「10张」',
+      rVenue2 && pickQ(rVenue2, '音柱音响').q === 2 && pickQ(rVenue2, '长条桌1.2').q === 10
+      && !hasIdQ(rVenue2, 'i_lamp') && estVenueRentalHits('长条桌1.8米 5张').wid === 'vr:table18');
+
+    const spFrost = E.parseSpec('磨砂膜 15㎡', {});
+    ck('BQ', 'TOP3：「磨砂膜 15㎡」补入玻璃贴膜词库，按 15㎡ 面积口径',
+      spFrost.length === 1 && spFrost[0].id === 'i_windowfilm' && Math.abs(spFrost[0].q - 15) < 0.001);
+    const rFenceRm = estRouteMultiSegments('围挡 30米 高2米 喷绘布画面 + 拆旧围挡 + 清运');
+    ck('BQ', 'TOP3 面积口径：「拆旧围挡」继承同句围挡 60㎡，不再塌缩成 1㎡',
+      rFenceRm && Math.abs(pickQ(rFenceRm, '工地围挡安装').q - 60) < 0.001
+      && Math.abs(pickQ(rFenceRm, '喷绘布张拉').q - 60) < 0.001
+      && Math.abs(pickQ(rFenceRm, '旧字/旧招牌拆除').q - 60) < 0.001);
+    const unk1 = estUnknownPlusSegs('玻璃门贴膜 3扇 + 拉手 6个');
+    const unk2 = estUnknownPlusSegs('地贴 20张 40x60cm + 车位线 50米');
+    ck('BQ', 'TOP3 无计价项段不静默漏：拉手/车位线进未识别段提示，且不误伤精神堡垒整句专项',
+      unk1.some((s) => /拉手 6个/.test(s)) && unk2.some((s) => /车位线 50米/.test(s))
+      && estRouteMultiSegments('精神堡垒 3米高 + 土建基础 1个') === null
+      && estUnknownPlusSegs('玻璃贴膜 10㎡ + 磨砂膜 15㎡').length === 0);
+
+    const rPlan = estRouteMultiSegments('发光字门头整套 + 灯箱画面更换 + 外墙清洗');
+    ck('BQ', 'TOP4 无尺寸门头整套：1㎡ 占位显式标「暂按 1㎡ 占位，请补尺寸重拆」，不臆造面积',
+      rPlan && rPlan.parsed.length === 7
+      && ['i_door', 'i_led', 'i_steel', 'i_remove'].every((id) => {
+        const h = rPlan.parsed.find((x) => x.id === id);
+        return h && /暂按 1㎡ 占位/.test(String(h.calc || ''));
+      })
+      && !estRouteMultiSegments('企业文化墙整套 12㎡ + 指示牌 3套').parsed.some((h) => /暂按 1㎡ 占位/.test(String(h.calc || ''))));
+
+    const spRail = E.parseSpec('铁艺围栏 18米 高1.8米', {});
+    ck('BQ', 'TOP5：「铁艺围栏 18米 高1.8米」按长×高 32.4㎡，不误伤围挡 60㎡',
+      spRail.length === 1 && spRail[0].id === 'i_safetynet' && Math.abs(spRail[0].q - 32.4) < 0.001
+      && Math.abs(E.parseSpec('围挡 30米 高2米', {})[0].q - 60) < 0.001);
   }
 
   console.log(`\n=== 汇总：${PASS} 通过 / ${FAIL} 失败 ===`);
