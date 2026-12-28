@@ -5344,6 +5344,45 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     ck('BZ', '说明书 v4.06 讲清工程部=109门店、门店不能单方加急/折扣',
       helpBz.includes('使用说明书 v4.06') && helpBz.includes('109广告工程部')
       && helpBz.includes('不能单方给自己加急或打折') && helpBz.includes('该勾选框也只对工程部显示'));
+    // 16) 派工/移除权限口径（2026-12-28）：门店店长无，工程部店长+施工人员有
+    const canSrc = a.slice(a.indexOf('const myRole ='), a.indexOf('const perm ='));
+    const canCtx = { console, ROLE: { MANAGER: "manager", STORE: "store_manager", WORKER: "worker" } };
+    vm.createContext(canCtx);
+    vm.runInContext(canSrc + '\nthis.__set=(r,s,u)=>{ currentProfile={role:r,storeId:s}; currentUser={id:u||"u1"}; userPerms={}; };'
+      + '\nthis.__ov=(u,p)=>{userPerms[u]=p;}; this.__can=can; this.__def=DEFAULT_ROLE_PERMS;', canCtx);
+    ck('BZ', '默认模板：门店店长无派工/移除权，施工人员角色有',
+      canCtx.__def.store_manager.worker_assign === false
+      && canCtx.__def.store_manager.worker_unassign === false
+      && canCtx.__def.worker.worker_assign === true
+      && canCtx.__def.worker.worker_unassign === true);
+    canCtx.__set('store_manager', '105zhongde', 'u1');
+    ck('BZ', '门店店长无分配/移除安装人员权限',
+      !canCtx.__can('worker_assign') && !canCtx.__can('worker_unassign'));
+    canCtx.__set('store_manager', 'mrhtvlu34t4rq', 'u2');
+    ck('BZ', '工程部店长有分配/移除安装人员权限（门店兜底）',
+      canCtx.__can('worker_assign') && canCtx.__can('worker_unassign'));
+    canCtx.__set('worker', 'mrhtvlu34t4rq', 'u3');
+    ck('BZ', '工程部施工人员有分配/移除安装人员权限',
+      canCtx.__can('worker_assign') && canCtx.__can('worker_unassign'));
+    canCtx.__set('worker', '106beihu', 'u4');
+    ck('BZ', '施工人员角色默认派工权未收紧（不改既有模板）',
+      canCtx.__can('worker_assign') && canCtx.__can('worker_unassign'));
+    canCtx.__set('store_manager', 'mrhtvlu34t4rq', 'u5');
+    canCtx.__ov('u5', { worker_assign: false, worker_unassign: false });
+    ck('BZ', '个性权限显式关闭可收回工程部兜底',
+      !canCtx.__can('worker_assign') && !canCtx.__can('worker_unassign'));
+    canCtx.__set('store_manager', '105zhongde', 'u6');
+    canCtx.__ov('u6', { worker_assign: true, worker_unassign: true });
+    ck('BZ', '个性权限显式授予可给门店店长开派工/移除',
+      canCtx.__can('worker_assign') && canCtx.__can('worker_unassign'));
+    canCtx.__set('manager', null, 'u7');
+    ck('BZ', '总经理恒有派工/移除权',
+      canCtx.__can('worker_assign') && canCtx.__can('worker_unassign'));
+    const sqlAssign = fs.readFileSync(path.join(ROOT, 'supabase_schema.sql'), 'utf8');
+    const rbAssign = fs.readFileSync(path.join(ROOT, 'supabase_rbac_migration.sql'), 'utf8');
+    ck('BZ', '云端 my_can 同步工程部兜底且个性权限优先（含旧聚合键 assign_worker）',
+      [sqlAssign, rbAssign].every((s) =>
+        /user_permissions where profile_id = auth\.uid\(\)\),\s*--[^\n]*\n[\s\S]{0,200}\(select true\s+where coalesce\(public\.my_store\(\), ''\) = 'mrhtvlu34t4rq'[\s\S]{0,160}cap in \('worker_assign','worker_unassign','assign_worker'\)/.test(s)));
   }
 
   console.log('\n=== PC. 按项计件结算（取消分成池，工费全额按认领项分） ===');
@@ -7911,6 +7950,104 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
           && r3 && Math.abs(q(r3, 'i_remove') - 36) < 1e-6
           && pure.length === 1 && pure[0].id === 'i_remove' && pure[0].q === 10;
       })());
+    // 当天特急卡片时间行防遮挡 + 跨天时长口径（2026-12-28）
+    const cardTimeAnchor = appSrc.indexOf('<!-- 预约时段（高亮 + 时长标签） -->');
+    const timeStart = appSrc.indexOf('const s = projectStart(p), e = projectEnd(p);', cardTimeAnchor);
+    const timeVars = appSrc.slice(timeStart, appSrc.indexOf('return `', timeStart));
+    const tCtx = {
+      esc: (v) => String(v),
+      projectStart: (p) => new Date(p.startTime),
+      projectEnd: (p) => new Date(p.endTime),
+      getBookedSegments: (p) => [{ start: new Date(p.startTime), end: new Date(p.endTime) }],
+      bookingRushChipHtml: (p) => (p.bookingAdj && p.bookingAdj.level === 'sameday'
+        ? '<span class="resched-dir resched-dir--early">⚡ 当天特急</span>' : ''),
+      rescheduleDirectionChipHtml: () => '',
+      canQuickEdit: true,
+      isAppointmentLocked: () => false,
+      perm: { applyReschedule: () => false },
+    };
+    vm.createContext(tCtx);
+    vm.runInContext('this.__render = function(p) {' + timeVars
+      + '\nreturn { dateStr, timeStr, durationLabel, rush: bookingRushChipHtml(p) }; }', tCtx);
+    const tSame = tCtx.__render({ startTime: '2026-12-28T09:30:00', endTime: '2026-12-28T12:00:00', bookingAdj: { level: 'sameday' } });
+    const tCross = tCtx.__render({ startTime: '2026-12-28T09:10:00', endTime: '2026-12-29T09:00:00', bookingAdj: { level: 'sameday' } });
+    const tPlain = tCtx.__render({ startTime: '2027-01-04T08:00:00', endTime: '2027-01-04T10:00:00' });
+    ck('ED', '卡片时间行：当天特急单日完整显示日期/时段/时长与特急徽章',
+      tSame.dateStr === '2026-12-28' && tSame.timeStr === '09:30 ~ 12:00'
+      && tSame.durationLabel.includes('2小时30分钟') && !tSame.durationLabel.includes('跨天')
+      && tSame.rush.includes('当天特急'));
+    ck('ED', '卡片时间行：跨天次日缩写为「次日 HH:MM」且时长标「跨天」',
+      tCross.timeStr === '09:10 ~ 次日 09:00'
+      && tCross.durationLabel.includes('跨天 23小时50分钟')
+      && !tCross.timeStr.includes('2026-12-29 09:00'));
+    ck('ED', '卡片时间行：普通单日不出现跨天标记',
+      tPlain.timeStr === '08:00 ~ 10:00' && tPlain.durationLabel.includes('2小时')
+      && !tPlain.durationLabel.includes('跨天'));
+    const cssCard = fs.readFileSync(path.join(ROOT, 'styles.css'), 'utf8');
+    ck('ED', '卡片时间行 CSS：时间与徽章组分行自适应，日期不被压窄溢出',
+      /\.card-highlight \{\s*display: flex;\s*flex-wrap: wrap;/.test(cssCard)
+      && /\.card-highlight__body \{[\s\S]{0,160}min-width: min-content;/.test(cssCard)
+      && /\.card-highlight__extras \{[\s\S]{0,180}flex-wrap: wrap;/.test(cssCard)
+      && !/\.card-highlight__extras \{[\s\S]{0,180}flex-shrink: 0;/.test(cssCard));
+  }
+
+  // 2026-12-28：白天误填「结束早于开始」护栏（时长卡红字 + 保存前确认，夜班不打扰）
+  {
+    const guardStart = appSrc.indexOf('function suspiciousOvernightSegs(segs)');
+    const guardEnd = appSrc.indexOf('function sumHours(project)');
+    const guardSrc = appSrc.slice(guardStart, guardEnd);
+    const gCtx = { console, esc: (s) => String(s) };
+    vm.createContext(gCtx);
+    vm.runInContext(guardSrc + '\nthis.__susp = suspiciousOvernightSegs; this.__fmt = fmtGuardMins;', gCtx);
+    const susp = gCtx.__susp, fmt = gCtx.__fmt;
+    const day = '2026-12-28';
+    const badSeg = susp([{ date: day, start: '09:10', end: '09:00' }]);
+    const night1 = susp([{ date: day, start: '22:00', end: '02:00' }]);
+    const night2 = susp([{ date: day, start: '23:30', end: '07:00' }]);
+    const night3 = susp([{ date: day, start: '20:00', end: '05:00' }]);
+    const normal = susp([{ date: day, start: '09:10', end: '11:10' }]);
+    const mixed = susp([{ date: day, start: '22:00', end: '02:00' }, { date: day, start: '09:10', end: '09:00' }]);
+    ck('ED', '白天误填护栏：09:10→09:00 判可疑且按次日算 23小时50分钟',
+      badSeg.length === 1 && badSeg[0].mins === 1430 && fmt(badSeg[0].mins) === '23小时50分钟');
+    ck('ED', '白天误填护栏：22:00–06:00 夜班与正常时段均不触发',
+      night1.length === 0 && night2.length === 0 && night3.length === 0 && normal.length === 0);
+    ck('ED', '白天误填护栏：多段中只精准标出白天误填段',
+      mixed.length === 1 && mixed[0].start === '09:10' && mixed[0].end === '09:00');
+
+    // 真跑 updateSpanHint：红字时长卡 + is-warn 状态类
+    function runHint(segs) {
+      const cls = { add() {}, remove() {}, toggle() {} };
+      const card = { style: {}, classList: { add(c) { cls.added = c; }, remove(c) { cls.removed = c; }, toggle() {} } };
+      const val = { innerHTML: '', textContent: '' };
+      const hintEl = { style: {}, classList: { toggle() {} }, closest: () => ({ classList: { toggle() {} } }) };
+      const nodes = { pDurationCard: card, pDurationValue: val, pEndNextDayHint: hintEl };
+      const ctx = {
+        console, esc: (s) => String(s), readAllSegments: () => segs,
+        refreshDayButtons: () => {}, document: { getElementById: (id) => nodes[id] || null }
+      };
+      vm.createContext(ctx);
+      vm.runInContext(guardSrc + '\nthis.__run = updateSpanHint;', ctx);
+      ctx.__run();
+      return { card, val, cls };
+    }
+    const hBad = runHint([{ date: day, start: '09:10', end: '09:00' }]);
+    const hNight = runHint([{ date: day, start: '22:00', end: '02:00' }]);
+    ck('ED', '白天误填护栏：时长卡红字提示次日结算结果并加警示态',
+      hBad.cls.added === 'is-warn'
+      && /结束早于开始，将按次日 09:00 算成 23小时50分钟/.test(hBad.val.innerHTML)
+      && /var\(--danger\)/.test(hBad.val.innerHTML));
+    ck('ED', '白天误填护栏：合法夜班时长卡正常显示 4小时、不加警示态',
+      hNight.cls.removed === 'is-warn' && hNight.val.textContent === '4小时');
+    const saveStart = appSrc.indexOf('async function saveProject(id)');
+    const saveBody = appSrc.slice(saveStart, saveStart + 4200);
+    ck('ED', '白天误填护栏：保存前再确认一次，夜班不弹窗',
+      /suspiciousOvernightSegs\(segs\)/.test(saveBody)
+      && /if \(typeof confirm !== "function" \|\| !confirm\(msg\)\) return;/.test(saveBody));
+    const cssGuard = fs.readFileSync(path.join(ROOT, 'styles.css'), 'utf8');
+    ck('ED', '白天误填护栏：CSS 红字警示态与红色次日角标',
+      /\.dur-card\.is-warn \{/.test(cssGuard)
+      && /\.appt-time-row__nextday\.is-suspicious \{/.test(cssGuard)
+      && /\.appt-time-end-wrap\.has-nextday\.is-suspicious \.input \{/.test(cssGuard));
   }
 
   console.log(`\n=== 汇总：${PASS} 通过 / ${FAIL} 失败 ===`);

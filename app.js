@@ -430,7 +430,10 @@ const CAP_GROUPS = [
   { label: "照片管理", caps: ["photo_upload_site","photo_delete_site","photo_upload_pm","photo_delete_pm","photo_upload_completion","photo_delete_completion","photo_download"] },
 ];
 
-/* 默认权限模板（与 SQL seed 一致）；云端会用 role_permissions 表覆盖 */
+/* 默认权限模板（与 SQL seed 一致）；云端会用 role_permissions 表覆盖。
+   2026-12-28 口径：门店店长默认无「分配/移除安装人员」；施工人员角色默认有。
+   109广告工程部（ENGINEERING_STORE_ID）内的店长/施工人员由 can() 的部门兜底放行，
+   不靠改角色模板——否则所有客户门店店长都会跟着获得派工权。 */
 const DEFAULT_ROLE_PERMS = {
   store_manager: {
     project_create: true, project_edit_own: true, project_edit_all: true,
@@ -517,6 +520,9 @@ function can(cap) {
   // 用户级个性权限优先于角色默认
   const o = userOverride(cap);
   if (o.has) return o.value;
+  // 工程部门店兜底（2026-12-28）：109广告工程部的店长/施工人员都有派工与移除权限；
+  // 门店店长继承角色默认 false。个性权限显式关闭可收回，与云端 my_can() 同口径。
+  if (isEngineeringDept() && (cap === CAP.WORKER_ASSIGN || cap === CAP.WORKER_UNASSIGN)) return true;
   return !!(rolePerms[role] && rolePerms[role][cap]);
 }
 
@@ -2073,6 +2079,26 @@ function readAllSegments() {
   return segs;
 }
 
+/* 白天误填护栏（2026-12-28）：结束 < 开始 会按次日凌晨落库（为 22:00→02:00 夜班放行）。
+   只有落在「22:00–06:00 夜间跨夜」之外的才视为可疑，用于时长卡红字提示 + 保存前确认。 */
+function suspiciousOvernightSegs(segs) {
+  const out = [];
+  for (const s of (segs || [])) {
+    const st = new Date(`${s.date}T${s.start}`);
+    const en = new Date(`${s.date}T${s.end}`);
+    if (isNaN(st) || isNaN(en) || en >= st) continue;
+    const startH = st.getHours(), endH = en.getHours();
+    if (startH >= 22 || endH <= 6) continue; // 合法夜班：22:00→02:00 / 23:30→07:00 / 20:00→05:00
+    const enNext = new Date(en.getTime() + 24 * 3600 * 1000);
+    out.push({ date: s.date, start: s.start, end: s.end, mins: Math.round((enNext - st) / 60000) });
+  }
+  return out;
+}
+function fmtGuardMins(mins) {
+  const h = Math.floor(mins / 60), m = mins % 60;
+  return h > 0 ? `${h}小时${m ? m + "分钟" : ""}` : `${m}分钟`;
+}
+
 /* 重写 updateSpanHint：按所有分段求和显示总施工时长（支持跨天多段）。
    预约只填施工时间段：不再有「预计总工时 / 施工人数」输入，总工时由保存时按 时段时长 × 已分配人数 自动派生。
    2026-10-23：跨天时额外在「预约时间」标题后写一个「共N天」（只加天数，小时看时长卡）；
@@ -2112,22 +2138,39 @@ function updateSpanHint() {
     totalMins += Math.round((enRaw - st) / 60000);
     days.add(s.date);
   }
+  const suspicious = suspiciousOvernightSegs(segs);
   const endHint = document.getElementById("pEndNextDayHint");
   if (endHint) {
     endHint.style.display = mainOvernight ? "inline" : "none";
     // 2026-10-25：「次日」改为**绝对定位角标**（见 styles.css .appt-time-row__nextday），
     // 完全不占布局宽度 —— 窄屏下横向已无空间容纳独立文字块（见 styles.css 预算注释）。
     // 同步给包裹层打状态类，给跨天的结束框加淡青底色 + 青色边框（零宽度成本的状态标识）。
+    // 2026-12-28：白天误填的「次日」角标转红，提醒这是误填而非夜班。
     const endWrap = endHint.closest(".appt-time-end-wrap");
-    if (endWrap) endWrap.classList.toggle("has-nextday", !!mainOvernight);
+    if (endWrap) {
+      endWrap.classList.toggle("has-nextday", !!mainOvernight);
+      endWrap.classList.toggle("is-suspicious", !!suspicious.length);
+    }
+    endHint.classList.toggle("is-suspicious", !!suspicious.length);
   }
 
   if (bad) {
+    durationCard.classList.remove("is-warn");
     durationCard.style.opacity = "1";
     durationValue.innerHTML = `<span style="color:var(--danger);font-size:14px;">每段结束时间需晚于开始时间</span>`;
     if (daysHint) daysHint.textContent = "";
     return;
   }
+  if (suspicious.length) {
+    const s0 = suspicious[0];
+    durationCard.classList.add("is-warn");
+    durationCard.style.opacity = "1";
+    durationValue.innerHTML = `<span style="color:var(--danger);font-size:13.5px;">结束早于开始，将按次日 ${esc(s0.end)} 算成 ${fmtGuardMins(s0.mins)}（非夜间跨天，请核对）</span>`;
+    if (daysHint) daysHint.textContent = "";
+    refreshDayButtons();
+    return;
+  }
+  durationCard.classList.remove("is-warn");
   durationCard.style.opacity = "1";
   const daysN = days.size;
   const isCrossDay = daysN > 1;
@@ -12523,14 +12566,25 @@ function renderProjects() {
           const sameDay = s && e && s.getFullYear() === e.getFullYear() && s.getMonth() === e.getMonth() && s.getDate() === e.getDate();
           const dateStr = s ? `${s.getFullYear()}-${pad(s.getMonth() + 1)}-${pad(s.getDate())}` : "—";
           const startStr = s ? `${pad(s.getHours())}:${pad(s.getMinutes())}` : "";
-          const endStr = e ? (sameDay ? `${pad(e.getHours())}:${pad(e.getMinutes())}` : fmtDateTime(e)) : "";
+          // 跨天时段：次日写「次日 HH:MM」，跨多天才带日期，省宽度且不易误读
+          let endStr = "";
+          if (e) {
+            if (sameDay) endStr = `${pad(e.getHours())}:${pad(e.getMinutes())}`;
+            else {
+              const sDay = s ? new Date(s.getFullYear(), s.getMonth(), s.getDate()) : null;
+              const eDay = new Date(e.getFullYear(), e.getMonth(), e.getDate());
+              const isNextDay = sDay && Math.round((eDay - sDay) / 86400000) === 1;
+              const dayTxt = isNextDay ? "次日" : `${e.getFullYear()}-${pad(e.getMonth() + 1)}-${pad(e.getDate())}`;
+              endStr = `${dayTxt} ${pad(e.getHours())}:${pad(e.getMinutes())}`;
+            }
+          }
           let timeStr = "—";
           if (s) {
             if (!e || e.getTime() === s.getTime()) timeStr = startStr;
             else timeStr = `${startStr} ~ ${endStr}`;
           }
           let durationLabel = "";
-          // 时长按各段「真实施工工时」之和（跨天项目排除夜间睡觉时间，不再用挂钟跨度）
+          // 时长按各段「真实施工工时」之和（多天分段只计每段窗口；单段跨夜含通宵施工时长）
           {
             const bookedSegs = getBookedSegments(p);
             let totalMins = 0;
@@ -12538,7 +12592,10 @@ function renderProjects() {
             if (totalMins > 0) {
               const h = Math.floor(totalMins / 60);
               const m = totalMins % 60;
-              durationLabel = `<span class="card-highlight__duration">${m > 0 ? `${h}小时${m}分钟` : `${h}小时`}</span>`;
+              const durTxt = m > 0 ? `${h}小时${m}分钟` : `${h}小时`;
+              const crossDay = !sameDay || bookedSegs.length > 1;
+              const tip = `预约施工时长：${durTxt}（按 ${bookedSegs.length} 个施工段合计${crossDay ? "，跨日施工" : ""}）`;
+              durationLabel = `<span class="card-highlight__duration${crossDay ? " is-cross-day" : ""}" title="${esc(tip)}">${crossDay ? "跨天 " : ""}${durTxt}</span>`;
             }
           }
           return `
@@ -15697,7 +15754,16 @@ async function saveProject(id) {
   const endTime = new Date(fullEnd);
   const durationHours = totalBookedHours; // 总预约时长（各段之和）
   const estimatedHours = Math.round(totalBookedHours * workerCount * 10) / 10;
-  
+  // 白天误填护栏（2026-12-28）：结束早于开始且非夜间跨夜时，落库会按次日凌晨算，
+  // 总工时与当天特急加价都会跟着变，保存前再确认一次；真正夜班（22:00–06:00）不打扰。
+  const suspiciousSegs = suspiciousOvernightSegs(segs);
+  if (suspiciousSegs.length) {
+    const s0 = suspiciousSegs[0];
+    const msg = `「${s0.start} → ${s0.end}」结束早于开始，将按次日 ${s0.end} 计算，` +
+      `总施工时长为 ${fmtGuardMins(Math.round(totalBookedHours * 60))}（当天特急加价也按此计算）。确定要这样保存吗？`;
+    if (typeof confirm !== "function" || !confirm(msg)) return;
+  }
+
   // 施工内容切分（2026-11-23）：带序号的多行清单按「行」切，行内空格保留，
   // 避免「2室外指引牌80x120cm 5套」被切成两条；单行仍按空格/顿号切，兼容旧写法。
   const wcRaw = (document.getElementById("pWorkContentCustom").value || "").trim();
@@ -29412,7 +29478,8 @@ function renderRolePermissions() {
         <thead>${head}</thead>
         <tbody>${rows}</tbody>
       </table>
-    </div>`;
+    </div>
+    <div style="font-size:12px;color:#64748b;padding:6px 8px;">注：「109广告工程部」内的店长与施工人员默认拥有「分配/移除安装人员」权限（按门店识别，不受上表店长列限制）；可在个性权限里单独关闭。</div>`;
 }
 
 async function toggleRolePerm(role, cap, checked) {
@@ -35786,9 +35853,9 @@ if ("serviceWorker" in navigator && window.location.protocol !== "file:") {
   }, true);
 
   // 当前前端版本号，由 release.js 按源文件内容自动计算并与 sw.js 的 VERSION 保持同步。
-  const APP_VERSION = "v3ccf8ef4";
+  const APP_VERSION = "v76924d05";
   // 展示用发布序号（每次内容变化 +1）；只给界面看，缓存/更新判断仍用上面的内容指纹。
-  const BUILD_NO = 209;
+  const BUILD_NO = 212;
   // 暴露给全局（「我的」页版本块 / 关于弹窗 / 版本状态查询使用）
   window.__APP_VERSION__ = APP_VERSION;
   window.__BUILD_NO__ = BUILD_NO;

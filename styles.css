@@ -2497,6 +2497,7 @@ select.input {
 
 .card-highlight {
   display: flex;
+  flex-wrap: wrap; /* 2026-12-28：特急/改期徽章多时整组换行，不再挤压日期与时段 */
   align-items: flex-start;
   gap: 6px;
   background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%);
@@ -2513,8 +2514,8 @@ select.input {
   display: flex;
   flex-wrap: wrap;
   gap: 0 6px;
-  flex: 1;
-  min-width: 0;
+  flex: 1 1 auto;
+  min-width: min-content; /* 不被压到比日期更窄，杜绝日期被徽章盖住 */
   line-height: 1.5;
 }
 .card-highlight__date { white-space: nowrap; }
@@ -2522,9 +2523,11 @@ select.input {
 .card-highlight__extras {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 6px;
   margin-left: auto;
-  flex-shrink: 0;
+  flex: 0 1 auto;
 }
 /* 时长标签 */
 /* 卡片时间行的提前/延后直观标志（2026-12-18）：⚡ 提前=琥珀、⏩ 延后=蓝，胶囊小标不抢主时间视觉 */
@@ -2557,6 +2560,11 @@ select.input {
   letter-spacing: 0.02em;
   border: 1px solid rgba(59,130,246,0.25);
   white-space: nowrap;
+}
+.card-highlight__duration.is-cross-day {
+  background: rgba(30,64,175,0.18);
+  border-color: rgba(59,130,246,0.4);
+  color: #1e3a8a;
 }
 
 /* 施工内容标签（卡片展示） */
@@ -4106,6 +4114,12 @@ textarea.input { resize: vertical; min-height: 50px; }
   color: #64748b;
   line-height: 1.5;
 }
+/* 白天误填「结束早于开始」红字警示态（2026-12-28，夜班不触发） */
+.dur-card.is-warn {
+  background: linear-gradient(135deg, #fef2f2, #fff1f2);
+  border-color: #fca5a5;
+}
+.dur-card.is-warn .dur-card__value { line-height: 1.45; }
 
 /* 快捷时长「作用范围」切换按钮（2026-10-23）。
    按钮文字用「🔁 各天 / 🔁 第3天」——带"第"字，与标题里的「共N天」（总天数）不撞车。
@@ -4297,6 +4311,19 @@ textarea.input { resize: vertical; min-height: 50px; }
 .appt-time-end-wrap.has-nextday .input {
   border-color: #67e8f9;
   background: #ecfeff;
+}
+/* 白天误填按次日算：角标与结束框转红，与合法夜班青色区分 */
+.appt-time-row__nextday.is-suspicious {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+#pEndNextDayHint.is-suspicious {
+  color: #b91c1c;
+  font-weight: 700;
+}
+.appt-time-end-wrap.has-nextday.is-suspicious .input {
+  border-color: #fca5a5;
+  background: #fef2f2;
 }
 .appt-time-row select.input { padding-right: 20px; }
 .appt-time-row input[type="date"].input { padding-right: 4px; }
