@@ -35853,9 +35853,9 @@ if ("serviceWorker" in navigator && window.location.protocol !== "file:") {
   }, true);
 
   // 当前前端版本号，由 release.js 按源文件内容自动计算并与 sw.js 的 VERSION 保持同步。
-  const APP_VERSION = "vefa3e1dd";
+  const APP_VERSION = "v9e76f958";
   // 展示用发布序号（每次内容变化 +1）；只给界面看，缓存/更新判断仍用上面的内容指纹。
-  const BUILD_NO = 216;
+  const BUILD_NO = 217;
   // 暴露给全局（「我的」页版本块 / 关于弹窗 / 版本状态查询使用）
   window.__APP_VERSION__ = APP_VERSION;
   window.__BUILD_NO__ = BUILD_NO;
@@ -38969,6 +38969,56 @@ async function estUnknownCloudLog(t, hadCands) {
     _estUnkCloud = null;
   } catch (_) {}
 }
+/* P0 ② 人工返工 diff 采集（2026-12-28）：把「用户删行 / 改工程量」记为误拆信号，
+   防抖回写到本次拆解的 estimate_input_logs.corrections，管理员按高频返工定位词库缺口。
+   只写日志表、不碰项目金额链与测算配置；失败静默，不阻塞拆解。 */
+let _estCorrTimer = null;
+function estCorrKey(w) {
+  const isMat = !!(w && (w.isMat || w.type === "mat" || w.kind === "mat"));
+  return (isMat ? "mat_" : "") + ((w && (w.cid || w.id)) || ("x_" + (w && w.n)));
+}
+function estCorrStart(txt, hits) {
+  if (!_estUI) return;
+  _estUI.lastLogId = "";
+  _estUI.parseSnapshot = (hits || []).map((h) => ({
+    k: estCorrKey(h), n: String(h.n || h.id || ""), q: Number(h.q) || 0, u: String(h.u || "")
+  }));
+  _estUI.corrections = [];
+}
+function estCorrRecord(t, w, extra) {
+  if (!_estUI || !w) return;
+  const arr = _estUI.corrections || (_estUI.corrections = []);
+  const k = estCorrKey(w), n = String(w.n || w.id || "");
+  if (t === "del") {
+    const c = arr.find((x) => x.t === "del" && x.k === k);
+    if (c) c.cnt = (Number(c.cnt) || 1) + 1;
+    else arr.push({ t: "del", k, id: w.id || "", n, q: Number(w.q) || 0, u: String(w.u || ""), cnt: 1 });
+  } else if (t === "qty") {
+    const c = arr.find((x) => x.t === "qty" && x.k === k);
+    if (c) c.to = Number(extra && extra.to) || 0;
+    else arr.push({ t: "qty", k, id: w.id || "", n,
+      from: Number(extra && extra.from) || 0, to: Number(extra && extra.to) || 0, u: String(w.u || "") });
+  } else return;
+  estCorrScheduleFlush();
+}
+function estCorrScheduleFlush() {
+  clearTimeout(_estCorrTimer);
+  _estCorrTimer = setTimeout(() => estCorrFlush(), 2500);
+}
+async function estCorrFlush() {
+  clearTimeout(_estCorrTimer); _estCorrTimer = null;
+  if (!_estUI || !_estUI.lastLogId || !(_estUI.corrections || []).length) return;
+  if (MODE !== "cloud" || !sb) return;
+  const logId = _estUI.lastLogId, corr = _estUI.corrections.slice();
+  try {
+    const { error } = await sb.from("estimate_input_logs").update({ corrections: corr }).eq("id", logId);
+    if (!error && _estUI && _estUI.lastLogId === logId) _estUI.corrections = [];
+  } catch (_) {}
+}
+if (typeof window !== "undefined" && typeof window.addEventListener === "function") {
+  window.addEventListener("beforeunload", () => { estCorrFlush(); });
+}
+
 /* 全员测算输入采集（2026-12-23）：每次拆解把原始施工内容 + 精简拆分结果静默上报，
    供总经理/测算管理员汇总分析、反哺同义词/定额/内核修复。只写不读、失败静默、
    不阻塞拆解、不碰金额链；RLS 保证全员仅能写自己、仅管理员可读。 */
@@ -38988,7 +39038,7 @@ async function estInputCloudLog(txt, hits, source, ok) {
       id: String(h.id || ""), n: String(h.n || ""),
       q: Number(h.q) || 0, u: String(h.u || ""),
     }));
-    await sb.from("estimate_input_logs").insert({
+    const { data, error } = await sb.from("estimate_input_logs").insert({
       user_name: String(me.name || me.email || "").slice(0, 60),
       store_id: String(storeId).slice(0, 40),
       store_name: String((store && store.name) || "").slice(0, 60),
@@ -38997,7 +39047,11 @@ async function estInputCloudLog(txt, hits, source, ok) {
       ok: ok !== false,
       hits: rows,
       total: (_estUI && _estUI.result) ? Math.round((Number(_estUI.result.grand) || 0) * 100) / 100 : 0,
-    });
+    }).select("id").single();
+    if (!error && data && data.id && _estUI) {
+      _estUI.lastLogId = data.id; // P0 ② 关联本次拆解日志，供人工返工 diff 回写
+      if ((_estUI.corrections || []).length) estCorrScheduleFlush();
+    }
   } catch (_) {}
 }
 /* 合并视图：本机记录 + 云端收集按原文去重（云端计数为准——云端含本机那次），云端优先置顶时间排序 */
@@ -39612,11 +39666,13 @@ function estOpenInputLogs() {
     <div class="est-log-bar">
       <input class="input" placeholder="搜原文 / 操作人 / 施工项…" value="${esc(_estLogKw)}" oninput="estFilterInputLogs(this.value)" style="flex:1 1 160px;"/>
       <button type="button" class="btn small ghost" onclick="estLoadInputLogs()">刷新</button>
+      <button type="button" class="btn small outline" onclick="estToggleLogCorr()">📊 高频返工</button>
       <button type="button" class="btn small outline" onclick="estExportInputLogs()">导出 CSV</button>
       ${estCanManage() ? `<button type="button" class="btn small ghost est-log-del" onclick="estDeleteFilteredInputLogs()">删除当前筛选</button>` : ""}
     </div>
     <div class="est-log-bar"><select class="input" id="estLogStoreSel" onchange="estLogStoreChange(this.value)" style="flex:1 1 auto;"></select></div>
     <div class="est-log-stat" id="estLogStat"></div>
+    <div id="estLogCorr" hidden></div>
     <div id="estLogList"></div>`);
   estLoadInputLogs();
 }
@@ -39626,7 +39682,7 @@ async function estLoadInputLogs() {
   try {
     if (MODE !== "cloud" || !sb) throw new Error("本地模式无云端记录");
     const { data, error } = await sb.from("estimate_input_logs")
-      .select("id,created_at,user_name,store_id,store_name,input,source,ok,hits,total")
+      .select("id,created_at,user_name,store_id,store_name,input,source,ok,hits,total,corrections")
       .order("created_at", { ascending: false }).limit(300);
     if (error) throw error;
     _estLogRows = Array.isArray(data) ? data : [];
@@ -39661,11 +39717,14 @@ function estRenderInputLogs() {
     if (_estLogStore && (r.store_name || r.store_id || "") !== _estLogStore) return false;
     if (!kw) return true;
     const hits = (r.hits || []).map((h) => h.n || "").join(" ");
-    return [r.input, r.user_name, r.store_name, hits].join(" ").toLowerCase().includes(kw);
+    const corr = (r.corrections || []).map((c) => c.n || "").join(" ");
+    return [r.input, r.user_name, r.store_name, hits, corr].join(" ").toLowerCase().includes(kw);
   });
   const bad = _estLogVisible.filter((r) => r.ok === false).length;
+  const fixed = _estLogVisible.filter((r) => (r.corrections || []).length > 0).length;
   const st = document.getElementById("estLogStat");
-  if (st) st.textContent = `显示 ${_estLogVisible.length} / ${_estLogRows.length} 条 · 未识别 ${bad} 条 · 最多取最近 300 条`;
+  if (st) st.textContent = `显示 ${_estLogVisible.length} / ${_estLogRows.length} 条 · 未识别 ${bad} 条 · 人工返工 ${fixed} 条 · 最多取最近 300 条`;
+  estRenderCorrSummary();
   const SRC = { smartparse: "智能拆解", import: "导入清单", ocr: "截图识别", unknown: "未识别" };
   box.innerHTML = _estLogVisible.length ? _estLogVisible.map((r, i) => {
     const hits = Array.isArray(r.hits) ? r.hits : [];
@@ -39674,7 +39733,7 @@ function estRenderInputLogs() {
     return `<div class="est-log-item${r.ok === false ? " is-unknown" : ""}">
       <div class="est-log-top">
         <span class="est-log-who">${esc(r.store_name || "未选门店")} · ${esc(r.user_name || "未知用户")}</span>
-        <span class="est-log-badges"><em>${esc(tag)}</em>${r.ok === false ? "<b>⚠️ 未识别</b>" : ""}</span>
+        <span class="est-log-badges"><em>${esc(tag)}</em>${r.ok === false ? "<b>⚠️ 未识别</b>" : ""}${(r.corrections || []).length ? `<b class="est-log-corr">返工 ${r.corrections.length}</b>` : ""}</span>
       </div>
       <div class="est-log-meta">${esc(at)} · ${hits.length} 项${r.total ? " · " + fmtEstMoney(r.total) : ""}</div>
       <div class="est-log-input">${esc(r.input || "")}</div>
@@ -39682,6 +39741,38 @@ function estRenderInputLogs() {
       <div class="est-log-acts"><button class="hl" onclick="estCopyInputLog(${i})">复制原文</button>${estCanManage() ? `<button class="hl is-danger" onclick="estDeleteInputLog(${i})">删除</button>` : ""}</div>
     </div>`;
   }).join("") : `<div class="est-result-empty">${_estLogRows.length ? "没有匹配的记录" : "还没有采集到测算输入。全员点「智能拆解」后会自动上报。"}</div>`;
+}
+/* P0 ② 高频返工聚合：从 corrections 统计「被删最多 / 被改量最多」，给词库与配方修复排优先级 */
+function estCorrSummary(rows) {
+  const del = new Map(), qty = new Map();
+  (rows || []).forEach((r) => {
+    (Array.isArray(r.corrections) ? r.corrections : []).forEach((c) => {
+      if (!c || (c.t !== "del" && c.t !== "qty")) return;
+      const map = c.t === "del" ? del : qty;
+      const key = String(c.n || c.id || "?");
+      map.set(key, (map.get(key) || 0) + (Number(c.cnt) || 1));
+    });
+  });
+  const top = (m) => [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
+  return { del: top(del), qty: top(qty) };
+}
+function estToggleLogCorr() {
+  const box = document.getElementById("estLogCorr");
+  if (!box) return;
+  box.hidden = !box.hidden;
+  estRenderCorrSummary();
+}
+function estRenderCorrSummary() {
+  const box = document.getElementById("estLogCorr");
+  if (!box || box.hidden) return;
+  const s = estCorrSummary(_estLogRows);
+  if (!s.del.length && !s.qty.length) {
+    box.innerHTML = `<div class="est-result-empty">暂无人工返工记录。用户删行或改工程量后会自动汇总。</div>`;
+    return;
+  }
+  const fmt = (title, arr) => arr.length
+    ? `<div class="est-corr-row"><b>${title}</b>${arr.map(([n, c]) => `<span>${esc(n)} ×${c}</span>`).join("")}</div>` : "";
+  box.innerHTML = fmt("被删最多", s.del) + fmt("被改量最多", s.qty);
 }
 function estCopyInputLog(i) {
   const r = _estLogVisible[i];
@@ -39735,13 +39826,15 @@ function estCsvCell(v) {
 function estExportInputLogs() {
   const rows = _estLogVisible;
   if (!rows.length) { toast("当前没有可导出的记录"); return; }
-  const head = ["时间", "门店", "操作人", "来源", "是否拆解成功", "原始输入(提示词)", "拆出施工项", "测算合计"];
+  const head = ["时间", "门店", "操作人", "来源", "是否拆解成功", "原始输入(提示词)", "拆出施工项", "测算合计", "人工返工"];
   const lines = [head.map(estCsvCell).join(",")];
   rows.forEach((r) => {
     const hits = (Array.isArray(r.hits) ? r.hits : [])
       .map((h) => `${h.n || h.id || ""} ${h.q || ""}${h.u || ""}`.trim()).join("；");
+    const corr = (Array.isArray(r.corrections) ? r.corrections : [])
+      .map((c) => `${c.t === "del" ? "删" : c.t === "qty" ? "改量" : c.t || ""}:${c.n || ""}${c.t === "qty" ? "(" + c.from + "→" + c.to + ")" : ""}`).join("；");
     lines.push([estLogTime(r.created_at, true), r.store_name || "", r.user_name || "",
-      r.source || "", r.ok === false ? "未识别" : "成功", r.input || "", hits, r.total || 0].map(estCsvCell).join(","));
+      r.source || "", r.ok === false ? "未识别" : "成功", r.input || "", hits, r.total || 0, corr].map(estCsvCell).join(","));
   });
   const blob = new Blob(["\ufeff" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
   const a = document.createElement("a");
@@ -41593,6 +41686,8 @@ function estSmartParse(picked, skipCombo) {
   if (!picked && !skipCombo && _estUI.lastParsedText === txt) { toast("这段文字已拆解过，改一下内容再点，避免数量重复累加"); return; }
 
   let parsed = [];
+  let parsePath = "spec";  // 本次拆解路径：door / polesign / combo / special / spec / catalog（置信度分层用）
+  let guessReason = "";    // 猜测项的假设说明，展示在行内与提示条
   let doorInfo = "";
   let autoInfo = "";
   let transInfo = "";   // 自动识别到的运输里程说明
@@ -41627,6 +41722,7 @@ function estSmartParse(picked, skipCombo) {
     }
     if (door && door.hits && door.hits.length) {
       parsed = door.hits;
+      parsePath = "door";
       const wc = door.hits.filter((h) => h.type !== "mat").length;
       const mc = door.hits.filter((h) => h.type === "mat").length;
       doorInfo = `（${door.recipe.label}：${wc}项施工+${mc}项材料）`;
@@ -41646,6 +41742,7 @@ function estSmartParse(picked, skipCombo) {
       if (!door.charQty) {
         const led = door.hits.find((h) => h.id === "i_led");
         glowGuess = Math.round((Number(led && led.q) || 0) * 100) / 100;
+        if (glowGuess) guessReason = "发光字字数/字高未写，按门头面积 40% 暂估，请补「发光字N个字高X厘米」或直接改数量";
       }
     } else if (!Estimate.parseSize || !Estimate.parseSize(txt)) {
       toast("识别到门头，请写清尺寸再拆解，例：2.8米×4米铝塑板门头");
@@ -41658,7 +41755,9 @@ function estSmartParse(picked, skipCombo) {
     const ps = Estimate.tryPoleSignRecipe(txt, { synonyms: estCfg().synonyms });
     if (ps && ps.hits && ps.hits.length) {
       parsed = ps.hits;
+      parsePath = "polesign";
       autoInfo = `（立杆交通指示牌专项：${ps.summary}）`;
+      if (/直径待核对/.test(ps.summary || "")) guessReason = "圆形铝板原文缺直径，暂按 Ø60cm 估，请核对后改数量";
     }
   }
   // 非门头：先按整套方案名识别（方案库全部模板含自定义，2026-11-20 修复「桁架舞台会场」只拆出单项——
@@ -41679,6 +41778,7 @@ function estSmartParse(picked, skipCombo) {
       // 输入里的尺寸（6米*3米 / 6000mm*3000mm / 18㎡）驱动「按面积/周长」计价项自动算量
       const dims = Estimate.parseDims ? Estimate.parseDims(txt) : null;
       parsed = estComboHits(combo, dims);
+      parsePath = "combo";
       // 免挖坑（2026-11-25）：「停车场导视牌/立柱 水泥地打孔装螺丝」点名了含 i_pitbase 的整套方案时，
       // 剔除挖坑项，补成打孔+膨胀螺栓（否则水泥地安装会凭空多算一个坑）。逐项路径由内核 parseSpec 抑制。
       if (parsed.length && Estimate.isNoDigOnly && Estimate.isNoDigOnly(txt)) {
@@ -41718,17 +41818,18 @@ function estSmartParse(picked, skipCombo) {
         const r = estSpecialHits(spKey);
         if (r && r.hits.length) {
           parsed = r.hits;
+          parsePath = "special";
           autoInfo = `（${r.spec.label}专项 ${r.hits.length} 项，可在「专项测算」调参数）`;
         }
       }
     }
   }
-  if (!parsed.length) parsed = estParseWithCustom(txt);
+  if (!parsed.length) { parsed = estParseWithCustom(txt); parsePath = "spec"; }
   if (!parsed || !parsed.length) {
     // 单价库兜底（2026-11-23）：文字精确命中单价库行名 → 按参考价出计价项。
     // 只在门头配方/整套方案/专项/定额识别全失败后才走，已识别路径一律不进这里。
     parsed = estCatalogTextHits(txt);
-    if (parsed.length) autoInfo = `（单价库精确同名 ${parsed.length} 项，按参考价计价；数量可改）`;
+    if (parsed.length) { parsePath = "catalog"; autoInfo = `（单价库精确同名 ${parsed.length} 项，按参考价计价；数量可改）`; }
   }
   if (!parsed || !parsed.length) {
     // 没直接认出 → 模糊候选（2026-11-22）：给最接近的施工项点选补充，比"请手动添加"少一步翻列表
@@ -41742,6 +41843,15 @@ function estSmartParse(picked, skipCombo) {
 
   // 重拆前先移除上一轮勾选产生的工艺项，避免「包边」每拆一次多一行
   if (isDoorText && _estUI.work.some((w) => w.extraKey)) _estUI.work = _estUI.work.filter((w) => !w.extraKey);
+  // P0 ① 置信度分层：只打 conf/assumption 标记，不改 q/h/p 与金额链
+  if (Estimate.markConfidence) {
+    const guessIds = [];
+    if (glowGuess) guessIds.push("i_led");
+    if (parsePath === "polesign" && guessReason) guessIds.push("i_trafficsign", "i_uvboard");
+    parsed = Estimate.markConfidence(parsed, { path: parsePath, guessIds, guessReason });
+  }
+  // P0 ② 返工 diff 基线：记录本次拆解初值，用户删行/改量后回写日志 corrections
+  if (typeof estCorrStart === "function") estCorrStart(txt, parsed);
   parsed.forEach((w) => estAddWork(w));
   if (isDoorText) estRenderDoorExtras();
   // 画面/板材类补材料：会明显改变合计，先确认再补，避免用户误以为系统乱加钱
@@ -41817,12 +41927,19 @@ function estSmartParse(picked, skipCombo) {
   toast("已拆解 " + parsed.length + " 项" + doorInfo + autoInfo + transInfo + matInfo + extraInfo
     + (glowGuess ? "，⚠️发光字按门头面积40%暂估，请补字数/字高" : "")
     + "，数量/单价可改；原文已保留（改字后可再拆）" + transHint + extraHint);
+  if (typeof estRenderGuessHint === "function") estRenderGuessHint();
+}
+/* P0 ① 把清单里所有 conf==='guess' 的行汇总到提示条，猜测不再静默进报价。
+   只展示不拦截、不写金额链；原 estGlowHint 容器复用，避免新增 UI 噪音。 */
+function estRenderGuessHint() {
   const gh = document.getElementById("estGlowHint");
-  if (gh) {
-    gh.hidden = !glowGuess;
-    if (glowGuess) gh.innerHTML = `⚠️ 发光字 <b>${glowGuess}㎡</b> 是按门头面积 40% 暂估的占位量。`
-      + `实际请写「发光字4个 字高60厘米」重拆，否则这一项可能多报几千元（可直接在清单改数量）。`;
-  }
+  if (!gh) return;
+  const guesses = ((_estUI && _estUI.work) || []).filter((w) => w && w.conf === "guess");
+  gh.hidden = !guesses.length;
+  if (!guesses.length) return;
+  gh.innerHTML = "⚠️ 以下 <b>" + guesses.length + "</b> 项为暂估，请核对报价："
+    + guesses.map((w) => `<b>${esc(w.n)}</b>`).join("、")
+    + "<br/>" + esc(guesses[0].assumption || "参数未写全，按默认口径暂估，请核对");
 }
 
 /* 添加一个施工项到清单（同 id/cid/名称合并数量）。
@@ -41851,6 +41968,8 @@ function estAddWork(w) {
     if (w.h != null) item.h = Number(w.h) || 0; // 自定义施工项：工时/单位
     if (w.tr) item.tr = w.tr;                    // 自定义施工项：工种（决定单价）
     if (w.extraKey) item.extraKey = w.extraKey; // 门头工艺增项：取消勾选时整组移除
+    if (w.conf) item.conf = w.conf;                    // P0 ① 拆解置信度：exact / derived / guess
+    if (w.assumption) item.assumption = w.assumption;  // P0 ① 猜测项假设说明（仅展示，不参与计价）
     _estUI.work.push(item);
   }
 }
@@ -42132,6 +42251,9 @@ function renderEstimateWorkList() {
     const tag = w.isMat ? '<span class="est-mat-tag">材料</span>'
       : (w.mode === "equip" ? '<span class="est-work-tag">设备</span>'
       : (w.custom ? '<span class="est-work-tag">施工</span>' : (w.cid ? '<span class="est-work-tag">专项</span>' : '')));
+    // P0 ① 只给猜测行标「待核对」，exact/derived 不堆徽标，保持清单紧凑
+    const confTag = w.conf === "guess"
+      ? `<span class="est-conf-tag" title="${esc(w.assumption || "参数未写全，按默认口径暂估，请核对")}">待核对</span>` : "";
     // 行级调整（2026-11-22）：定额项可设「本单工时系数」；受高度影响的项可单独标「高空」。
     // 只影响本单快照，不写全局 WH——老墙/夜间/搭架等特殊情况不再污染以后所有单。
     // 2026-12-19 方案A：系数从数量行挪到名称旁——默认淡「系数」入口，改过显示橙色 ×N 徽标，点开就地填；
@@ -42142,8 +42264,8 @@ function renderEstimateWorkList() {
       ? `<button type="button" class="est-hm-badge${hmSet ? " is-set" : ""}" onclick="estWorkHmEdit(${i},this)" title="本单工时系数（点这里设置，不是数量）：默认 1＝不调整；老墙/夜间/搭架填 1.2~1.5，只影响本单">${hmSet ? "×" + w.hm : "系数"}</button>`
       : "";
     const nameHtml = renamable
-      ? `<div class="est-work-name"><input class="est-work-name-in" value="${esc(w.n)}" placeholder="填写名称" list="estMatNameDl" title="点击直接改名称；自定义施工项打定额名会自动带出单位/工时/工种" onchange="estWorkNameChange(${i},this.value)"/>${tag}${hmBadge}</div>`
-      : `<div class="est-work-name" title="${esc(w.calc || w.n)}">${esc(w.n)}${hmBadge}</div>`;
+      ? `<div class="est-work-name"><input class="est-work-name-in" value="${esc(w.n)}" placeholder="填写名称" list="estMatNameDl" title="点击直接改名称；自定义施工项打定额名会自动带出单位/工时/工种" onchange="estWorkNameChange(${i},this.value)"/>${tag}${confTag}${hmBadge}</div>`
+      : `<div class="est-work-name" title="${esc(w.calc || w.n)}">${esc(w.n)}${confTag}${hmBadge}</div>`;
     const highOnly = (libIt && libIt.hf)
       ? `<button type="button" class="est-work-hh${w.hh ? " is-on" : ""}" onclick="estWorkHighToggle(${i})" title="本行按高空作业计（工时系数+高空工价），只影响本单">高</button>`
       : "";
@@ -42202,7 +42324,13 @@ function estWorkQtyChange(i, v) {
   if (!_estUI || !_estUI.work[i]) return;
   const q = Number(v);
   if (isNaN(q) || q < 0) return;
-  _estUI.work[i].q = q;
+  const item = _estUI.work[i];
+  const old = Number(item.q) || 0;
+  if (old !== q) {
+    const snap = (_estUI.parseSnapshot || []).find((x) => x.k === estCorrKey(item));
+    estCorrRecord("qty", item, { from: snap ? snap.q : old, to: q });
+  }
+  item.q = q;
   estWorkRefreshCalc(i); // 按工时行：合计随数量变
   estRecalc(); // 只更新结果，不重绘清单（避免输入焦点丢失）
 }
@@ -42255,6 +42383,7 @@ function estRemoveWork(i) {
   if (!_estUI) return;
   i = Number(i);
   if (!isFinite(i) || i < 0 || i >= _estUI.work.length) return; // 结果行索引映射异常时防止误删首项
+  estCorrRecord("del", _estUI.work[i]); // P0 ② 删除行记为误拆信号
   _estUI.work.splice(i, 1);
   renderEstimateWorkList();
   estRecalc();

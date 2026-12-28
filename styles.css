@@ -16750,6 +16750,10 @@ table.data.project-hours-diff thead th {
 .est-log-acts button:hover { text-decoration: underline; }
 .est-log-acts button.is-danger { color: var(--danger); margin-left: 10px; }
 .est-log-bar .est-log-del { color: var(--danger); }
+.est-log-badges b.est-log-corr { background: #fef3c7; color: #92400e; }
+.est-corr-row { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-bottom: 6px; font-size: 11.5px; }
+.est-corr-row b { color: var(--muted); font-weight: 600; margin-right: 2px; }
+.est-corr-row span { padding: 1px 6px; border-radius: 4px; background: #fef3c7; color: #92400e; }
 .est-btnrow .est-btnmore .action-more-menu { min-width: 190px; }
 /* 窄屏三列栅格：主 CTA 占 2 格，常用施工项补第 1 行第 3 格；方案库 / 更多 落第 2 行。
    下拉容器与按钮在窄屏占满整格，避免按钮缩成一小坨。 */
@@ -16763,6 +16767,8 @@ table.data.project-hours-diff thead th {
 /* 发光字面积暂估提示（2026-11-22）：只写门头尺寸时按面积40%占位，金额影响大，常驻提醒 */
 .est-glow-hint { margin-top: 7px; padding: 7px 9px; border-radius: 6px; background: #fffbeb; border: 1px solid #fde68a; color: #92400e; font-size: 11.5px; line-height: 1.5; }
 .est-glow-hint[hidden] { display: none; }
+/* P0 ① 猜测项行内「待核对」徽标：只标 conf==='guess' 的行 */
+.est-conf-tag { display: inline-block; margin-left: 4px; padding: 0 5px; border-radius: 4px; background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; font-size: 10px; line-height: 1.55; cursor: help; white-space: nowrap; }
 /* 门头工艺增项（2026-11-22）：拆解后按需勾选包边/檐口/雨棚等，勾上自动算量 */
 .est-door-extras { margin-top: 8px; padding: 8px 9px; border: 1px solid var(--border); border-radius: 7px; background: #f8fafc; }
 .est-door-extras[hidden] { display: none; }

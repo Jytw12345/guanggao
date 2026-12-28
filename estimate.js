@@ -3246,6 +3246,32 @@ const EXTRA_MIN_DEPTH = 0.1;
     return { hits, poleN, area: total, rectArea, circleArea, circleNote, summary };
   }
 
+  /* 置信度分层（2026-12-28 P0 ①）：给拆解行打 conf / assumption，供 UI 显式提示猜测项。
+     纯函数、零 DOM，不改入参、不过滤、不排序、不动 q/h/p 与任何金额链。
+     conf: exact=词典精确命中 / derived=按配方或尺寸推导 / guess=含未给参数的暂估。 */
+  function markConfidence(hits, opts) {
+    const o = opts || {};
+    const path = String(o.path || 'spec');
+    const guessIds = Array.isArray(o.guessIds) ? o.guessIds : [];
+    // 注意：不能只凭「Ø60cm」判猜测——原文写了直径60cm也是 Ø60cm，必须看「缺直径/暂按/请核对」
+    const GUESS_RE = /暂估|暂按|请核对|待核对|缺直径|按门头面积\s*[×x*]\s*0\.4|面积\s*40%/;
+    return (Array.isArray(hits) ? hits : []).map((h) => {
+      const x = Object.assign({}, h);
+      const calc = String(x.calc || '');
+      const isGuess = guessIds.indexOf(x.id) >= 0 || GUESS_RE.test(calc);
+      if (isGuess) {
+        x.conf = 'guess';
+        x.assumption = (guessIds.indexOf(x.id) >= 0 && o.guessReason) ? String(o.guessReason)
+          : (x.assumption || (/缺直径|Ø60cm/.test(calc)
+            ? '圆形铝板原文缺直径，暂按 Ø60cm 估，请核对'
+            : '参数未写全，按默认口径暂估，请核对'));
+      } else {
+        x.conf = path === 'spec' ? 'exact' : 'derived';
+      }
+      return x;
+    });
+  }
+
   // ============ 单项解析（万能录入，三种计价模式） ============
   // ============ 协议价阶梯（2026-12-18）============
   // 协议价条目格式（兼容旧的单一价 {p,u}）：
@@ -3614,7 +3640,7 @@ const EXTRA_MIN_DEPTH = 0.1;
     getWorkItem, getH, tradeKeyOf, tradeRate, itemUnitPrice, money, esc, unitOf,
     parseSize, parseDims, parsePitVolume, parseWordArea, parseDoorThickness, parseDoorClearance, normalizeSpokenSize, parseSpec, extractArea, extractQty, splitItems,
     trussUsage, TRUSS_SECTION,
-    matchDoorRecipe, expandDoorRecipe, expandDoorMulti, tryDoorRecipe, tryPoleSignRecipe, isDoorText, isRemoveOnly, isNoDigOnly,
+    matchDoorRecipe, expandDoorRecipe, expandDoorMulti, tryDoorRecipe, tryPoleSignRecipe, markConfidence, isDoorText, isRemoveOnly, isNoDigOnly,
     resolveItem, calcCrew, calculate, quoteText, defaultConfig,
     normAgreement, tierRangeLabel, agreementCalc
   };

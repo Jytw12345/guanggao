@@ -8148,6 +8148,117 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       && /tryPoleSignRecipe,/.test(fs.readFileSync(path.join(ROOT, 'estimate.js'), 'utf8')));
   }
 
+  // 2026-12-28 P0 ① 置信度分层 + P0 ② 人工返工 diff 回写
+  {
+    const src = fs.readFileSync(path.join(ROOT, 'estimate.js'), 'utf8');
+    const css = fs.readFileSync(path.join(ROOT, 'styles.css'), 'utf8');
+    const sql = fs.readFileSync(path.join(ROOT, 'supabase_estimate_logs.sql'), 'utf8');
+    const spec = E.parseSpec('指示牌 3套', {});
+    const mSpec = E.markConfidence(spec, { path: 'spec' });
+    ck('EI', '置信度分层：词典精确命中标 exact，且不改 q/入参/金额字段',
+      mSpec.length === 1 && mSpec[0].conf === 'exact' && mSpec[0].q === spec[0].q
+      && spec[0].conf === undefined && !/projectAmount|laborFee/.test(JSON.stringify(mSpec)));
+
+    const T = '3根3米杆子预埋安装+2个80x100cm方形铝板+1个60x90cm方形铝板+2个圆形铝板+60cm贴纸2张+A4贴纸两张';
+    const ps = E.tryPoleSignRecipe(T, {});
+    const mPs = E.markConfidence(ps.hits, { path: 'polesign', guessIds: ['i_trafficsign', 'i_uvboard'], guessReason: '圆形铝板缺直径，暂按 Ø60cm 估，请核对' });
+    const mPsFixed = E.markConfidence(
+      E.tryPoleSignRecipe('2根2.5米立柱预埋安装+1个80x100cm铝板+2个圆形铝板直径60cm', {}).hits,
+      { path: 'polesign' });
+    ck('EI', '置信度分层：立杆缺直径标 guess+假设说明，写了直径全部 derived',
+      mPs.filter(x => x.conf === 'guess').length === 2
+      && mPs.find(x => x.id === 'i_trafficsign').assumption.includes('Ø60cm')
+      && mPs.find(x => x.id === 'i_pitbase').conf === 'derived'
+      && mPsFixed.every(x => x.conf === 'derived'));
+    ck('EI', '置信度分层：calc 含暂估/请核对时自动兜底为 guess，即使 path=spec',
+      (() => {
+        const m = E.markConfidence([{ id: 'i_x', n: 'X', q: 1, calc: '原文缺尺寸，暂按Ø60cm估，请核对' }], { path: 'spec' });
+        return m[0].conf === 'guess' && /请核对|Ø60cm/.test(m[0].assumption);
+      })());
+    ck('EI', '主链接入：按拆解路径打标、estAddWork 携带标记、清单只对 guess 行显示徽标',
+      /parsed = Estimate\.markConfidence\(parsed, \{ path: parsePath, guessIds, guessReason \}\)/.test(appSrc)
+      && /if \(w\.conf\) item\.conf = w\.conf;/.test(appSrc)
+      && /if \(w\.assumption\) item\.assumption = w\.assumption;/.test(appSrc)
+      && /const confTag = w\.conf === "guess"/.test(appSrc)
+      && /\.est-conf-tag \{/.test(css)
+      && !/confTag = w\.conf === "derived"/.test(appSrc));
+    ck('EI', '猜测显式确认：提示条汇总 conf==="guess" 行，不拦截、不写金额链',
+      /function estRenderGuessHint\(\)/.test(appSrc)
+      && /\.filter\(\(w\) => w && w\.conf === "guess"\)/.test(appSrc)
+      && /if \(typeof estRenderGuessHint === "function"\) estRenderGuessHint\(\);/.test(appSrc)
+      && !/projectAmount|laborFee|booking_adj|estimate_config/.test(
+        appSrc.slice(appSrc.indexOf('function estRenderGuessHint()'), appSrc.indexOf('function estAddWork(w)'))));
+
+    const corrSrc = appSrc.slice(appSrc.indexOf('/* P0 ② 人工返工 diff 采集'), appSrc.indexOf('/* 全员测算输入采集'));
+    const updates = [];
+    const cc = {
+      console, MODE: 'cloud', setTimeout, clearTimeout,
+      sb: { from: () => ({ update: (payload) => ({ eq: (col, val) => ({ then: async (res) => {
+        updates.push({ payload, col, val }); return res({ error: null });
+      } }) }) }) },
+      _estUI: { lastLogId: 'log-1', parseSnapshot: [], corrections: [] },
+    };
+    vm.createContext(cc);
+    vm.runInContext(corrSrc + '\nthis.__api = { estCorrKey, estCorrStart, estCorrRecord, estCorrFlush };', cc);
+    const pit = { id: 'i_pitbase', n: '人工挖坑栽立柱', u: '个', q: 3 };
+    const sign = { id: 'i_trafficsign', n: '交通标识牌/路牌安装', u: '㎡', q: 2.705 };
+    cc.__api.estCorrStart('原文', [pit, sign]);
+    cc._estUI.lastLogId = 'log-1'; // 模拟 estInputCloudLog 异步回填日志 id
+    cc.__api.estCorrRecord('qty', pit, { from: 3, to: 5 });
+    cc.__api.estCorrRecord('del', sign);
+    cc.__api.estCorrRecord('del', sign);
+    await cc.__api.estCorrFlush();
+    await cc.__api.estCorrFlush();
+    const corr = updates.length === 1 && updates[0].payload.corrections;
+    ck('EI', '返工 diff：删行/改量合并记录并防抖回写对应日志，成功后清空不重复写',
+      updates.length === 1 && updates[0].col === 'id' && updates[0].val === 'log-1'
+      && corr.length === 2
+      && corr.find(x => x.t === 'qty').from === 3 && corr.find(x => x.t === 'qty').to === 5
+      && corr.find(x => x.t === 'del').cnt === 2
+      && cc._estUI.corrections.length === 0
+      && !/projectAmount|laborFee|booking_adj|estimate_config/.test(corrSrc));
+
+    const recs = [];
+    const ec = {
+      _estUI: { work: [Object.assign({}, pit), Object.assign({}, sign)], parseSnapshot: [
+        { k: 'i_pitbase', n: pit.n, q: 3, u: '个' }, { k: 'i_trafficsign', n: sign.n, q: 2.705, u: '㎡' },
+      ], corrections: [] },
+      estCorrKey: cc.__api.estCorrKey,
+      estCorrRecord: (t, w, ex) => recs.push({ t, n: w.n, ex }),
+      estWorkRefreshCalc: () => {}, estRecalc: () => {},
+      renderEstimateWorkList: () => {},
+    };
+    vm.createContext(ec);
+    vm.runInContext(
+      appSrc.slice(appSrc.indexOf('function estWorkQtyChange(i, v)'), appSrc.indexOf('/* 行级工时系数'))
+      + appSrc.slice(appSrc.indexOf('function estRemoveWork(i)'), appSrc.indexOf('/* 重新测算：调内核 calculate')), ec);
+    ec.estWorkQtyChange(0, 5);
+    ec.estRemoveWork(1);
+    ck('EI', '清单编辑入口：改量取拆解初值为 from、删行记录被删项',
+      recs.length === 2 && recs[0].t === 'qty' && recs[0].ex.from === 3 && recs[0].ex.to === 5
+      && recs[1].t === 'del' && recs[1].n === sign.n && ec._estUI.work.length === 1);
+
+    const sumSrc = appSrc.slice(appSrc.indexOf('function estCorrSummary(rows)'), appSrc.indexOf('function estCopyInputLog(i)'));
+    const sc = { console };
+    vm.createContext(sc);
+    vm.runInContext(sumSrc + '\nthis.__sum = estCorrSummary;', sc);
+    const top = sc.__sum([
+      { corrections: [{ t: 'del', n: '交通标识牌/路牌安装', cnt: 2 }, { t: 'qty', n: '人工挖坑栽立柱', from: 3, to: 5 }] },
+      { corrections: [{ t: 'del', n: '交通标识牌/路牌安装', cnt: 1 }] },
+    ]);
+    ck('EI', '高频返工聚合：按施工项名合并计数并排序，管理员可直接定位误拆 TOP',
+      top.del[0][0] === '交通标识牌/路牌安装' && top.del[0][1] === 3
+      && top.qty[0][0] === '人工挖坑栽立柱' && top.qty[0][1] === 1
+      && /onclick="estToggleLogCorr\(\)"/.test(appSrc) && /id="estLogCorr"/.test(appSrc)
+      && /\.select\("id,created_at,user_name,store_id,store_name,input,source,ok,hits,total,corrections"\)/.test(appSrc)
+      && /"人工返工"/.test(appSrc) && /\.est-corr-row \{/.test(css));
+    ck('EI', '云端表幂等补 corrections 列 + 本人 UPDATE 策略，不改查看/删除权限',
+      /corrections jsonb not null default '\[\]'::jsonb/.test(sql)
+      && /alter table public\.estimate_input_logs add column if not exists corrections/.test(sql)
+      && /create policy "est_input_logs_update"[\s\S]{0,160}using \(user_id = auth\.uid\(\)\) with check \(user_id = auth\.uid\(\)\)/.test(sql)
+      && /create policy "est_input_logs_delete"[\s\S]{0,180}public\.my_role\(\) = 'manager' or public\.my_can\('estimate_manage'\)/.test(sql));
+  }
+
   console.log(`\n=== 汇总：${PASS} 通过 / ${FAIL} 失败 ===`);
   if (FAIL) process.exitCode = 1;
 })().catch((e) => { console.error('运行异常：', e); process.exitCode = 1; });
