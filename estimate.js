@@ -2533,6 +2533,12 @@ const EXTRA_MIN_DEPTH = 0.1;
     if (/门头|店招|门脸/.test(s)) return true;
     const z = parseSize(s) || parseDoorWH(s);
     if (/招牌/.test(s)) return !!(z && (z.area || (z.w && z.h)));
+    // 2026-12-28 P0：无「门头/店招/门脸/招牌」字样的卡布/拉布/超薄/软膜等灯箱是独立灯箱，
+    // 走 parseSpec 的 i_lightbox（整箱）口径；否则会被 P2 规则误判成门头配方，
+    // 按 5 面展开并多出「门头钢架/脚手架(门头)」等门头专属工序。
+    // 含门头结构词（发光字/骨架/折边/雨棚等）时仍按门头处理，不误伤口语门头。
+    if (/(?:卡布|拉布|绷布|超薄|软膜|透光|3m)?灯箱|灯箱布|软膜布/i.test(s)
+      && !/包边|边框|收边|收口|折边|压边|发光字|led字|灯字|雨棚|遮阳篷|方管|龙骨|骨架|打底|铺面|格栅|干挂/i.test(s)) return false;
     // 2026-12-25 P2：省略门头词时，必须「可解析尺寸 + 门头面材词 + 门头特征词」三者同时成立
     // 才进门头配方，避免普通清单（「6米×2米 铝塑板」「10㎡ 喷绘布」）被误判。
     if (z && (z.area > 0 || (z.w > 0 && z.h > 0))
@@ -3096,7 +3102,11 @@ const EXTRA_MIN_DEPTH = 0.1;
     extra.forEach(e => {
       if (e.type === 'lib' && covered.has(e.id)) return;
       // i_ledz 是「单独发光字 N个」的按字口径；门头配方已按字数×字高出 i_led，不能再补一次
-      if (e.type === 'lib' && /^(i_door|i_fascia|i_led|i_ledz|i_wire|i_steel|i_ssword|i_acrword|i_banner|i_alusign)$/.test(e.id)) return;
+      // i_lightbox 仅在 lightbox 配方排除：该配方已含骨架/底板/灯条/接线/灯箱布全工序，
+      // 再补「门头灯箱安装」会重复；其他门头句内夹带的独立灯箱仍照常拆出
+      const skipExtra = /^(i_door|i_fascia|i_led|i_ledz|i_wire|i_steel|i_ssword|i_acrword|i_banner|i_alusign)$/.test(e.id)
+        || (recipe.key === 'lightbox' && e.id === 'i_lightbox');
+      if (e.type === 'lib' && skipExtra) return;
       hits.push(e);
     });
     /* 2026-12-25 A 档：门头句内夹带的独立工序补拆。

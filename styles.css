@@ -16748,6 +16748,8 @@ table.data.project-hours-diff thead th {
 .est-log-acts { margin-top: 6px; }
 .est-log-acts button { border: 0; background: none; color: #4f46e5; font-size: 11.5px; cursor: pointer; padding: 0; }
 .est-log-acts button:hover { text-decoration: underline; }
+.est-log-acts button.is-danger { color: var(--danger); margin-left: 10px; }
+.est-log-bar .est-log-del { color: var(--danger); }
 .est-btnrow .est-btnmore .action-more-menu { min-width: 190px; }
 /* 窄屏三列栅格：主 CTA 占 2 格，常用施工项补第 1 行第 3 格；方案库 / 更多 落第 2 行。
    下拉容器与按钮在窄屏占满整格，避免按钮缩成一小坨。 */

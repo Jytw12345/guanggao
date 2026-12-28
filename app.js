@@ -35853,9 +35853,9 @@ if ("serviceWorker" in navigator && window.location.protocol !== "file:") {
   }, true);
 
   // 当前前端版本号，由 release.js 按源文件内容自动计算并与 sw.js 的 VERSION 保持同步。
-  const APP_VERSION = "v76924d05";
+  const APP_VERSION = "vd45fbb99";
   // 展示用发布序号（每次内容变化 +1）；只给界面看，缓存/更新判断仍用上面的内容指纹。
-  const BUILD_NO = 212;
+  const BUILD_NO = 215;
   // 暴露给全局（「我的」页版本块 / 关于弹窗 / 版本状态查询使用）
   window.__APP_VERSION__ = APP_VERSION;
   window.__BUILD_NO__ = BUILD_NO;
@@ -39602,17 +39602,18 @@ function estDelHistory(i) {
 }
 
 /* ===== 全员测算输入日志（管理员）：汇总所有门店的原始施工内容 + 拆分结果 =====
-   数据源 estimate_input_logs（全员静默上报，RLS 仅管理员可读）；只读 + 导出，
+   数据源 estimate_input_logs（全员静默上报，RLS 仅管理员可读可删）；
    用于收集真实提示词/漏词，反哺同义词、定额与内核修复。绝不写项目金额链。 */
 let _estLogRows = [], _estLogVisible = [], _estLogKw = "", _estLogStore = "";
 function estOpenInputLogs() {
   if (typeof estCanManage === "function" && !estCanManage()) { toast("仅管理员可查看全员测算输入"); return; }
   estShowDrawer("全员测算输入（管理）", `
-    <div class="est-cfg-tip">汇总全员智能拆解/导入时的<b>原始施工内容</b>与拆分结果，按门店和关键词筛选，可一键复制原文或导出 CSV 供修复词库与内核。仅管理员可见，只读不改金额。</div>
+    <div class="est-cfg-tip">汇总全员智能拆解/导入时的<b>原始施工内容</b>与拆分结果，按门店和关键词筛选，可一键复制原文或导出 CSV 供修复词库与内核。仅管理员可见，可删除误采/测试记录，不改金额。</div>
     <div class="est-log-bar">
       <input class="input" placeholder="搜原文 / 操作人 / 施工项…" value="${esc(_estLogKw)}" oninput="estFilterInputLogs(this.value)" style="flex:1 1 160px;"/>
       <button type="button" class="btn small ghost" onclick="estLoadInputLogs()">刷新</button>
       <button type="button" class="btn small outline" onclick="estExportInputLogs()">导出 CSV</button>
+      ${estCanManage() ? `<button type="button" class="btn small ghost est-log-del" onclick="estDeleteFilteredInputLogs()">删除当前筛选</button>` : ""}
     </div>
     <div class="est-log-bar"><select class="input" id="estLogStoreSel" onchange="estLogStoreChange(this.value)" style="flex:1 1 auto;"></select></div>
     <div class="est-log-stat" id="estLogStat"></div>
@@ -39678,13 +39679,55 @@ function estRenderInputLogs() {
       <div class="est-log-meta">${esc(at)} · ${hits.length} 项${r.total ? " · " + fmtEstMoney(r.total) : ""}</div>
       <div class="est-log-input">${esc(r.input || "")}</div>
       ${hits.length ? `<div class="est-log-hits">${hits.slice(0, 12).map((h) => `<span>${esc(h.n || h.id || "?")}${h.q ? " ×" + h.q + (h.u || "") : ""}</span>`).join("")}${hits.length > 12 ? `<span>…等 ${hits.length} 项</span>` : ""}</div>` : ""}
-      <div class="est-log-acts"><button class="hl" onclick="estCopyInputLog(${i})">复制原文</button></div>
+      <div class="est-log-acts"><button class="hl" onclick="estCopyInputLog(${i})">复制原文</button>${estCanManage() ? `<button class="hl is-danger" onclick="estDeleteInputLog(${i})">删除</button>` : ""}</div>
     </div>`;
   }).join("") : `<div class="est-result-empty">${_estLogRows.length ? "没有匹配的记录" : "还没有采集到测算输入。全员点「智能拆解」后会自动上报。"}</div>`;
 }
 function estCopyInputLog(i) {
   const r = _estLogVisible[i];
   if (r) copyText(String(r.input || ""), "已复制原始输入");
+}
+function estDeleteInputLogErr(e) {
+  const msg = String((e && e.message) || e || "删除失败");
+  if (/42501|row-level security|permission denied/i.test(msg)) {
+    return "没有删除权限：请先在云端执行更新后的 supabase_estimate_logs.sql 放开 DELETE 策略";
+  }
+  return msg;
+}
+/* 管理员单条删除全员测算输入（仅删日志，不触碰项目金额链 / 测算配置） */
+async function estDeleteInputLog(i) {
+  if (!estCanManage()) { toast("仅管理员可删除全员测算输入"); return; }
+  const r = _estLogVisible[i];
+  if (!r || !r.id) { toast("记录不存在或已删除"); return; }
+  if (!confirm("删除这条全员测算输入记录？删除后不可恢复。")) return;
+  try {
+    if (MODE !== "cloud" || !sb) throw new Error("本地模式无云端记录");
+    const { error } = await sb.from("estimate_input_logs").delete().eq("id", r.id);
+    if (error) throw error;
+    _estLogRows = _estLogRows.filter(x => x.id !== r.id);
+    estRenderInputLogs();
+    toast("已删除 1 条记录");
+  } catch (e) { toast("删除失败：" + estDeleteInputLogErr(e)); }
+}
+/* 管理员按当前筛选批量删除（分批 100 条，避免 URL 过长） */
+async function estDeleteFilteredInputLogs() {
+  if (!estCanManage()) { toast("仅管理员可删除全员测算输入"); return; }
+  const ids = _estLogVisible.map(r => r.id).filter(Boolean);
+  if (!ids.length) { toast("当前没有可删除的记录"); return; }
+  if (!confirm(`删除当前筛选出的 ${ids.length} 条全员测算输入记录？删除后不可恢复。`)) return;
+  try {
+    if (MODE !== "cloud" || !sb) throw new Error("本地模式无云端记录");
+    let done = 0;
+    for (let k = 0; k < ids.length; k += 100) {
+      const { error } = await sb.from("estimate_input_logs").delete().in("id", ids.slice(k, k + 100));
+      if (error) throw error;
+      done += Math.min(100, ids.length - k);
+    }
+    const gone = new Set(ids);
+    _estLogRows = _estLogRows.filter(x => !gone.has(x.id));
+    estRenderInputLogs();
+    toast("已删除 " + done + " 条记录");
+  } catch (e) { toast("删除失败：" + estDeleteInputLogErr(e)); estLoadInputLogs(); }
 }
 function estCsvCell(v) {
   return '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"';

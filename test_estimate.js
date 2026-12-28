@@ -8050,6 +8050,66 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       && /\.appt-time-end-wrap\.has-nextday\.is-suspicious \.input \{/.test(cssGuard));
   }
 
+  // 2026-12-28 P0：无门头字样的卡布/拉布灯箱是独立灯箱，不进门头配方；
+  // 门头配方已含全工序，parseSpec 补拆不得再出 i_lightbox
+  {
+    const hasLb = (d) => (d.hits || []).some(x => x.id === 'i_lightbox');
+    const L = E.tryDoorRecipe('6X0.8M卡布灯箱', {});
+    const spL = E.parseSpec('6X0.8M卡布灯箱', {});
+    const doorL = E.tryDoorRecipe('卡布灯箱门头 6×2米', {});
+    const A2 = '门头 442cm×140cm 镀锌方管龙骨 + 彩钢长城板底板 0.4mm 厚 10.84㎡ 折边收口 20.7m 大发光字 3个 75cm一个字 小发光字 16个 19cm 一个 标志 62cm 一个 正面底下 长条灯箱 25cm×442cm 铝合金扣板 15个 四面灯箱';
+    ck('EE', '无门头字样的卡布灯箱按独立灯箱拆（i_lightbox 4.8㎡），不进门头配方',
+      L === null && E.isDoorText('6X0.8M卡布灯箱') === false
+      && spL.length === 1 && spL[0].id === 'i_lightbox' && Math.abs(spL[0].q - 4.8) < 1e-6);
+    ck('EE', 'lightbox 门头配方（带门头字样）仍含全工序且不再重复补拆 i_lightbox',
+      doorL && doorL.recipe.key === 'lightbox' && !hasLb(doorL)
+      && (doorL.hits || []).some(x => x.id === 'i_lightcloth')
+      && (doorL.hits || []).some(x => x.id === 'i_lightbar'));
+    ck('EE', '灯箱词带门头结构词或门头字样仍走门头配方（不误伤口语门头）',
+      E.isDoorText('6×2米 灯箱布 发光字') === true
+      && E.tryDoorRecipe('灯箱布门头 6×2米', {}).recipe.key === 'lightbox'
+      && E.tryDoorRecipe('拉布灯箱 6×2米', {}) === null);
+    ck('EE', '非 lightbox 门头夹带的独立长条灯箱仍照常拆出 i_lightbox',
+      hasLb(E.tryDoorRecipe(A2, {})));
+  }
+
+  // 2026-12-28：全员测算输入日志管理员删除（单条 + 按筛选批量）
+  {
+    const delStart = appSrc.indexOf('function estDeleteInputLogErr(e)');
+    const delEnd = appSrc.indexOf('let _estUI = null;');
+    const delSrc = appSrc.slice(delStart, delEnd);
+    const sqlLogs = fs.readFileSync(path.join(ROOT, 'supabase_estimate_logs.sql'), 'utf8');
+    const cssLogs = fs.readFileSync(path.join(ROOT, 'styles.css'), 'utf8');
+    ck('EG', '全员测算输入：管理员删除函数存在且带权限守卫与二次确认',
+      /async function estDeleteInputLog\(i\)/.test(delSrc)
+      && /async function estDeleteFilteredInputLogs\(\)/.test(delSrc)
+      && (delSrc.match(/if \(!estCanManage\(\)\)/g) || []).length === 2
+      && (delSrc.match(/if \(!confirm\(/g) || []).length === 2);
+    ck('EG', '全员测算输入：单条按 id 删除、批量按 100 条分批 .in 删除且不写金额链',
+      /\.delete\(\)\.eq\("id", r\.id\)/.test(delSrc)
+      && /\.delete\(\)\.in\("id", ids\.slice\(k, k \+ 100\)\)/.test(delSrc)
+      && !/projectAmount|laborFee|booking_adj|estimate_config/.test(delSrc));
+    ck('EG', '全员测算输入：RLS DELETE 策略允许总经理与 estimate_manage，与查看口径一致',
+      /create policy "est_input_logs_delete"[\s\S]{0,180}public\.my_role\(\) = 'manager' or public\.my_can\('estimate_manage'\)/.test(sqlLogs));
+    ck('EG', '全员测算输入：抽屉暴露删除入口与红色删除按钮样式',
+      /onclick="estDeleteFilteredInputLogs\(\)"/.test(appSrc)
+      && /onclick="estDeleteInputLog\(\$\{i\}\)"/.test(appSrc)
+      && /\.est-log-acts button\.is-danger \{ color: var\(--danger\);/.test(cssLogs));
+    const delCtx = {
+      console, MODE: 'cloud', toasts: [], toast: (m) => { delCtx.toasts.push(m); },
+      confirm: () => true, estCanManage: () => true, estRenderInputLogs: () => {},
+      sb: { from: () => ({ delete: () => ({ eq: () => ({ then: async (res) => res({ error: null }) }) }) }) },
+      _estLogRows: [{ id: 'a', input: 'x' }, { id: 'b', input: 'y' }],
+    };
+    delCtx._estLogVisible = [delCtx._estLogRows[0]];
+    vm.createContext(delCtx);
+    vm.runInContext(delSrc + '\nthis.__run = estDeleteInputLog;', delCtx);
+    await delCtx.__run(0);
+    ck('EG', '全员测算输入：单条删除成功后本地列表同步剔除，不残留已删记录',
+      delCtx._estLogRows.length === 1 && delCtx._estLogRows[0].id === 'b'
+      && delCtx.toasts.some(m => /已删除 1 条/.test(m)));
+  }
+
   console.log(`\n=== 汇总：${PASS} 通过 / ${FAIL} 失败 ===`);
   if (FAIL) process.exitCode = 1;
 })().catch((e) => { console.error('运行异常：', e); process.exitCode = 1; });
