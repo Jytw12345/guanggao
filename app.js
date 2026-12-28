@@ -35853,9 +35853,9 @@ if ("serviceWorker" in navigator && window.location.protocol !== "file:") {
   }, true);
 
   // 当前前端版本号，由 release.js 按源文件内容自动计算并与 sw.js 的 VERSION 保持同步。
-  const APP_VERSION = "vd45fbb99";
+  const APP_VERSION = "vefa3e1dd";
   // 展示用发布序号（每次内容变化 +1）；只给界面看，缓存/更新判断仍用上面的内容指纹。
-  const BUILD_NO = 215;
+  const BUILD_NO = 216;
   // 暴露给全局（「我的」页版本块 / 关于弹窗 / 版本状态查询使用）
   window.__APP_VERSION__ = APP_VERSION;
   window.__BUILD_NO__ = BUILD_NO;
@@ -41650,6 +41650,15 @@ function estSmartParse(picked, skipCombo) {
     } else if (!Estimate.parseSize || !Estimate.parseSize(txt)) {
       toast("识别到门头，请写清尺寸再拆解，例：2.8米×4米铝塑板门头");
       return;
+    }
+  }
+  // 2026-12-28：停车场立杆交通指示牌专项（3根杆预埋 + 方形/圆形铝板 + 贴纸即铝板画面）
+  // 优先级：门头配方 > 本专项 > 整套方案 > 通用定额识别；不命中则返回 null，零影响正常路径
+  if (!parsed.length && !skipCombo && Estimate.tryPoleSignRecipe) {
+    const ps = Estimate.tryPoleSignRecipe(txt, { synonyms: estCfg().synonyms });
+    if (ps && ps.hits && ps.hits.length) {
+      parsed = ps.hits;
+      autoInfo = `（立杆交通指示牌专项：${ps.summary}）`;
     }
   }
   // 非门头：先按整套方案名识别（方案库全部模板含自定义，2026-11-20 修复「桁架舞台会场」只拆出单项——

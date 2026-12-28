@@ -691,7 +691,7 @@ const SMART_DICT = [
   {k:['指引牌','引导牌','水牌'], id:'i_easel'},
   {k:['机械挖坑','挖机','挖掘机','机械开挖','机械打坑'], id:'i_pitmach'},
   {k:['混凝土浇筑','浇筑混凝土','打混凝土','混凝土基础','浇筑基础','灌浆'], id:'i_pitcon'},
-  {k:['挖坑','栽立柱','栽柱','立柱基础','预埋','基坑','立杆','埋柱'], id:'i_pitbase'},
+  {k:['挖坑','栽立柱','栽柱','立柱基础','预埋','预埋安装','基坑','立杆','埋柱'], id:'i_pitbase'},
   // 2026-11-25 补「打孔固定」口径（原在定额库里却没进识别词典，停车立柱水泥地打孔装螺丝识别不出）：
   // 外墙打孔走高空工 i_walldril，普通地面/立面打孔走 i_drill，膨胀螺栓/化学锚栓走 i_bolt。
   {k:['外墙打孔','水钻打孔','墙面打孔'], id:'i_walldril'},
@@ -822,7 +822,8 @@ const SMART_DICT = [
   {k:['铝方通','铝格栅','格栅','方通'], id:'i_lvf'},
   {k:['石材干挂','干挂石材','瓷砖干挂','干挂瓷砖','石材幕墙','石材安装'], id:'i_stone'},
   {k:['真石漆','外墙涂料','外墙漆','质感涂料','涂料喷涂'], id:'i_coat'},
-  {k:['铝板标识牌','铝板标牌','铝板牌'], id:'i_alusign'},
+  // 2026-12-28：立杆交通指示牌口语里的「方形/圆形铝板」按铝板标识牌安装兜底（专项路径优先）
+  {k:['铝板标识牌','铝板标牌','铝板牌','方形铝板','圆形铝板','圆牌铝板'], id:'i_alusign'},
   // 2026-12-25：镂空/雕花/冲孔铝板在非门头语境（如墙面/背景「镂空铝板 10㎡」）按铝板面板安装拆；
   // 门头语境由 tryDoorRecipe 的 perf 配方承接，extra 里排除 i_alusign 防双算。
   {k:['镂空铝板','雕花铝板','冲孔铝板','穿孔铝板'], id:'i_alusign'},
@@ -1685,6 +1686,10 @@ const EXTRA_MIN_DEPTH = 0.1;
     const synDict = syn ? Object.keys(syn).filter(k => String(k).trim() && syn[k])
       .map(k => ({ k: [String(k).trim()], id: String(syn[k]) })) : [];
     const dict = synDict.concat(SMART_DICT);
+    // 2026-12-28 P0：口语清单「3根3米杆子预埋安装+2个80x100cm铝板+1个60x90cm铝板」里
+    // 加号连接的数量段原先只按逗号切，会和前一段物品名黏在一起，导致数量错位（3根杆→2个坑）。
+    // 仅把「+数字+量词」前的加号当切段点；门头混合材质「铝塑板+铝方通」不含此结构，不受影响。
+    t = t.replace(/\s*\+\s*(?=\d+(?:\.\d+)?\s*(?:个|块|张|面|根|套|幅|条|件|处|片|只|支|台|组|座))/g, '，');
     const raw = t.split(/[，,、；;。：:\n\r]+/).map(s => s.trim()).filter(Boolean);
     let globalQty = null;
     {
@@ -1831,6 +1836,12 @@ const EXTRA_MIN_DEPTH = 0.1;
             if (h.r.id === 'i_kt' && /KT板安装模板/i.test(seg)) return false;
             // ⑤ 泛词「立体字」不与门头/背景墙整体项叠加（整体项已含字）
             if (h.r.id === 'i_pvcword' && h.hit === '立体字' && matches.some((m) => HOLISTIC[m.r.id])) return false;
+            // ⑥ 2026-12-28：交通指示牌/铝板语境里的「贴纸」是牌面画面（写真裱贴），不是室内墙贴/文化墙
+            if (h.r.id === 'i_wallsticker' && /贴纸/.test(h.hit)
+              && /铝板|指示牌|标志牌|交通牌|路牌|立杆|杆子/.test(t)) {
+              const uv = getWorkItem('i_uvboard');
+              if (uv) h.r = { id: uv.id };
+            }
             return true;
           });
         }
@@ -3165,6 +3176,76 @@ const EXTRA_MIN_DEPTH = 0.1;
       faces: faces ? faces.map(f => ({ label: f.label || '', w: Number(f.w) || 0, h: Number(f.h) || 0, area: Number(f.area) || 0 })) : null };
   }
 
+  // ============ 2026-12-28：停车场立杆交通指示牌专项 ============
+  /* 典型输入：「3根3米杆子预埋安装+2个80x100cm方形铝板+1个60x90cm方形铝板+2个圆形铝板+60cm贴纸2张+A4贴纸两张」
+     业务口径（用户拍板）：
+       · 杆数 = 人工挖坑栽立柱数 = 混凝土预埋浇筑数；
+       · 贴纸就是铝板画面，不另算小贴纸面积，画面裱贴面积 = 铝板总面积；
+       · 圆形铝板原文未给直径时按 Ø60cm 暂估并在注释显式标注「请核对」。
+     只产定额工时行（材料由 GG 层自动补料链处理），不碰项目金额链；与门头配方互斥。 */
+  function tryPoleSignRecipe(t, cfg) {
+    const s = String(t || '');
+    if (/门头|店招|门脸/.test(s)) return null; // 门头语境留给 tryDoorRecipe
+    const CN_NUM = { 一:1, 二:2, 两:2, 三:3, 四:4, 五:5, 六:6, 七:7, 八:8, 九:9, 十:10 };
+    const txt = s.replace(/([一二两三四五六七八九十]+)\s*(个|根|块|张|面|套)/g,
+      (all, n, u) => (CN_NUM[n] != null ? CN_NUM[n] + u : all));
+    if (!/杆|立柱/.test(txt) || !/预埋|栽|挖坑|浇筑/.test(txt)
+      || !/铝板|指示牌|标志牌|标识牌|交通牌|路牌/.test(txt)) return null;
+    const pm = txt.match(/(\d+(?:\.\d+)?)\s*根\s*[^，,、；;+＋]{0,14}?(?:杆|立柱)/)
+      || txt.match(/(\d+(?:\.\d+)?)\s*个\s*[^，,、；;+＋]{0,14}?立柱/);
+    const poleN = pm ? parseFloat(pm[1]) : 0;
+    if (!(poleN > 0)) return null;
+    const cmToM = (v, u) => {
+      const uu = String(u || '').toLowerCase();
+      if (/mm|毫米/.test(uu)) return v / 1000;
+      if (/cm|厘米|公分/.test(uu)) return v / 100;
+      if (!uu && v > 12) return v / 100; // 同 parseSize：写纯数字 80×100 按 cm
+      return v;
+    };
+    // 矩形/方形铝板：数量 × 宽 × 高
+    const rectRe = /(\d+(?:\.\d+)?)\s*个\s*(\d+(?:\.\d+)?)\s*[×x*＊]\s*(\d+(?:\.\d+)?)\s*(cm|mm|厘米|毫米|米|m)?\s*(?:方形|矩形)?\s*铝板/gi;
+    let rectArea = 0, m;
+    const rectParts = [];
+    while ((m = rectRe.exec(txt)) !== null) {
+      const n = parseFloat(m[1]);
+      const w = cmToM(parseFloat(m[2]), m[4]), h = cmToM(parseFloat(m[3]), m[4]);
+      const a = w * h * n;
+      rectArea += a;
+      rectParts.push(n + '个' + m[2] + '×' + m[3] + (m[4] || 'cm')
+        + '(' + +(w * h).toFixed(3) + '㎡/个) = ' + +a.toFixed(3) + '㎡');
+    }
+    // 圆形铝板：默认 Ø60cm 暂估，原文写了直径则按实算
+    const circleRe = /(\d+(?:\.\d+)?)\s*个\s*圆形铝板/gi;
+    let circleArea = 0, circleNote = '', circleAssumed = false, cm2;
+    while ((cm2 = circleRe.exec(txt)) !== null) {
+      const n = parseFloat(cm2[1]);
+      const dm = txt.match(/圆形铝板[^，,、；;+＋]{0,14}?直径\s*(\d+(?:\.\d+)?)\s*(cm|mm|厘米|毫米|米|m)?/i)
+        || txt.match(/直径\s*(\d+(?:\.\d+)?)\s*(cm|mm|厘米|毫米|米|m)?[^，,、；;+＋]{0,14}?圆形铝板/i);
+      const d = dm ? cmToM(parseFloat(dm[1]), dm[2]) : 0.6;
+      circleArea += Math.PI * Math.pow(d / 2, 2) * n;
+      circleAssumed = !dm;
+      circleNote = n + '个圆形铝板Ø' + Math.round(d * 100) + 'cm'
+        + (dm ? '' : '（原文缺直径，暂按Ø60cm估，请核对）');
+    }
+    const total = Math.round((rectArea + circleArea) * 1000) / 1000;
+    if (total <= 0) return null; // 没算出铝板面积就不接管，退回通用 parseSpec
+    const hits = [];
+    const push = (id, q, calc) => {
+      const it = getWorkItem(id);
+      if (!it) return;
+      hits.push({ type: 'lib', id, n: it.n, u: it.u, q: Math.round(q * 1000) / 1000, calc, kw: '立杆交通指示牌' });
+    };
+    const hm = txt.match(/(\d+(?:\.\d+)?)\s*米\s*[^，,、；;+＋]{0,8}?杆/);
+    const poleTxt = poleN + '根杆' + (hm ? '（杆高' + hm[1] + '米）' : '');
+    push('i_pitbase', poleN, poleTxt + ' → 人工挖坑栽立柱');
+    push('i_pitcon', poleN, poleTxt + ' → 混凝土浇筑预埋基础');
+    push('i_trafficsign', total, '铝板面积 ' + rectParts.concat(circleNote ? [circleNote] : []).join(' + ') + ' = ' + total + '㎡');
+    push('i_uvboard', total, '贴纸即铝板画面，不另算小贴纸；按铝板总面积 ' + total + '㎡ 裱贴');
+    const summary = poleN + '根杆 + 铝板/画面 ' + total + '㎡'
+      + (circleAssumed ? '（圆形直径待核对）' : '');
+    return { hits, poleN, area: total, rectArea, circleArea, circleNote, summary };
+  }
+
   // ============ 单项解析（万能录入，三种计价模式） ============
   // ============ 协议价阶梯（2026-12-18）============
   // 协议价条目格式（兼容旧的单一价 {p,u}）：
@@ -3533,7 +3614,7 @@ const EXTRA_MIN_DEPTH = 0.1;
     getWorkItem, getH, tradeKeyOf, tradeRate, itemUnitPrice, money, esc, unitOf,
     parseSize, parseDims, parsePitVolume, parseWordArea, parseDoorThickness, parseDoorClearance, normalizeSpokenSize, parseSpec, extractArea, extractQty, splitItems,
     trussUsage, TRUSS_SECTION,
-    matchDoorRecipe, expandDoorRecipe, expandDoorMulti, tryDoorRecipe, isDoorText, isRemoveOnly, isNoDigOnly,
+    matchDoorRecipe, expandDoorRecipe, expandDoorMulti, tryDoorRecipe, tryPoleSignRecipe, isDoorText, isRemoveOnly, isNoDigOnly,
     resolveItem, calcCrew, calculate, quoteText, defaultConfig,
     normAgreement, tierRangeLabel, agreementCalc
   };

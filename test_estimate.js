@@ -8110,6 +8110,44 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       && delCtx.toasts.some(m => /已删除 1 条/.test(m)));
   }
 
+  // 2026-12-28：停车场立杆交通指示牌专项（P1）+ 加号清单切段与词库（P0）
+  {
+    const T = '3根3米杆子预埋安装+2个80x100cm方形铝板+1个60x90cm方形铝板+2个圆形铝板+60cm贴纸2张+A4贴纸两张';
+    const r = E.tryPoleSignRecipe(T, {});
+    const byId = (d, id) => (d.hits || []).filter(x => x.id === id);
+    const sp = E.parseSpec(T, {});
+    const spOf = (id) => sp.filter(x => x.id === id);
+    ck('EH', 'P0 加号清单切段：3根杆不再被「2个铝板」抢成 2 个坑，方形铝板出 i_alusign',
+      spOf('i_pitbase').length === 1 && spOf('i_pitbase')[0].q === 3
+      && Math.abs(spOf('i_alusign').reduce((a, x) => a + x.q, 0) - 2.14) < 1e-6);
+    ck('EH', 'P0 贴纸语境切换：铝板/立杆句里的贴纸走画面裱贴 i_uvboard，不落室内墙贴',
+      !spOf('i_wallsticker').length && spOf('i_uvboard').length === 2
+      && !E.parseSpec('6米×2米 铝塑板+铝方通', {}).some(x => x.id === 'i_pitbase'));
+    ck('EH', 'P1 立杆交通指示牌专项：3坑+3浇筑+交通牌2.705㎡+画面裱贴2.705㎡，不另算贴纸',
+      r && r.poleN === 3 && Math.abs(r.area - 2.705) < 1e-6
+      && byId(r, 'i_pitbase').length === 1 && byId(r, 'i_pitbase')[0].q === 3
+      && byId(r, 'i_pitcon').length === 1 && byId(r, 'i_pitcon')[0].q === 3
+      && byId(r, 'i_trafficsign').length === 1 && Math.abs(byId(r, 'i_trafficsign')[0].q - 2.705) < 1e-6
+      && byId(r, 'i_uvboard').length === 1 && Math.abs(byId(r, 'i_uvboard')[0].q - 2.705) < 1e-6
+      && !byId(r, 'i_wallsticker').length);
+    ck('EH', 'P1 圆形铝板缺直径按 Ø60cm 暂估并标注核对；写了直径按实算',
+      /缺直径/.test(byId(r, 'i_trafficsign')[0].calc)
+      && (() => {
+        const d = E.tryPoleSignRecipe('2根2.5米立柱预埋安装+1个80x100cm铝板+2个圆形铝板直径60cm', {});
+        return d && Math.abs(d.area - 1.365) < 1e-6 && !/直径待核对/.test(d.summary);
+      })());
+    ck('EH', 'P1 中文数字杆数、门头语境不接管、无铝板尺寸不误触',
+      (() => {
+        const d = E.tryPoleSignRecipe('三根3米杆子预埋安装+1个80x100cm方形铝板', {});
+        return d && d.poleN === 3 && Math.abs(d.area - 0.8) < 1e-6;
+      })()
+      && E.tryPoleSignRecipe('门头 6×2米 铝塑板+立杆预埋', {}) === null
+      && E.tryPoleSignRecipe('3根3米杆子预埋安装', {}) === null);
+    ck('EH', 'GG 主链接入：门头判定后、整套方案前调用 tryPoleSignRecipe',
+      /if \(!parsed\.length && !skipCombo && Estimate\.tryPoleSignRecipe\)/.test(appSrc)
+      && /tryPoleSignRecipe,/.test(fs.readFileSync(path.join(ROOT, 'estimate.js'), 'utf8')));
+  }
+
   console.log(`\n=== 汇总：${PASS} 通过 / ${FAIL} 失败 ===`);
   if (FAIL) process.exitCode = 1;
 })().catch((e) => { console.error('运行异常：', e); process.exitCode = 1; });
