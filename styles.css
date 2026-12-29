@@ -17453,10 +17453,22 @@ table.data.project-hours-diff thead th {
 
 /* 测算历史项 */
 .est-hist-item { border: 1px solid var(--border); border-radius: 8px; padding: 9px 11px; margin-bottom: 7px; background: #fff; }
-.est-hist-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.est-hist-item.is-sel { border-color: var(--primary); background: rgba(37, 99, 235, 0.05); }
+.est-hist-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.est-hist-title { display: flex; align-items: center; gap: 7px; flex: 1 1 auto; min-width: 0; cursor: pointer; margin: 0; }
+.est-hist-check { flex: 0 0 auto; width: 15px; height: 15px; margin: 0; accent-color: var(--primary); cursor: pointer; }
 .est-hist-name { font-size: 12.5px; font-weight: 600; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.est-hist-amt { font-size: 12px; font-weight: 700; color: var(--primary); white-space: nowrap; }
-.est-hist-meta { font-size: 10.5px; color: var(--muted); margin: 3px 0 7px; }
+.est-hist-amt { font-size: 12.5px; font-weight: 700; color: var(--primary); white-space: nowrap; }
+.est-hist-brief { font-size: 12px; font-weight: 600; color: var(--text); line-height: 1.5; margin: 4px 0 2px 22px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.est-hist-input { font-size: 11px; color: var(--muted); margin: 2px 0 0 22px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.est-hist-meta { font-size: 10.5px; color: var(--muted); margin: 4px 0 7px 22px; }
+.est-hist-tag-warn { display: inline-block; background: #fef3c7; color: #92400e; border: 1px solid #fcd34d; border-radius: 4px; padding: 0 4px; font-size: 10px; margin-left: 4px; }
+.est-hist-bar { position: sticky; top: -8px; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; margin-bottom: 8px; border: 1px solid var(--border); border-radius: 8px; background: #f8fafc; }
+.est-hist-bar-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.est-hist-selall { font-size: 11.5px; padding: 3px 9px; border: 1px solid var(--border); border-radius: 6px; background: #fff; color: var(--text); cursor: pointer; white-space: nowrap; }
+.est-hist-selcnt { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.est-hist-delbtn { font-size: 11.5px; padding: 3px 10px; border: 1px solid #fca5a5; border-radius: 6px; background: #fef2f2; color: #dc2626; cursor: pointer; white-space: nowrap; }
+.est-hist-delbtn:disabled { opacity: 0.45; cursor: not-allowed; }
 .est-hist-acts { display: flex; gap: 6px; }
 .est-hist-acts button { font-size: 11px; padding: 3px 10px; border: 1px solid var(--border); border-radius: 6px; background: #f8fafc; color: var(--text); cursor: pointer; }
 .est-hist-acts button.hl { border-color: var(--primary); color: var(--primary); }
@@ -17849,21 +17861,22 @@ body.cq-printing #cqPrintRoot {
   white-space: nowrap;
 }
 .est-manual-link:hover { background: rgba(37, 99, 235, 0.14); }
-.est-guide-manual-btn {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 3px;
-  width: 100%;
-  text-align: left;
-  margin: 4px 0 10px;
-  padding: 9px 12px;
-  border: 1px dashed rgba(37, 99, 235, 0.4);
-  border-radius: 10px;
-  background: rgba(37, 99, 235, 0.05);
-  cursor: pointer;
-  color: inherit;
+
+/* 2026-12-29 A1/A2/B1/B2：空态最近测算卡片、3 条示例、结果表只看待核对筛选 */
+.est-result-title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 10px; }
+.est-result-tools { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; font-weight: 400; font-size: 12px; }
+.est-guide-hist { margin: 2px 0 10px; padding-top: 8px; border-top: 1px dashed var(--border); }
+.est-guide-hist-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  width: 100%; margin-bottom: 5px; padding: 6px 9px;
+  border: 1px solid var(--border); border-radius: 8px;
+  background: rgba(37, 99, 235, 0.04); color: inherit; cursor: pointer; text-align: left;
 }
-.est-guide-manual-btn b { font-size: 13px; color: var(--primary, #1d4ed8); font-weight: 600; }
-.est-guide-manual-btn span { font-size: 12px; color: var(--muted, #64748b); line-height: 1.5; }
-.est-guide-manual-btn:hover { background: rgba(37, 99, 235, 0.11); border-style: solid; }
+.est-guide-hist-row:hover { background: rgba(37, 99, 235, 0.1); border-color: rgba(37, 99, 235, 0.35); }
+.est-guide-hist-name { font-size: 12px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1 1 auto; min-width: 0; }
+.est-guide-hist-meta { font-size: 11px; color: var(--muted); white-space: nowrap; flex: 0 0 auto; }
+.est-guess-filter-btn {
+  border: 1px solid #fcd34d; background: #fef3c7; color: #92400e;
+  border-radius: 999px; padding: 1px 9px; font-size: 11.5px; line-height: 1.6; cursor: pointer; white-space: nowrap;
+}
+.est-guess-filter-btn.is-on { background: #d97706; border-color: #d97706; color: #fff; }

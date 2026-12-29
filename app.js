@@ -35854,9 +35854,9 @@ if ("serviceWorker" in navigator && window.location.protocol !== "file:") {
   }, true);
 
   // 当前前端版本号，由 release.js 按源文件内容自动计算并与 sw.js 的 VERSION 保持同步。
-  const APP_VERSION = "v83ec0024";
+  const APP_VERSION = "v309c20d0";
   // 展示用发布序号（每次内容变化 +1）；只给界面看，缓存/更新判断仍用上面的内容指纹。
-  const BUILD_NO = 235;
+  const BUILD_NO = 238;
   // 暴露给全局（「我的」页版本块 / 关于弹窗 / 版本状态查询使用）
   window.__APP_VERSION__ = APP_VERSION;
   window.__BUILD_NO__ = BUILD_NO;
@@ -39476,6 +39476,7 @@ function estSaveHistory() {
     height: _estUI.height,
     wall: _estUI.wall,
     distanceKm: _estUI.distanceKm || 0,
+    input: estCurrentInputText(),
   };
   const list = estHistoryLoad();
   list.unshift(rec);
@@ -39506,13 +39507,14 @@ function estAutoSaveCommit() {
     return;
   }
   const r = _estUI.result;
-  const nowName = "自动·" + new Date().toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+  const nowName = estHistAutoName(_estUI.work);
   const pack = () => ({
     total: Math.round(r.grand * 100) / 100,
     hours: Math.round(r.totalHours * 10) / 10,
     work: JSON.parse(JSON.stringify(_estUI.work)),
     height: _estUI.height, wall: _estUI.wall,
     distanceKm: _estUI.distanceKm || 0,
+    input: estCurrentInputText(),
   });
   let rec = _estUI.autoHistId ? list.find((x) => x.id === _estUI.autoHistId) : null;
   if (rec) { Object.assign(rec, { name: nowName, at: new Date().toLocaleString("zh-CN") }, pack()); }
@@ -39530,39 +39532,134 @@ function estAutoSaveCommit() {
   } else estHistorySave(list);
 }
 
-/* 历史抽屉：搜索 + 列表 + 保存当前按钮 */
+/* 历史卡片内容摘要 / 自动命名 / 多选删除（纯本机数据展示，不碰金额链） */
+function estCurrentInputText() {
+  try {
+    const el = document.getElementById("estInput");
+    return el && typeof el.value === "string" ? el.value.trim().slice(0, 300) : "";
+  } catch (_) { return ""; }
+}
+function estHistShortName(n) {
+  return String(n || "").replace(/（[^）]*）|\([^)]*\)/g, "").trim().slice(0, 10);
+}
+/* 自动条仍以「自动」开头（保留「自动条最多 10 条」限流口径），后缀带主施工项摘要方便区分 */
+function estHistAutoName(work) {
+  const arr = Array.isArray(work) ? work.filter(Boolean) : [];
+  if (!arr.length) return "自动·未命名测算";
+  const main = arr.filter((w) => !w.isMat && w.kind !== "mat");
+  const pool = main.length ? main : arr;
+  const s1 = estHistShortName(pool[0].n || pool[0].id || "施工项") || "施工项";
+  const s2 = pool.length > 1 ? estHistShortName(pool[1].n || pool[1].id || "") : "";
+  const tail = arr.length > 2 ? " 等" + arr.length + "项" : "";
+  return ("自动·" + s1 + (s2 ? "、" + s2 : "") + tail).slice(0, 40);
+}
+function estHistBriefText(h) {
+  const arr = Array.isArray(h && h.work) ? h.work.filter(Boolean) : [];
+  if (!arr.length) return "空清单快照";
+  const main = arr.filter((w) => !w.isMat && w.kind !== "mat");
+  const matCnt = arr.length - main.length;
+  const pool = main.length ? main : arr;
+  const parts = pool.slice(0, 2).map((w) => {
+    const q = Math.round((Number(w.q) || 0) * 100) / 100;
+    return (w.n || w.id || "施工项") + " " + q + (w.u || "");
+  });
+  const more = (main.length ? main.length : arr.length) > 2 || arr.length > 2 ? " 等" + arr.length + "项" : "";
+  return parts.join("、") + more + (matCnt ? "（含材料 " + matCnt + " 项）" : "");
+}
+function estHistItemKey(h, i) {
+  return (h && h.id !== undefined && h.id !== null && h.id !== "") ? ("id:" + String(h.id)) : ("idx:" + i);
+}
+function estHistMatches(h, kw) {
+  if (!kw) return true;
+  const hay = [h.name, h.at, h.input].concat((h.work || []).filter(Boolean).map((w) => w.n || w.id || "")).join(" ").toLowerCase();
+  return hay.includes(kw);
+}
+
+/* 历史抽屉：搜索 + 内容摘要卡片 + 多选删除 */
 let _estHistKw = "";
-function estFilterHistory(v) { _estHistKw = v || ""; estRenderHistList(); }
+let _estHistSel = new Set();
+function estFilterHistory(v) {
+  _estHistKw = v || "";
+  _estHistSel.clear(); // 切换筛选清空已选，防止误删当前看不见的记录
+  estRenderHistList();
+}
+function estToggleHistSel(key, on) {
+  if (on) _estHistSel.add(key); else _estHistSel.delete(key);
+  estRenderHistList();
+}
+function estHistToggleSelAll(entries) {
+  const list = Array.isArray(entries) ? entries : estHistVisibleEntries();
+  const keys = list.map((e) => estHistItemKey(e.h, e.i));
+  if (!keys.length) return;
+  const allOn = keys.every((k) => _estHistSel.has(k));
+  keys.forEach((k) => { if (allOn) _estHistSel.delete(k); else _estHistSel.add(k); });
+  estRenderHistList();
+}
+function estHistVisibleEntries() {
+  const kw = (_estHistKw || "").trim().toLowerCase();
+  const all = estHistoryLoad();
+  const out = [];
+  all.forEach((h, i) => { if (estHistMatches(h, kw)) out.push({ h, i }); });
+  return out;
+}
 function estRenderHistList() {
   const box = document.getElementById("estHistList");
   if (!box) return;
   const kw = (_estHistKw || "").trim().toLowerCase();
-  const all = estHistoryLoad();
-  const list = all.filter((h) => !kw || [h.name, h.at].filter(Boolean).join(" ").toLowerCase().includes(kw));
-  const items = list.length ? list.map((h) => {
-    // 必须从同一份 all 数组取索引：estHistoryLoad() 每次重新 JSON.parse，跨调用 indexOf 恒为 -1（2026-11-22 载入/复制无反应根因）
-    const i = all.indexOf(h);
+  const entries = estHistVisibleEntries();
+  // 清理已不在筛选结果中的 key（切换全选/删除后保持计数准确）
+  const visibleKeys = new Set(entries.map((e) => estHistItemKey(e.h, e.i)));
+  for (const k of Array.from(_estHistSel)) if (!visibleKeys.has(k)) _estHistSel.delete(k);
+
+  const bar = document.getElementById("estHistSelBar");
+  if (bar) {
+    const selCount = entries.filter((e) => _estHistSel.has(estHistItemKey(e.h, e.i))).length;
+    const allOn = entries.length > 0 && selCount === entries.length;
+    bar.innerHTML = entries.length ? `<div class="est-hist-bar">
+        <div class="est-hist-bar-left">
+          <button type="button" class="est-hist-selall" onclick="estHistToggleSelAll()">${allOn ? "☑ 取消全选" : "☐ 全选当前列表"}</button>
+          <span class="est-hist-selcnt">${selCount ? "已选 " + selCount + " 条" : "共 " + entries.length + " 条"}</span>
+        </div>
+        <button type="button" class="est-hist-delbtn" ${selCount ? "" : "disabled"} onclick="estDelSelectedHistory()">🗑 删除所选${selCount ? "(" + selCount + ")" : ""}</button>
+      </div>` : "";
+  }
+
+  const items = entries.length ? entries.map(({ h, i }) => {
+    // 原索引 i 直接来自 all 的下标：过滤后载入/复制/单删仍指向原数组位置（勿改）
     const cnt = (h.work || []).length;
     const hn = { low: "低空", mid: "中空", high: "高空" }[h.height] || "低空";
     const wn = { flat: "平整墙", tile: "保温墙", glass: "幕墙" }[h.wall] || "平整墙";
-    return `<div class="est-hist-item">
-      <div class="est-hist-top"><span class="est-hist-name">${esc(h.name || "未命名测算")}</span><span class="est-hist-amt">${fmtEstMoney(h.total)}</span></div>
-      <div class="est-hist-meta">${esc(h.at || "")} · ${cnt} 项 · ${hn}/${wn} · ${fmtEstHours(h.hours)}</div>
+    const key = estHistItemKey(h, i);
+    const isSel = _estHistSel.has(key);
+    const guessN = (h.work || []).filter((w) => w && w.conf === "guess").length;
+    const dist = Number(h.distanceKm) || 0;
+    const brief = estHistBriefText(h);
+    const inputTxt = String(h.input || "").trim();
+    return `<div class="est-hist-item${isSel ? " is-sel" : ""}">
+      <div class="est-hist-top">
+        <label class="est-hist-title"><input type="checkbox" class="est-hist-check" ${isSel ? "checked" : ""} aria-label="勾选这条历史" onchange="estToggleHistSel('${esc(key)}', this.checked)"/><span class="est-hist-name" title="${esc(h.name || "未命名测算")}">${esc(h.name || "未命名测算")}</span></label>
+        <span class="est-hist-amt">${fmtEstMoney(h.total)}</span>
+      </div>
+      <div class="est-hist-brief" title="${esc(brief)}">${esc(brief)}</div>
+      ${inputTxt ? `<div class="est-hist-input" title="${esc(inputTxt)}">原文：${esc(inputTxt)}</div>` : ""}
+      <div class="est-hist-meta">${esc(h.at || "")} · ${cnt} 项 · ${hn}/${wn} · ${fmtEstHours(h.hours)}工时${dist > 0 ? " · 运输" + dist + "km" : ""}${guessN ? ` <span class="est-hist-tag-warn">待核对 ${guessN}</span>` : ""}</div>
       <div class="est-hist-acts">
         <button class="hl" onclick="estLoadHistory(${i})">载入</button>
         <button onclick="estCopyHistory(${i})">复制</button>
         <button class="del" onclick="estDelHistory(${i})">删除</button>
       </div>
     </div>`;
-  }).join("") : `<div class="est-result-empty">${kw ? "没有匹配的历史" : "还没有保存过测算。改清单后会自动存一条「自动·时间」记录，也可点「💾 保存当前测算」命名保存。"}</div>`;
+  }).join("") : `<div class="est-result-empty">${kw ? "没有匹配的历史（可换施工项名称或日期试试）" : "还没有保存过测算。改清单后会自动保存，也可点「💾 保存当前测算」命名保存。"}</div>`;
   box.innerHTML = items;
 }
 function estOpenHistory() {
+  _estHistSel.clear();
   estShowDrawer("测算历史（本机保存）", `
-    <div class="est-cfg-tip">历史仅存这台设备，可载入复用整份清单（施工项 / 单价 / 高度墙面都还原），不影响项目金额链。改清单后自动保存，也可命名保存。</div>
-    <input class="input" placeholder="搜索名称 / 日期…" value="${esc(_estHistKw)}" oninput="estFilterHistory(this.value)" style="margin-bottom:10px;"/>
+    <div class="est-cfg-tip">历史仅存这台设备，卡片显示主施工项与原文摘要，可载入复用整份清单（施工项 / 单价 / 高度墙面都还原）。支持按施工项搜索、勾选多条批量删除。</div>
+    <input class="input" placeholder="搜索名称 / 施工项 / 原文 / 日期…" value="${esc(_estHistKw)}" oninput="estFilterHistory(this.value)" style="width:100%;box-sizing:border-box;margin-bottom:10px;"/>
     <button class="btn primary" style="width:100%;margin-bottom:10px;" onclick="estSaveHistory()">💾 保存当前测算</button>
     ${estCanManage() ? `<button class="btn small outline" style="width:100%;margin-bottom:10px;" onclick="estOpenInputLogs()">📋 查看全员测算输入（管理）</button>` : ""}
+    <div id="estHistSelBar"></div>
     <div id="estHistList"></div>`);
   estRenderHistList();
 }
@@ -39603,6 +39700,33 @@ function estUpdateBtnRow() {
   row.classList.toggle("est-row-flat", row.clientWidth >= 480);
 }
 
+/* 结果标题栏一键复制报价文本：estCopyQuote 读 _estUI.result，若为空先重算补齐，避免只重绘未存 result 时静默无反应 */
+function estQuickCopyQuote() {
+  if (!_estUI || !_estUI.work.length) { toast("清单是空的，先加施工项"); return; }
+  if (!_estUI.result && typeof estRecalc === "function") estRecalc();
+  estCopyQuote();
+}
+
+/* 结果表「只看待核对」切换：只切行内联 display，不重算不改金额；合计区不动。状态挂 _estUI.guessOnly 随测算会话走 */
+function estToggleGuessOnly() {
+  if (!_estUI) return;
+  _estUI.guessOnly = !_estUI.guessOnly;
+  const on = !!_estUI.guessOnly;
+  const tbl = document.getElementById("estResultTable");
+  if (tbl && typeof tbl.querySelectorAll === "function") {
+    const trs = tbl.querySelectorAll("tbody tr[data-est-guess]");
+    for (let i = 0; i < trs.length; i++) {
+      const isG = trs[i].getAttribute("data-est-guess") === "1";
+      trs[i].style.display = (on && !isG) ? "none" : "";
+    }
+  }
+  const btn = document.getElementById("estGuessOnlyBtn");
+  if (btn) {
+    btn.classList.toggle("is-on", on);
+    btn.textContent = on ? "显示全部" : (btn.getAttribute("data-cnt-label") || "只看待核对");
+  }
+}
+
 /* 载入历史：原样恢复清单 + 高度/墙面/报价，重算。当前清单非空时先确认，避免误覆盖 */
 function estLoadHistory(i) {
   const h = estHistoryLoad()[i];
@@ -39622,7 +39746,7 @@ function estLoadHistory(i) {
   if (ew) ew.value = _estUI.wall;
   if (ed) ed.value = _estUI.distanceKm;
   estRenderAdvanced(); // 高度/墙面是 chips：状态改了要重画
-  const ti = document.getElementById("estInput"); if (ti) ti.value = "";
+  const ti = document.getElementById("estInput"); if (ti) ti.value = (typeof h.input === "string" ? h.input : "");
   const gh = document.getElementById("estGlowHint"); if (gh) gh.hidden = true;
   _estUI.doorExtras = {}; // 历史清单里已带工艺项，勾选状态清空避免再叠一次
   estRenderDoorExtras();
@@ -39647,13 +39771,31 @@ function estCopyHistory(i) {
   copyText(lines.join("\n"), () => toast("已复制测算清单"));
 }
 
-/* 删除一条历史 */
+/* 删除一条历史：就地重绘列表，保留搜索词和抽屉滚动位置 */
 function estDelHistory(i) {
-  if (!confirm("删除这条测算历史？")) return;
   const list = estHistoryLoad();
   if (!list[i]) return;
+  if (!confirm("删除这条测算历史？")) return;
+  const removedId = list[i].id;
+  const removedKey = estHistItemKey(list[i], i);
   list.splice(i, 1);
-  if (estHistorySave(list)) { toast("已删除"); estOpenHistory(); }
+  _estHistSel.delete(removedKey);
+  if (_estUI && removedId !== undefined && _estUI.autoHistId === removedId) _estUI.autoHistId = null;
+  if (estHistorySave(list)) { estRenderHistList(); toast("已删除"); }
+}
+
+/* 批量删除所选历史：只删当前筛选列表中勾选的项，二次确认后一次写入本机存储 */
+function estDelSelectedHistory() {
+  const entries = estHistVisibleEntries().filter((e) => _estHistSel.has(estHistItemKey(e.h, e.i)));
+  if (!entries.length) { toast("先勾选要删除的历史"); return; }
+  if (!confirm("确定删除选中的 " + entries.length + " 条测算历史？删除后不可恢复。")) return;
+  const drop = new Set(entries.map((e) => e.i));
+  const dropIds = new Set(entries.map((e) => e.h && e.h.id).filter((v) => v !== undefined));
+  const all = estHistoryLoad();
+  const rest = all.filter((_, idx) => !drop.has(idx));
+  _estHistSel.clear();
+  if (_estUI && _estUI.autoHistId !== undefined && dropIds.has(_estUI.autoHistId)) _estUI.autoHistId = null;
+  if (estHistorySave(rest)) { estRenderHistList(); toast("已删除 " + entries.length + " 条"); }
 }
 
 /* ===== 全员测算输入日志（管理员）：汇总所有门店的原始施工内容 + 拆分结果 =====
@@ -43039,9 +43181,17 @@ function renderEstimateResult(r, ctx) {
     const c = estCfg();
     const rateN = c.params.rateNormal, rateH = c.params.rateHigh;
     const rateT = estTransportRate(), aux = c.params.auxRatio;
-    // 示例精简为 2 个（2026-11-24）：都是门头带发光字，覆盖「通用门头」与「材质门头+字数+字高」两种典型写法。
-    // 关键：示例必须写「发光字N个X厘米」——只写「门头 6米×2米」内核会按门头面积 40% 暂估字面积，金额差好几倍。
-    const ex = ["门头 6米×2米，发光字5个60厘米"];
+    // 示例分品类 3 条（2026-12-29 A2）：门头带发光字 + 文化墙带水晶字 + 会场租赁组合。
+    // 首条关键：必须写「发光字N个X厘米」——只写「门头 6米×2米」内核会按门头面积 40% 暂估字面积，金额差好几倍。
+    const ex = ["门头 6米×2米，发光字5个60厘米", "企业文化墙 6×2.8米 水晶字12个", "线阵音响 2套 + 长条桌 10张 + 贵宾椅 20把"];
+    const histTop = (typeof estHistoryLoad === "function" ? estHistoryLoad() : []).slice(0, 3);
+    const histHtml = histTop.length ? `<div class="est-guide-hist">
+          <div class="est-guide-ex" style="margin:0 0 6px">最近测算（点一下直接载入，改改数字就能用）</div>
+          ${histTop.map((h, i) => `<button type="button" class="est-guide-hist-row" onclick="estLoadHistory(${i})" title="载入这份历史清单${typeof estHistBriefText === "function" && h ? "：" + esc(estHistBriefText(h)) : ""}">
+            <span class="est-guide-hist-name">${esc((h && h.name) || "测算")}</span>
+            <span class="est-guide-hist-meta">${h && h.total != null ? "¥" + fmtEstMoney(h.total) : ""}${h && h.at ? " · " + esc(String(h.at).replace(/^\d{4}[/-]/, "").slice(0, 11)) : ""}</span>
+          </button>`).join("")}
+        </div>` : "";
     box.innerHTML = `
       <div class="est-guide">
         <div class="est-guide-hd">三步出报价</div>
@@ -43050,10 +43200,10 @@ function renderEstimateResult(r, ctx) {
           <li><b>2</b><div><strong>点「智能拆解」</strong><span>自动匹配定额、材料与工时</span></div></li>
           <li><b>3</b><div><strong>核对并插入项目</strong><span>工程量、里程、单价都能改</span></div></li>
         </ol>
-        <button type="button" class="est-guide-manual-btn" onclick="showHelp('descWords')"><b>📖 智能拆解标准词说明书</b><span>材质 / 尺寸 / 字高怎么写？内置说明书可查词，句式一键复制或填入测算框 →</span></button>
-<div class="est-guide-ex">试试示例（点一下自动填入）
+        <div class="est-guide-ex">试试示例（点一下自动填入）
           <div class="est-guide-chips">${ex.map((t) => `<button class="est-guide-chip" onclick="estUseExample('${esc(t)}')">${esc(t)}</button>`).join("")}</div>
         </div>
+        ${histHtml}
         <details class="est-guide-calc"><summary>钱怎么算（测算口径）</summary>
           <ul>
             <li>人工费 = 工时 × 工时单价（普通 ${rateN} / 高空 ${rateH} 元/时；受高度影响的项在高空时用高空价）</li>
@@ -43085,22 +43235,29 @@ function renderEstimateResult(r, ctx) {
   // 工时不再占列，仍汇总在下方「总工时」，不影响工期/人数建议。
   // 2026-12-25：每行下边注释改为「统计过程」（w.calc：面积怎么算的、展开/整张/字数等），
   // 不再显示 resolveItem 生成的「标准 X 工时/㎡ · 工种价」；结算单仍读 rows[].note，口径不动。
+  // B1「只看待核对」：纯显示筛选（只切行 display），不改 work、不重算、不动合计
   const rowsHtml = (r.rows || []).map((x, j) => {
+    const gOnly = !!(_estUI && _estUI.guessOnly);
     const q = Number(x.q) || 0, fee = Number(x.fee) || 0;
     const up = q > 0 ? fee / q : 0;
     const upTitle = x.ap && x.ap.isTiered ? "阶梯价折合均价，分档见下方说明" : `单价 ${fmtEstMoney(up)}/${x.u || "项"}`;
     const w = (_estUI.work || [])[validIdx[j]] || {};
+    const isGuess = w.conf === "guess" || x.conf === "guess";
+    const guessTag = isGuess
+      ? `<span class="est-conf-tag" title="${esc(w.assumption || "参数未写全，按默认口径暂估，请核对")}">待核对</span>` : "";
     const calcTxt = String(w.calc || '').trim()
       || (x.note && !/工时|元\/时/.test(x.note) ? String(x.note) : '');
     return `
-    <tr>
-      <td>${esc(x.n)}${x.isMat ? '<span class="est-mat-tag">材料</span>' : ''}${calcTxt ? `<div class="est-row-note">${esc(calcTxt)}</div>` : ''}</td>
+    <tr data-est-guess="${isGuess ? 1 : 0}"${(gOnly && !isGuess) ? ' style="display:none"' : ''}>
+      <td>${esc(x.n)}${guessTag}${x.isMat ? '<span class="est-mat-tag">材料</span>' : ''}${calcTxt ? `<div class="est-row-note">${esc(calcTxt)}</div>` : ''}</td>
       <td class="est-num">${x.q || ''}${esc(x.u || '')}</td>
       <td class="est-num" title="${esc(upTitle)}">${q > 0 ? fmtEstMoney(up) : '—'}</td>
       <td class="est-num">${fmtEstMoney(fee)}</td>
       <td class="est-row-act"><button class="est-row-del" onclick="estRemoveWork(${validIdx[j]})" title="从清单删掉这一项">×</button></td>
     </tr>`;
   }).join("");
+  const guessCount = (_estUI.work || []).filter((w) => w && w.conf === "guess").length;
+  if (!guessCount) _estUI.guessOnly = false;
   const crewTxt = r.crew ? (r.crew.solo ? "1 人即可" : `建议 <b>${r.crew.people} 人</b>，约 <b>${r.crew.planDays} 天</b>（${esc(r.crew.level || '')}）`) : "—";
   // 施工组织建议配合说明（2026-12-19）：门头/大字/吊装这类活物理上要两人以上，
   // 不能只按工时算成 1 人。列出"因为哪几项要几人"，纯建议不改金额。
@@ -43123,8 +43280,8 @@ function renderEstimateResult(r, ctx) {
   const needTruck = (_estUI.work || []).some((w) => w && (w.id === "i_truss" || w.id === "i_stage"));
   const truckWarn = needTruck && !(Number(r.transportFee) > 0);
   box.innerHTML = `
-    <div class="est-result-title">测算结果 <button class="linkbtn" onclick="estOpenQuickAdd()">＋ 添加项</button> <button class="linkbtn" onclick="estSaveHistory()" title="保存到本机测算历史，可命名">💾 存历史</button></div>
-    <table class="est-rtable">
+    <div class="est-result-title"><span>测算结果</span> <span class="est-result-tools"><button class="linkbtn" onclick="estOpenQuickAdd()">＋ 添加项</button> <button class="linkbtn" onclick="estSaveHistory()" title="保存到本机测算历史，可命名">💾 存历史</button> <button class="linkbtn" onclick="estQuickCopyQuote()" title="直接复制施工费报价单文本（明细+费用合计），可粘贴发微信；与「导出报价单→复制文本」内容一致">📋 复制报价文本</button>${guessCount ? ` <button type="button" id="estGuessOnlyBtn" class="est-guess-filter-btn${_estUI.guessOnly ? " is-on" : ""}" data-cnt-label="只看待核对 ${guessCount}" onclick="estToggleGuessOnly()" title="只显示带「待核对」黄标的暂估行；仅筛选显示，合计仍按全部项计算">${_estUI.guessOnly ? "显示全部" : "只看待核对 " + guessCount}</button>` : ""}</span></div>
+    <table class="est-rtable" id="estResultTable">
       <thead><tr><th>施工项</th><th>工程量</th><th>单价</th><th>费用</th><th></th></tr></thead>
       <tbody>${rowsHtml}</tbody>
     </table>

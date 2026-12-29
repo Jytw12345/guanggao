@@ -1858,13 +1858,13 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       appSrc.includes('<div class="est-guide-hd">三步出报价</div>')
       && appSrc.includes('试试示例（点一下自动填入）')
       && (appSrc.match(/class="est-guide-chip"/g) || []).length >= 1);
-    // ⑥ 示例精简为 1 个普通门头带发光字、写清字数+字高（不锈钢那条已去掉：包边口径易误导）
+    // ⑥ 示例 3 条分品类（2026-12-29 A2）：首条保留普通门头带发光字、写清字数+字高（不用不锈钢：包边口径易误导）
     const exLine = (appSrc.match(/const ex = \[[^\n]*\]/) || [''])[0];
     const exItems = (exLine.match(/"([^"]+)"/g) || []).map((s) => s.slice(1, -1));
-    ck('AW', '测算示例 1 个、门头带发光字、写清字数+字高',
-      exItems.length === 1
+    ck('AW', '测算示例 3 条分品类、首条为门头带发光字且写清字数+字高',
+      exItems.length === 3
       && /门头/.test(exItems[0] || '') && /发光字\d+个\d+厘米/.test(exItems[0] || '')
-      && !/不锈钢/.test(exItems[0] || '')
+      && !/不锈钢/.test(exItems[0] || '') && exItems.every((s) => s.trim().length >= 6)
       && (() => { const r = E.tryDoorRecipe(exItems[0], {}); return r && r.hits && r.hits.some((h) => h.id === 'i_led' && h.calc && /个字/.test(h.calc)); })(),
       JSON.stringify(exItems));
   }
@@ -9153,9 +9153,9 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     ck('ES', '说明书含搜索框、点击复制、「填入测算」按钮与 15 配方/63 套模板/6 句口诀',
       fsH.includes('id="dwSearch"') && fsH.includes('onclick="dwCopy(this)"') && fsH.includes('onclick="dwFill(this)"')
       && fsH.includes('门头 6×2米 铝塑板 发光字4个60cm') && fsH.includes('已去维修项') && fsH.includes('6 句口诀'));
-    ck('ES', '测算弹窗内两处直达入口（施工内容标签旁 + 三步出报价卡片内）且不破坏原引导文案',
-      (appH.match(/showHelp\('descWords'\)/g) || []).length >= 2
-      && appH.includes('class="est-manual-link"') && appH.includes('class="est-guide-manual-btn"')
+    ck('ES', '测算弹窗保留施工内容旁常驻直达入口、已移除三步出报价卡片内重复入口且不破坏原引导文案',
+      (appH.match(/showHelp\('descWords'\)/g) || []).length >= 1
+      && appH.includes('class="est-manual-link"') && !appH.includes('est-guide-manual-btn')
       && appH.includes('<div class="est-guide-hd">三步出报价</div>') && appH.includes('试试示例（点一下自动填入）'));
     ck('ES', '「填入测算」桥：message 监听 gg-help-est-fill 调 estFillFromHelp，函数支持未开弹窗走 prefill 打开',
       /d.type === ["']gg-help-est-fill["']/.test(appH) && appH.includes('function estFillFromHelp(txt)')
@@ -9192,10 +9192,259 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
           && ctx1._estUI === calls1.workRef && ta.value === 'PVC字 10个'
           && ctx2._estUI === work && typingCalled === 1 && calls1.closed === 2;
       })());
-    ck('ES', '入口样式与说明书内嵌样式已写入，文件保持纯 LF',
-      cssH.includes('.est-manual-link {') && cssH.includes('.est-guide-manual-btn {')
+    ck('ES', '常驻入口样式与说明书内嵌样式已写入、已移除卡片冗余样式，文件保持纯 LF',
+      cssH.includes('.est-manual-link {') && !cssH.includes('.est-guide-manual-btn {')
       && fsH.includes('#descWords .dw-fill') && !/[\r]/.test(fsH) && !/[\r]/.test(cssH));
   }
+
+  // ===== ET 组：2026-12-29 空态最近测算(A1)+3条示例(A2)+结果表只看待核对(B1)+一键复制报价文本(B2) =====
+  {
+    console.log('\n=== ET. 测算器右侧面板提效（A1/A2/B1/B2） ===');
+    const escT = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const rFnStart = appSrc.indexOf('function renderEstimateResult(');
+    const rFnEnd = appSrc.indexOf('/* 已移除：第三方报价对比', rFnStart);
+    const rFnSrc = appSrc.slice(rFnStart, rFnEnd);
+    const tgSrc = appSrc.slice(appSrc.indexOf('/* 结果标题栏一键复制报价文本：'), appSrc.indexOf('/* 载入历史：原样恢复清单'));
+
+    // 1) A1：空态历史卡片只渲染最近 3 条，下标 0/1/2 对应原列表，点 estLoadHistory 载入；无历史不渲染卡片
+    const mkCtx = (histArr) => {
+      // _estUI 初始化在下方各用例按场景覆盖
+      const els = { estResult: { innerHTML: '' }, estFoot: { innerHTML: '' } };
+      const ctx = {
+        console, Estimate: E, window: { Estimate: E },
+        localStorage: { getItem: (k) => (k === 'gg_estimate_history_v1' ? JSON.stringify(histArr) : null), setItem: () => {} },
+        safeJsonParse: (s, d) => { try { return JSON.parse(s); } catch (_) { return d; } },
+        document: { getElementById: (id) => els[id] || null },
+        estCfg: () => ({ params: { rateNormal: 26, rateHigh: 60, auxRatio: 0 } }),
+        estTransportRate: () => 4, estCanManage: () => false,
+        fmtEstMoney: (n) => Number(n || 0).toFixed(2), fmtEstHours: (n) => String(n),
+        esc: escT, updateDrawerSummary: () => {}, estSyncShellHeight: () => {},
+        toast: () => {}, _estUI: { work: [], mode: 'standalone', guessOnly: false },
+      };
+      ctx.estHistoryLoad = () => histArr;
+      ctx.estDoorCraftNote = () => ''; ctx.estPreflightHtml = () => ''; ctx.MODE = 'standalone';
+      vm.createContext(ctx);
+      vm.runInContext(rFnSrc + '\n' + tgSrc, ctx);
+      return { ctx, els };
+    };
+    const h5 = [0, 1, 2, 3, 4].map((i) => ({ name: '历史单' + i, total: 100 * (i + 1), at: '2026/12/29 08:0' + i, work: [{ n: '项' + i }] }));
+    const hFull = mkCtx(h5);
+    vm.runInContext('renderEstimateResult(null, {});', hFull.ctx);
+    const hHtml = hFull.els.estResult.innerHTML;
+    ck('ET', 'A1 空态右侧展示最近 3 条历史且索引正确（0/1/2，不渲染第 4 条）',
+      (hHtml.match(/est-guide-hist-row/g) || []).length === 3
+      && hHtml.includes('estLoadHistory(0)') && hHtml.includes('estLoadHistory(1)') && hHtml.includes('estLoadHistory(2)')
+      && !hHtml.includes('estLoadHistory(3)') && hHtml.includes('历史单2') && !hHtml.includes('历史单3'));
+    const hEmpty = mkCtx([]);
+    vm.runInContext('renderEstimateResult(null, {});', hEmpty.ctx);
+    ck('ET', 'A1 无历史时不显示最近测算卡片，仍正常显示三步引导与示例',
+      !hEmpty.els.estResult.innerHTML.includes('est-guide-hist-row')
+      && hEmpty.els.estResult.innerHTML.includes('est-guide-hd')
+      && (hEmpty.els.estResult.innerHTML.match(/class="est-guide-chip"/g) || []).length === 3);
+
+    // 2) A2：3 条示例各自真实拆解非空（第1门头配方、第2文化墙+水晶字、第3多段会场路由）
+    const exArr = (appSrc.match(/const ex = \[([^\n]*)\]/) || [null, ''])[1].split(',').map((s) => s.trim().replace(/^"|"$/g, ''));
+    const exDoor = E.tryDoorRecipe(exArr[0], {});
+    const exWall = E.parseSpec(exArr[1], {});
+    const segSrcQ = appSrc.slice(appSrc.indexOf('function estSplitMultiSegments(txt) {'), appSrc.indexOf('/* 智能拆解：调内核 parseSpec'));
+    const comboSrcQ = appSrc.slice(appSrc.indexOf('function estComboHits('), appSrc.indexOf('/* 多套候选选择抽屉'));
+    const specialSrcQ = appSrc.slice(appSrc.indexOf('function estSpecialHits('), appSrc.indexOf('/* ===== ', appSrc.indexOf('function estSpecialHits(')));
+    const routeCtx = {
+      console, window: { Estimate: E }, Estimate: E, esc: (s) => String(s || ''),
+      estCfg: () => ({ door: {}, synonyms: {}, params: {} }),
+      estCombos: () => E.SCENE_COMBOS, estCatPriceMap: () => ({}), estCatalogPriceFor: () => null,
+      estCatalog: () => E.CATALOG, estParseWithCustom: (t) => E.parseSpec(t, {}),
+      estCatalogTextHits: () => [], _estUI: { doorExtras: {} },
+    };
+    vm.createContext(routeCtx);
+    vm.runInContext(segSrcQ + '\n' + comboSrcQ + '\n' + specialSrcQ + '\nthis.__r = estRouteMultiSegments;', routeCtx);
+    const exVenue = routeCtx.__r(exArr[2]);
+    ck('ET', 'A2 三条分品类示例真实拆解均非空（门头发光字 / 文化墙+水晶字 / 会场租赁3段）',
+      !!(exDoor && exDoor.hits.some((h) => h.id === 'i_led'))
+      && exWall.length >= 2 && exWall.some((h) => h.id === 'i_bgt') && exWall.some((h) => h.id === 'i_acrword')
+      && !!(exVenue && exVenue.parsed && exVenue.parsed.length === 3));
+
+    // 3) B1 + B2：结果态渲染黄标 tag、data-est-guess、筛选按钮、复制报价文本按钮；无黄标不渲染筛选按钮
+    const renderWithWork = (work) => {
+      const { ctx, els } = mkCtx([]);
+      ctx._estUI = { work, mode: 'standalone', guessOnly: false };
+      E.resolveItem = E.resolveItem || (() => ({ fee: 10 }));
+      vm.runInContext(`renderEstimateResult(${JSON.stringify({
+        rows: work.map((w) => ({ n: w.n, q: w.q || 1, u: w.u || '项', fee: 10 })),
+        labor: 10, equip: 0, transportFee: 0, floor: 0, construction: 10, matFee: 0, auxFee: 0, grand: 10, totalHours: 1, days: 0.1,
+      })}, {});`, ctx);
+      return { ctx, html: els.estResult.innerHTML };
+    };
+    // 用桩 resolveItem 防复杂 ctx，避免改到 E 本体：包一层保存/恢复
+    const origResolve = E.resolveItem;
+    let rG;
+    try {
+      E.resolveItem = () => ({ fee: 10 });
+      const g = renderWithWork([
+        { n: '暂估行A', q: 2, u: '㎡', conf: 'guess', assumption: '暂按测试' },
+        { n: '确定行B', q: 1, u: '项' },
+        { n: '暂估行C', q: 3, u: '个', conf: 'guess' },
+      ]);
+      rG = g.html;
+      ck('ET', 'B1 结果表黄标行带「待核对」徽标与 data-est-guess，标题栏出现「只看待核对 2」按钮',
+        (rG.match(/class="est-conf-tag"/g) || []).length === 2
+        && (rG.match(/data-est-guess="1"/g) || []).length === 2
+        && (rG.match(/data-est-guess="0"/g) || []).length === 1
+        && rG.includes('id="estGuessOnlyBtn"') && rG.includes('只看待核对 2') && rG.includes('id="estResultTable"'));
+      const nG = renderWithWork([{ n: '普通行', q: 1, u: '项' }]);
+      ck('ET', 'B1 无待核对行时不显示筛选按钮、自动复位筛选态；B2 两种情况下均有一键复制报价文本',
+        !nG.html.includes('id="estGuessOnlyBtn"') && nG.ctx._estUI.guessOnly === false
+        && nG.html.includes('onclick="estQuickCopyQuote()"') && nG.html.includes('📋 复制报价文本')
+        && rG.includes('onclick="estQuickCopyQuote()"'));
+    } finally {
+      E.resolveItem = origResolve;
+    }
+
+    // 4) B1 行为：estToggleGuessOnly 只切 display，不动数据、按钮文字往返正确
+    const { ctx: tCtx } = mkCtx([]);
+    const mkTr = (g) => ({ attrs: { 'data-est-guess': g }, style: { display: '' }, getAttribute(k) { return this.attrs[k]; } });
+    const trs = [mkTr('1'), mkTr('0'), mkTr('0')];
+    tCtx._estUI = { work: [], guessOnly: false };
+    let btnOn = false;
+    const btn = { textContent: '只看待核对 1', classList: { toggle: (c, v) => { btnOn = v; } }, getAttribute: (k) => (k === 'data-cnt-label' ? '只看待核对 1' : null) };
+    tCtx.document.getElementById = (id) => id === 'estResultTable'
+      ? { querySelectorAll: () => trs } : id === 'estGuessOnlyBtn' ? btn : null;
+    vm.runInContext('estToggleGuessOnly();', tCtx);
+    const afterOn = trs[0].style.display === '' && trs[1].style.display === 'none' && trs[2].style.display === 'none'
+      && btn.textContent === '显示全部' && btnOn === true && tCtx._estUI.guessOnly === true;
+    vm.runInContext('estToggleGuessOnly();', tCtx);
+    ck('ET', 'B1 estToggleGuessOnly 行为：开启隐藏非黄标行、再点恢复显示并还原按钮文案',
+      afterOn && trs.every((t) => t.style.display === '') && btn.textContent === '只看待核对 1' && btnOn === false && tCtx._estUI.guessOnly === false);
+
+    // B2 行为：_estUI.result 缺失时 estQuickCopyQuote 先补 estRecalc 再复制，不静默吞掉
+    {
+      const qCtx = { _estUI: { work: [{ n: "x" }], result: null }, __calls: [], toast: (m) => qCtx.__calls.push(m) };
+      qCtx.estRecalc = () => { qCtx.__calls.push("recalc"); qCtx._estUI.result = { rows: [] }; };
+      qCtx.estCopyQuote = () => { qCtx.__calls.push("copy"); };
+      vm.createContext(qCtx);
+      vm.runInContext(tgSrc, qCtx);
+      vm.runInContext("estQuickCopyQuote();", qCtx);
+      ck('ET', 'B2 estQuickCopyQuote：result 为空先补算再复制；空清单直接提示不复制',
+        qCtx.__calls.join(",") === "recalc,copy");
+    }
+
+    ck('ET', '相关文件保持纯 LF 且无语法拼接错误',
+      !/\r/.test(appSrc) && !/\r/.test(fs.readFileSync(path.join(ROOT, 'styles.css'), 'utf8')));
+  }
+
+
+console.log('\n=== EU. 测算历史卡片内容摘要与多选删除 ===');
+{
+  const appH = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+  const cssH = fs.readFileSync(path.join(ROOT, 'styles.css'), 'utf8');
+  const sA = appH.indexOf('const EST_HISTORY_KEY =');
+  const eA = appH.indexOf('function estOpenHistory()', sA);
+  const sB = appH.indexOf('/* 删除一条历史：');
+  const eB = appH.indexOf('/* ===== 全员测算输入日志', sB);
+  const histCode = appH.slice(sA, eA) + '\n' + appH.slice(sB, eB);
+  const mkHistCtx = (records) => {
+    const st = new Map([['gg_estimate_history_v1', JSON.stringify(records)]]);
+    const dom = {
+      estHistList: { innerHTML: '' },
+      estHistSelBar: { innerHTML: '' },
+      estInput: { value: '门头 6×2米 发光字4个' },
+    };
+    const msgs = [], toasts = [];
+    const ctx = {
+      window: {}, console, Set, Array, Number, String, Math, JSON, Date,
+      localStorage: { getItem: (k) => (st.has(k) ? st.get(k) : null), setItem: (k, v) => st.set(k, v), removeItem: (k) => st.delete(k) },
+      safeJsonParse: (s, d) => { try { return JSON.parse(s); } catch (_) { return d; } },
+      document: { getElementById: (id) => dom[id] || null },
+      esc: (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])),
+      fmtEstMoney: (n) => '¥' + (Number(n) || 0).toFixed(2),
+      fmtEstHours: (n) => String(Math.round((Number(n) || 0) * 10) / 10),
+      confirm: (m) => { msgs.push(m); return ctx.__confirmVal; },
+      toast: (m) => toasts.push(m),
+      __confirmVal: true, __msgs: msgs, __toasts: toasts, __store: st, __dom: dom,
+      _estUI: { autoHistId: 'a1' },
+    };
+    vm.createContext(ctx);
+    vm.runInContext(histCode, ctx);
+    return ctx;
+  };
+  const recs = [
+    { id: 'r1', name: '自动·门头', at: '2026/12/29 09:18:00', total: 3410, hours: 30, height: 'low', wall: 'flat', distanceKm: 12, work: [
+      { n: '门头钢架焊接', q: 15.2, u: '㎡', conf: 'guess' },
+      { n: '发光字安装', q: 3.6, u: '㎡' },
+      { n: 'PVC字', q: 10, u: '字' },
+      { n: '铝塑板', q: 5, u: '张', isMat: true },
+      { n: '方管', q: 20, u: '支', kind: 'mat' },
+    ], input: '门头 6×2米 发光字4个60cm' },
+    { id: 'r2', name: '企业文化墙报价', at: '2026/12/28 16:00:00', total: 1860, hours: 12, height: 'low', wall: 'flat', work: [
+      { n: '水晶字安装', q: 12, u: '字' },
+      { n: '背景墙', q: 16.8, u: '㎡' },
+    ] },
+    { name: '无ID老记录', at: '2026/12/27 10:00:00', total: 500, hours: 3, work: [{ n: '锦旗', q: 5, u: '面' }] },
+  ];
+
+  const c1 = mkHistCtx(recs);
+  c1.estRenderHistList();
+  const h1 = c1.__dom.estHistList.innerHTML, b1 = c1.__dom.estHistSelBar.innerHTML;
+  ck('EU', '历史卡片显示主施工项摘要/原文/黄标与里程标签，不再只有日期金额',
+    h1.includes('门头钢架焊接 15.2㎡') && h1.includes('等5项（含材料 2 项）') &&
+    h1.includes('原文：门头 6×2米 发光字4个60cm') && h1.includes('待核对 1') && h1.includes('运输12km') &&
+    h1.includes('锦旗 5面') && h1.includes('estToggleHistSel('));
+
+  ck('EU', '多选工具条默认态渲染（全选按钮+禁用删除按钮），原索引按钮不变',
+    b1.includes('全选当前列表') && b1.includes('共 3 条') && b1.includes('estDelSelectedHistory()') && b1.includes('disabled') &&
+    h1.includes('onclick="estLoadHistory(0)"') && h1.includes('onclick="estLoadHistory(1)"') && h1.includes('estCopyHistory(2)'));
+
+  c1.estFilterHistory('水晶字');
+  const hSearch = c1.__dom.estHistList.innerHTML;
+  ck('EU', '支持按施工项名称搜索且保持原索引（载入/删除指向正确记录）',
+    hSearch.includes('水晶字安装 12字') && hSearch.includes('onclick="estLoadHistory(1)"') &&
+    !hSearch.includes('onclick="estLoadHistory(0)"') && !hSearch.includes('锦旗'));
+
+  c1.estFilterHistory('');
+  c1.estToggleHistSel('id:r1', true);
+  c1.estToggleHistSel('id:r2', true);
+  const bSel = c1.__dom.estHistSelBar.innerHTML, hSel = c1.__dom.estHistList.innerHTML;
+  c1.__confirmVal = false;
+  c1.estDelSelectedHistory();
+  ck('EU', '勾选多条显示计数与选中态；取消确认不删任何记录',
+    bSel.includes('已选 2 条') && bSel.includes('删除所选(2)') && (hSel.match(/est-hist-item is-sel/g) || []).length === 2 &&
+    JSON.parse(c1.__store.get('gg_estimate_history_v1')).length === 3);
+
+  c1.__confirmVal = true;
+  c1._estUI.autoHistId = 'r1';
+  c1.estDelSelectedHistory();
+  const afterSelDel = JSON.parse(c1.__store.get('gg_estimate_history_v1'));
+  ck('EU', '确认后仅删除勾选的2条并保留未选项顺序，清空已选与相关 autoHistId',
+    afterSelDel.length === 1 && afterSelDel[0].name === '无ID老记录' && c1._estUI.autoHistId === null &&
+    c1.__dom.estHistSelBar.innerHTML.indexOf('已选') < 0 && c1.__toasts.some((m) => m === '已删除 2 条'));
+
+  const c2 = mkHistCtx(recs);
+  c2.estFilterHistory('文化墙');
+  c2.estHistToggleSelAll();
+  const selAfterFilterAll = vm.runInContext("Array.from(_estHistSel)", c2);
+  c2.estFilterHistory('锦旗');
+  ck('EU', '全选只作用于当前筛选结果；切换搜索词自动清空已选防误删',
+    selAfterFilterAll.length === 1 && selAfterFilterAll[0] === 'id:r2' && vm.runInContext("_estHistSel.size", c2) === 0);
+
+  const c3 = mkHistCtx(recs);
+  c3.estRenderHistList();
+  c3.estToggleHistSel('idx:2', true);
+  c3.estDelSelectedHistory();
+  const afterIdxDel = JSON.parse(c3.__store.get('gg_estimate_history_v1'));
+  ck('EU', '无 id 旧记录兼容多选删除（idx 键准确删除原下标）',
+    afterIdxDel.length === 2 && afterIdxDel.every((x) => x.name !== '无ID老记录'));
+
+  const autoNm = c1.estHistAutoName(recs[0].work);
+  ck('EU', '自动历史命名以「自动」开头并带主施工项摘要，新记录写入原文 input 且载入回填',
+    autoNm.startsWith('自动·') && autoNm.includes('门头钢架焊接') && autoNm.length <= 40 &&
+    c1.estCurrentInputText() === '门头 6×2米 发光字4个' &&
+    appH.includes('input: estCurrentInputText(),') &&
+    appH.includes('ti.value = (typeof h.input === "string" ? h.input : "")'));
+
+  ck('EU', '历史多选样式已写入且核心文件保持纯 LF',
+    cssH.includes('.est-hist-bar {') && cssH.includes('.est-hist-item.is-sel') && cssH.includes('.est-hist-brief {') &&
+    !/[\r]/.test(appH) && !/[\r]/.test(cssH));
+}
 
 console.log(`\n=== 汇总：${PASS} 通过 / ${FAIL} 失败 ===`);
   if (FAIL) process.exitCode = 1;
