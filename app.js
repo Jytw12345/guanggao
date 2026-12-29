@@ -35116,6 +35116,7 @@ function bindEvents() {
     });
     /* help.html 跨源（file:// 本地调试）时摸不到父页，「返回系统」走 postMessage 关闭 */
     window.addEventListener("message", (e) => { if (e && e.data === "gg-help-close") closeHelp(); });
+    window.addEventListener("message", (e) => { const d = e && e.data; if (d && d.type === "gg-help-est-fill" && typeof d.text === "string") estFillFromHelp(d.text); });
   }
 
   const tabsEl = document.querySelector(".tabs");
@@ -35853,9 +35854,9 @@ if ("serviceWorker" in navigator && window.location.protocol !== "file:") {
   }, true);
 
   // 当前前端版本号，由 release.js 按源文件内容自动计算并与 sw.js 的 VERSION 保持同步。
-  const APP_VERSION = "v1a11982a";
+  const APP_VERSION = "v83ec0024";
   // 展示用发布序号（每次内容变化 +1）；只给界面看，缓存/更新判断仍用上面的内容指纹。
-  const BUILD_NO = 234;
+  const BUILD_NO = 235;
   // 暴露给全局（「我的」页版本块 / 关于弹窗 / 版本状态查询使用）
   window.__APP_VERSION__ = APP_VERSION;
   window.__BUILD_NO__ = BUILD_NO;
@@ -39895,7 +39896,7 @@ function openEstimateModal(opts) {
       <div class="est-body" id="estBody">
         <div class="est-main">
           <div class="est-section">
-            <label class="est-label">施工内容</label>
+            <label class="est-label est-label-row"><span>施工内容</span><button type="button" class="est-manual-link" onclick="showHelp('descWords')" title="查看标准描述词说明书（查词 / 复制 / 一键填入测算）">📖 描述词说明书</button></label>
             <textarea id="estInput" class="input est-input" placeholder="例：5个1.2×2.4米无框画，门头 6米×2米，20个门牌" style="min-height:58px;" oninput="estDoorExtrasTyping()">${esc(prefill)}</textarea>
             <div class="est-btnrow" id="estBtnRow">
               <button class="btn small est-parse-btn" onclick="estSmartParse()" title="按施工内容自动拆解：识别尺寸/数量/材质，匹配定额工时与材料"><span class="est-parse-ico" aria-hidden="true">✨</span>智能拆解</button>
@@ -42951,6 +42952,23 @@ function estUpdateDistCalc() {
 }
 
 /* 空态示例：填入文本框并立即拆解，降低新手上手门槛 */
+/* 从内置说明书（help.html #descWords）「填入测算」接收标准句式：只回填输入框、不自动拆解、不清已有清单 */
+function estFillFromHelp(txt) {
+  txt = String(txt || '').trim();
+  if (!txt) return;
+  const m = document.getElementById('estimateModal');
+  if (!m || (typeof _estMinimized !== 'undefined' && _estMinimized)) {
+    try { openEstimateModal({ prefill: txt }); } catch (_) {}
+  } else {
+    const ta = document.getElementById('estInput');
+    if (ta) {
+      ta.value = txt;
+      if (typeof estDoorExtrasTyping === 'function') { try { estDoorExtrasTyping(); } catch (_) {} }
+    }
+  }
+  if (typeof closeHelp === 'function') closeHelp();
+  if (typeof toast === 'function') toast('已填入施工内容输入框，改好数字后点「智能拆解」');
+}
 function estUseExample(txt) {
   const ta = document.getElementById("estInput");
   if (!ta) return;
@@ -43032,7 +43050,8 @@ function renderEstimateResult(r, ctx) {
           <li><b>2</b><div><strong>点「智能拆解」</strong><span>自动匹配定额、材料与工时</span></div></li>
           <li><b>3</b><div><strong>核对并插入项目</strong><span>工程量、里程、单价都能改</span></div></li>
         </ol>
-        <div class="est-guide-ex">试试示例（点一下自动填入）
+        <button type="button" class="est-guide-manual-btn" onclick="showHelp('descWords')"><b>📖 智能拆解标准词说明书</b><span>材质 / 尺寸 / 字高怎么写？内置说明书可查词，句式一键复制或填入测算框 →</span></button>
+<div class="est-guide-ex">试试示例（点一下自动填入）
           <div class="est-guide-chips">${ex.map((t) => `<button class="est-guide-chip" onclick="estUseExample('${esc(t)}')">${esc(t)}</button>`).join("")}</div>
         </div>
         <details class="est-guide-calc"><summary>钱怎么算（测算口径）</summary>

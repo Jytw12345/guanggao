@@ -9137,6 +9137,66 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       })());
   }
 
+
+  // ---------- ES：智能拆解标准词说明书内嵌（help.html #descWords + 测算器入口 + 填入测算桥） ----------
+  {
+    const fsH = require('fs').readFileSync(path.join(ROOT, 'help.html'), 'utf8');
+    const appH = fs.readFileSync(path.join(ROOT, 'app.js'), 'utf8');
+    const cssH = fs.readFileSync(path.join(ROOT, 'styles.css'), 'utf8');
+    ck('ES', '说明书独立章节与目录链接齐全，目录顺序跟文档位置一致（pricebook 后、review 前）', (() => {
+      const iTocP = fsH.indexOf('<li><a href="#pricebook">'), iTocD = fsH.indexOf('<li><a href="#descWords">智能拆解标准词说明书</a></li>');
+      const iSecD = fsH.indexOf('<div class="section" id="descWords">'), iSecR = fsH.indexOf('<div class="section" id="review">');
+      return iTocP > 0 && iTocD > iTocP && iSecD > fsH.indexOf('<div class="section" id="pricebook">') && iSecD < iSecR;
+    })());
+    ck('ES', '#estimate 顶部有直达说明书横幅，原「?」仍指向 showHelp(\'estimate\') 兼容 AA 口径',
+      fsH.includes('onclick="helpJumpTo(\'descWords\')"') && appH.includes('class="est-help-btn" onclick="showHelp(\'estimate\')"'));
+    ck('ES', '说明书含搜索框、点击复制、「填入测算」按钮与 15 配方/63 套模板/6 句口诀',
+      fsH.includes('id="dwSearch"') && fsH.includes('onclick="dwCopy(this)"') && fsH.includes('onclick="dwFill(this)"')
+      && fsH.includes('门头 6×2米 铝塑板 发光字4个60cm') && fsH.includes('已去维修项') && fsH.includes('6 句口诀'));
+    ck('ES', '测算弹窗内两处直达入口（施工内容标签旁 + 三步出报价卡片内）且不破坏原引导文案',
+      (appH.match(/showHelp\('descWords'\)/g) || []).length >= 2
+      && appH.includes('class="est-manual-link"') && appH.includes('class="est-guide-manual-btn"')
+      && appH.includes('<div class="est-guide-hd">三步出报价</div>') && appH.includes('试试示例（点一下自动填入）'));
+    ck('ES', '「填入测算」桥：message 监听 gg-help-est-fill 调 estFillFromHelp，函数支持未开弹窗走 prefill 打开',
+      /d.type === ["']gg-help-est-fill["']/.test(appH) && appH.includes('function estFillFromHelp(txt)')
+      && appH.includes('openEstimateModal({ prefill: txt })'));
+    ck('ES', 'estFillFromHelp 行为：弹窗未开→带 prefill 打开并关帮助；弹窗已开→只改输入框不清已有清单',
+      (() => {
+        const vm = require('vm');
+        const s0 = appH.indexOf('function estFillFromHelp(txt)');
+        const code = appH.slice(s0, appH.indexOf('function estUseExample(', s0));
+        // 场景1：未开测算弹窗
+        const calls1 = { opened: null, closed: 0, toast: '', workRef: { list: [1] } };
+        const ctx1 = {
+          _estMinimized: false, _estUI: calls1.workRef,
+          document: { getElementById: () => null },
+          openEstimateModal: (opts) => { calls1.opened = opts; },
+          closeHelp: () => { calls1.closed++; },
+          toast: (m) => { calls1.toast = m; },
+          estDoorExtrasTyping: () => { throw new Error('不应触发'); }
+        };
+        vm.createContext(ctx1); vm.runInContext(code, ctx1); vm.runInContext('estFillFromHelp("  门头 6×2米 铝塑板  ")', ctx1);
+        // 场景2：弹窗已开且有清单
+        const ta = { value: '' }, work = { list: [1, 2] };
+        let typingCalled = 0;
+        const ctx2 = {
+          _estMinimized: false, _estUI: work,
+          document: { getElementById: (id) => (id === 'estInput' ? ta : { id: 'estimateModal' }) },
+          openEstimateModal: () => { throw new Error('已开弹窗不应重开'); },
+          closeHelp: () => { calls1.closed++; },
+          toast: (m) => { calls1.toast = m; },
+          estDoorExtrasTyping: () => { typingCalled++; }
+        };
+        vm.createContext(ctx2); vm.runInContext(code, ctx2); vm.runInContext('estFillFromHelp("PVC字 10个")', ctx2);
+        return calls1.opened && calls1.opened.prefill === '门头 6×2米 铝塑板'
+          && ctx1._estUI === calls1.workRef && ta.value === 'PVC字 10个'
+          && ctx2._estUI === work && typingCalled === 1 && calls1.closed === 2;
+      })());
+    ck('ES', '入口样式与说明书内嵌样式已写入，文件保持纯 LF',
+      cssH.includes('.est-manual-link {') && cssH.includes('.est-guide-manual-btn {')
+      && fsH.includes('#descWords .dw-fill') && !/[\r]/.test(fsH) && !/[\r]/.test(cssH));
+  }
+
 console.log(`\n=== 汇总：${PASS} 通过 / ${FAIL} 失败 ===`);
   if (FAIL) process.exitCode = 1;
 })().catch((e) => { console.error('运行异常：', e); process.exitCode = 1; });
