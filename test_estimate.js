@@ -5986,9 +5986,9 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       mig.v === 11 && newCombos.every((n) => mig.combos.some((c) => c.n === n))
       && mig.catalog.some((g) => g.cat === '⑫ 墙面基层材料') && mig.catalog.some((g) => g.cat === '⑬ 室内装修材料')
       && mig.catalog.find((g) => g.cat === '① 制作·门头板材').rows.length === 1);
-    ck('PF', '说明书 v4.06 写明 213 项 / 14 大类与第 4 批补全、室内装修材料自动补',
-      helpP.includes('使用说明书 v4.06') && helpP.includes('213 项施工定额（14 大类）')
-      && helpP.includes('定额库第 4 批补全') && helpP.includes('⑬ 室内装修材料') && helpP.includes('店铺室内装修整套'));
+    ck('PF', '说明书写明现行 214 项 / 14 大类与室内装修材料自动补',
+      helpP.includes('使用说明书 v4.06') && helpP.includes('214 项施工定额（14 大类）')
+      && helpP.includes('15 种门头材质配方') && helpP.includes('⑬ 室内装修材料') && helpP.includes('店铺室内装修整套'));
     ck('PF', '新增项在计价库/常用项自动出现（不写死列表，样式无需额外改动）',
       a.includes('Estimate.WORK_GROUPS') && css.includes('.est-cat-kind--auto'));
   }
@@ -6049,9 +6049,9 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       JSON.stringify(newAuto.filter((id) => !autoList(id).length)));
     ck('PG', '原有 26 项自动补料不受影响、类目名仍能取价',
       ['i_wallsticker','i_banner','i_uvboard','i_kt','i_softfilm','i_lightcloth','i_lightbar','i_lightbox','i_truss','i_walllevel','i_putty','i_latex','i_drywall','i_canopy','i_wallpaper','i_tile','i_ceiling','i_aluceiling','i_floorlevel','i_glasspartition','i_cabinet','i_skirting','i_cornice','i_artpaint','i_wallpanel','i_safetyfilm'].every((id) => autoList(id).length > 0 && autoList(id).every((m) => catNames.has(m.cat))));
-    ck('PG', '说明书 v4.06 写明第 5 批补全（识别词覆盖 197/213 + 16 项自动补料）',
-      helpP.includes('使用说明书 v4.06') && helpP.includes('定额库第 5 批补全')
-      && helpP.includes('213 项中的 197 项') && helpP.includes('钢架/灯箱/广告板/桁架/舞台'));
+    ck('PG', '说明书写明自动补料与常用口径速记（不再堆历次改版流水账）',
+      helpP.includes('使用说明书 v4.06') && helpP.includes('自动补料')
+      && helpP.includes('常用口径速记') && helpP.includes('墙面基层/涂饰'));
   }
 
   console.log('\n=== PH. 方案库第 6 批：结合实际广告安装施工补 20 套 ===');
@@ -6119,9 +6119,9 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       m9.v === 11 && m9.combos.length === 38 && NEW20.every((n) => m9.combos.some((c) => c.n === n))
       && m9.combos.find((c) => c.n === '发光字门头整套').q.i_door === 9
       && m9b.v === 11 && m9b.combos.length === 18);
-    ck('PH', '说明书 v4.06 写明 63 套与第 6 批方案补全',
+    ck('PH', '说明书写明 63 套方案与常用整套名',
       helpP.includes('使用说明书 v4.06') && helpP.includes('内置 63 套')
-      && helpP.includes('方案库第 6 批补全') && helpP.includes('门头翻新整套') && helpP.includes('活动门楼'));
+      && helpP.includes('门头翻新整套') && helpP.includes('活动门楼'));
   }
 
   console.log('\n=== PI. 定额/方案第 7 批：雕刻字安装 + 广告牌安装（用户点名）===');
@@ -6206,8 +6206,8 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       ['i_foamword','i_carvefilm','i_highpolem','i_wallbill','i_fencead'].every((id) => autoBlock.includes(id + ':')));
     ck('PI', 'v10 迁移白名单含 8 套新方案，按名字补不复活删掉的',
       a.includes('NEW_IN_V10') && NEW8.every((n) => a.includes('"' + n + '"')));
-    ck('PI', '说明书 v4.06 写明第 7 批补全与雕刻字/广告牌方案',
-      helpP.includes('使用说明书 v4.06') && helpP.includes('第 7 批补全')
+    ck('PI', '说明书写明雕刻字/广告牌方案名',
+      helpP.includes('使用说明书 v4.06')
       && helpP.includes('高炮广告牌') && helpP.includes('PVC雕刻字整套') && helpP.includes('围挡广告牌整套'));
   }
 
@@ -6312,8 +6312,8 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       m10.v === 11 && m10.combos.length === 10 && NEW9.every((n) => m10.combos.some((c) => c.n === n))
       && m10.combos.find((c) => c.n === '发光字门头整套').q.i_door === 9 && m11.combos.length === 1);
     ck('PJ', 'v11 迁移白名单含 9 套新方案', a.includes('NEW_IN_V11') && NEW9.every((n) => a.includes('"' + n + '"')));
-    ck('PJ', '说明书 v4.06 写明第 8 批补全与壁布/桁架绷布/文化墙/导视方案',
-      helpP.includes('使用说明书 v4.06') && helpP.includes('第 8 批补全')
+    ck('PJ', '说明书写明壁布/桁架绷布/文化墙/导视方案名',
+      helpP.includes('使用说明书 v4.06')
       && helpP.includes('桁架绷布背景整套') && helpP.includes('壁布铺贴整套')
       && helpP.includes('党建文化墙整套') && helpP.includes('医院导视整套') && helpP.includes('园区导视整套'));
   }
