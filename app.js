@@ -35853,9 +35853,9 @@ if ("serviceWorker" in navigator && window.location.protocol !== "file:") {
   }, true);
 
   // 当前前端版本号，由 release.js 按源文件内容自动计算并与 sw.js 的 VERSION 保持同步。
-  const APP_VERSION = "v157ea3e2";
+  const APP_VERSION = "v5d671b8f";
   // 展示用发布序号（每次内容变化 +1）；只给界面看，缓存/更新判断仍用上面的内容指纹。
-  const BUILD_NO = 225;
+  const BUILD_NO = 232;
   // 暴露给全局（「我的」页版本块 / 关于弹窗 / 版本状态查询使用）
   window.__APP_VERSION__ = APP_VERSION;
   window.__BUILD_NO__ = BUILD_NO;
@@ -40662,9 +40662,49 @@ const EST_SPOKEN_ALIAS = [
 function estLocalStandardize(txt) {
   let s = String(txt || "");
   EST_SPOKEN_ALIAS.forEach((pair) => { s = s.replace(pair[0], pair[1]); });
+  // 口语小数位标准化（「1m2×2m四」→「1.2米×2.4米」），只改写法不改数值
+  if (window.Estimate && Estimate.normalizeSpokenSize) s = Estimate.normalizeSpokenSize(s);
   // 只规范用户已给数字的分隔符，不补任何用户没说的数
   s = s.replace(/(\d+(?:\.\d+)?)\s*[x×*]\s*(\d+(?:\.\d+)?)\s*米/gi, "$1米×$2米");
   return s;
+}
+/* AI 转写数字保真：原文里已给的每个数值（含口语小数位归一化后的 1.2/2.4）
+   都必须在转写结果里仍出现，否则视为 AI 丢数（如「2m四」→「2m」），拒绝采用。 */
+function estPolishDigitsKept(src, out) {
+  const norm = (s) => (window.Estimate && Estimate.normalizeSpokenSize)
+    ? Estimate.normalizeSpokenSize(String(s || "")) : String(s || "");
+  const nums = (s) => (norm(s).match(/\d+(?:\.\d+)?/g) || []).map(Number);
+  const a = nums(src), b = nums(out);
+  return a.every((v) => b.some((x) => Math.abs(x - v) < 1e-6));
+}
+/* 闸门②材质守恒：AI 不许把「喷绘布」换成「灯箱布」，也不许凭空加材质词 */
+const EST_POLISH_MATERIALS = [
+  "不锈钢", "铝塑板", "亚克力", "灯箱布", "喷绘布", "铝方通", "真石漆", "镀锌板",
+  "PVC", "绷布", "玻璃", "彩钢", "长城板", "方管", "桁架", "KT板", "雪弗板",
+  "车贴", "写真布", "磨砂膜", "铝板", "铝型材", "亚克力板", "软膜", "卡布"
+];
+function estPolishMaterialsKept(src, out) {
+  const a = String(src || "").toLowerCase(), b = String(out || "").toLowerCase();
+  const has = (s, m) => s.indexOf(m.toLowerCase()) >= 0;
+  return EST_POLISH_MATERIALS.every((m) => has(a, m) === has(b, m));
+}
+/* 闸门③内核当裁判：原文能拆出的每一项，转写后不得丢项、不得减量；
+   转写后新增项允许（这正是把口语转成标准词的价值），但已认出的量必须守恒。 */
+function estPolishKeepsParsed(src, out) {
+  if (!window.Estimate || typeof Estimate.parseSpec !== "function") return true;
+  const a = Estimate.parseSpec(String(src || ""), {});
+  if (!a || !a.length) return true;
+  const b = Estimate.parseSpec(String(out || ""), {}) || [];
+  const byKey = {};
+  b.forEach((h) => {
+    const k = String(h.id || "") + "|" + String(h.u || "");
+    byKey[k] = (byKey[k] || 0) + (Number(h.q) || 0);
+  });
+  return a.every((h) => {
+    const k = String(h.id || "") + "|" + String(h.u || "");
+    const got = byKey[k];
+    return got != null && got >= (Number(h.q) || 0) - 1e-6;
+  });
 }
 /* 用内核试拆，返回能拆出的项数；只用于判断「是否已是标准说法」，不参与金额 */
 function estParseCount(txt) {
@@ -40704,6 +40744,12 @@ async function estAiPolish() {
       console.warn("[estimate-ai] 转化失败，走本地兜底：", tip, error);
       optimized = estLocalStandardize(txt);
       fallbackNote = "（" + tip + "，已用本地词表转化）";
+    } else if (!estPolishDigitsKept(txt, optimized)
+      || !estPolishMaterialsKept(txt, optimized)
+      || !estPolishKeepsParsed(txt, optimized)) {
+      // 三道闸门：数字保真 / 材质守恒 / 内核量守恒，任一失真即拒绝 AI 文本，回退本地且不改数值
+      optimized = estLocalStandardize(txt);
+      fallbackNote = "（AI 转写改动了原文尺寸或做法，已保留原内容）";
     } else if (!estParseCount(optimized)) {
       // 关键：AI 结果内核仍拆不出项 = 它只加了单位/标点，没做关键词替换 → 本地兜底覆盖
       const local = estLocalStandardize(txt);
@@ -41685,6 +41731,12 @@ function estScaffoldParams(text) {
   return h > 0 ? { h } : null;
 }
 function estSplitMultiSegments(txt) {
+  // 自包含局部函数（测试沙箱常单切本函数，不依赖外部顶层新函数）
+  const estIsLeaseTailSeg = (s) => {
+    const t = String(s || "").trim();
+    return /^(?:使用|租期|租|用)\s*\d+(?:\.\d+)?\s*(?:天|日|晚|小时)$/.test(t)
+      || /^\d+(?:\.\d+)?\s*(?:天|日|晚)$/.test(t);
+  };
   const t = String(txt || "").trim();
   const door = (window.Estimate && Estimate.isDoorText && Estimate.isDoorText(t))
     || (!window.Estimate && /门头|店招|门脸/.test(t));
@@ -41707,13 +41759,53 @@ function estSplitMultiSegments(txt) {
         && /灯箱(?!布)/.test(s)
         && !/门头|发光字|字|折边|收口|龙骨|骨架|底板|面板|扣板|长城板|灯条|射灯|电源|包边/.test(s)
       );
+      // 2026-12-29 P0：「门头 6×2 铝塑板 发光字4个60cm + 围挡 20米 高2米 喷绘布」——
+      // 首段是自带尺寸的门头，+ 后是自带尺寸且不含门头内部件的独立施工段（围挡/喷绘/灯箱…）；
+      // 不切会让整句门头配方吞掉围挡尺寸（40㎡ 变成门头面积）。只认首段可解析尺寸 + 后续全为外部独立段。
+      const DOOR_INNER = /门头|店招|招牌|门脸|发光字|LED|灯字|字|折边|收口|龙骨|骨架|底板|面板|扣板|长城板|灯条|射灯|电源|包边|边框|雨棚|脚手架|拆旧|拆除|运输|清运|灯箱/i;
+      const EXT_WORK = /围挡|喷绘|绷布|围栏|护栏|舞台|桁架|地毯|贴膜|画面|墙面|墙贴|制度牌|门牌|无框画|指示牌|标识牌/;
+      const hasOwnSize = (s) => /\d+(?:\.\d+)?\s*(?:米|m|cm|厘米|㎡)/i.test(s);
+      const isExtSeg = (s) => !DOOR_INNER.test(s) && EXT_WORK.test(s) && hasOwnSize(s);
+      const headSized = !!(window.Estimate && Estimate.parseSize && Estimate.parseSize(head));
       if ((headPlan && rest.every((s) => !/^(?:拆旧|拆除|运输|清运)/.test(s)))
-        || rest.every(isIndepSeg)) return parts;
+        || rest.every(isIndepSeg)
+        || (headSized && rest.every(isExtSeg))) return parts;
+    }
+    // 2026-12-29 P0：门头子句与外部独立子句被标点/换行/「然后/另外」连写时，剥离外部独立段，
+    // 门段子句单独进 tryDoorRecipe——避免门头蹭外部段尺寸（围挡25×2）、蹭外部数量（8个→面积×8）或蹭外部裸面积（28㎡）。
+    const rawParts = t.split(/\s*\+\s*|[，,、；;。\n\r]+|\s*(?:然后|另外|再加|还有|还要|随后|接着)\s*/).map((s) => s.trim()).filter(Boolean);
+    if (rawParts.length >= 2 && window.Estimate) {
+      const doorIdxs = rawParts.map((s, i) => (/(?:门头|店招|门脸|招牌)/.test(s) ? i : -1)).filter((i) => i >= 0);
+      if (doorIdxs.length === 1) {
+        const di = doorIdxs[0], doorSeg = rawParts[di];
+        const doorHasSize = !!((Estimate.parseSize && Estimate.parseSize(doorSeg)) || (Estimate.parseDims && Estimate.parseDims(doorSeg)));
+        const INNER_HEAD = /^(?:发光字|LED字|灯字|小字|大字|字|包边|封边|折边|收口|收边|边框|龙骨|骨架|方管|钢架|底板|面板|扣板|长城板|彩钢|镀锌|铝塑板|铝单板|铝方通|亚克力|格栅|灯条|灯带|射灯|电源|电线|打胶|玻璃胶|结构胶|防水|离地|厚度|厚|深|侧|侧面|顶面|底面|双面|单面|台阶|雨棚|拆旧|拆除|运输|垃圾|清运)/i;
+        const EXT_STRONG = /围挡|围栏|护栏|玻璃贴膜|磨砂膜|车贴|喷绘布|喷绘|桁架|舞台|地毯|文化墙|形象墙|背景墙|写真|KT板|展板|制度牌|科室牌|门牌|科室牌|指示牌|无框画|易拉宝|展架|道旗|横幅|LED显示屏|显示屏|音响|长条桌|贵宾椅|彩虹门|高空作业车|登高车|升降车|吊篮|清洗|保洁/i;
+        const INNER_STRUCT = /底板|面板|龙骨|骨架|折边|收口|收边|包边|封边|灯池|横梁|立柱|连接件/;
+        const canDetach = (s) => {
+          if (estIsLeaseTailSeg(s)) return true; // 租期尾巴不进门段，返回时统一剔除
+          if (/(?:门头|店招|门脸|招牌)/.test(s)) return false;
+          if (/^\d+(?:\.\d+)?\s*(?:个|字)\s*\S{0,6}字/.test(s) && !/维修|不亮|坏/.test(s)) return false;
+          const isRepairSeg = /维修|不亮|坏了|故障|开胶|脱落/.test(s);
+          if (INNER_HEAD.test(s) && !isRepairSeg) return false;
+          if (INNER_STRUCT.test(s) && !isRepairSeg) return false;
+          // 非维修段必须含明确外部独立主词，避免把门内工艺补充段误当外部段切走
+          if (!isRepairSeg && !EXT_STRONG.test(s)) return false;
+          const syn = (typeof estCfg === "function" && estCfg().synonyms) || undefined;
+          const spN = Estimate.parseSpec ? (Estimate.parseSpec(s, { synonyms: syn }) || []).length : 0;
+          return spN > 0 || (typeof estVenueRentalHits === "function" && !!estVenueRentalHits(s));
+        };
+        if (doorHasSize && rawParts.every((s, i) => i === di || canDetach(s))) {
+          return rawParts.filter((s, i) => i === di || !estIsLeaseTailSeg(s));
+        }
+      }
     }
     return [t];
   }
-  if (t.indexOf("+") < 0 && !/[，,、；;。：:\n\r]/.test(t)) return [t];
-  return t.split(/\s*\+\s*|[，,、；;。：:\n\r]+/).map((s) => s.trim()).filter(Boolean);
+  if (t.indexOf("+") < 0 && !/[，,、；;。：:\n\r]/.test(t) && !/(?:然后|另外|再加)/.test(t)) return [t];
+  const ns = t.split(/\s*\+\s*|[，,、；;。：:\n\r]+|\s*(?:然后|另外|再加|还有|还要|随后|接着)\s*/)
+    .map((s) => s.trim()).filter((s) => s && !estIsLeaseTailSeg(s));
+  return ns.length ? ns : [t];
 }
 /* 会场设备租赁简写识别（2026-12-28）：单价库第14组后 6 项是「设备租赁单价」，
    原文常写「线阵音响2套 / 音柱音响2套 / 长条桌10张 / 贵宾椅20把」，带规格后缀的
@@ -41743,7 +41835,7 @@ function estVenueRentalHits(seg) {
   if (!row || !(Number(row.p) > 0)) return null;
   // 先剥规格尺寸（「长条桌1.2米 10张」的 1.2米 是规格不是数量），再取数量词
   const specLess = t.replace(/\d+(?:\.\d+)?\s*(?:米|m|cm|厘米|×\d+(?:\.\d+)?)/gi, " ");
-  const qm = specLess.match(/(\d+(?:\.\d+)?)\s*(?:套|张|把|个|台|组|条|件)/);
+  const qm = specLess.match(/(\d+(?:\.\d+)?)\s*(?:套|张|把|个|台|组|条|件|只|顶|根|面|块)/);
   const q = qm && Number(qm[1]) > 0 ? Number(qm[1]) : 1;
   const u = String(row.u || "").replace(/^\s*元\s*\/\s*/, "").trim() || "套";
   return {
@@ -41762,9 +41854,9 @@ function estRouteMultiSegments(txt) {
   // 2026-12-28：组合式里「桁架背景 6米×3米 + 喷绘布画面」逐段识别时，画面段没带尺寸会退成 1㎡。
   // 仅当整句恰有一段写了唯一宽×高尺寸时，把该面积继承给无尺寸的面积型画面段；
   // 多段各自有尺寸（如「户外喷绘 10米×3米 + 桁架 10米×3米」）不走继承，各算各的。
-  const dimSegs = segs.map((s) => (Estimate.parseDims ? Estimate.parseDims(s) : null))
-    .filter((d) => d && d.area > 0);
-  const sharedDims = dimSegs.length === 1 ? dimSegs[0] : null;
+  const dimSegs = segs.map((s, idx) => ({ idx, d: Estimate.parseDims ? Estimate.parseDims(s) : null }))
+    .filter((x) => x.d && x.d.area > 0);
+  const sharedDims = dimSegs.length === 1 ? dimSegs[0].d : null;
   // P0（v218 回归修复）：立杆交通指示牌专项是「杆数 + 矩形/圆形铝板面积 + 贴纸即画面」
   // 跨 + 号强耦合的整体，逐段跑会让每段都不命中专项（杆段无铝板、铝板段无杆），
   // 退化成 i_alusign + 室内墙贴。整句命中时由专项整体接管，只吸收其组成段，
@@ -41817,7 +41909,7 @@ function estRouteMultiSegments(txt) {
     }
     return { c, hits };
   };
-  segs.forEach((seg) => {
+  segs.forEach((seg, segIdx) => {
     if (poleHits && isPolePart(seg)) return; // 已由立杆专项整体吸收，不再逐段重复识别
     let hits = [], tag = "";
     if (Estimate.isDoorText && Estimate.isDoorText(seg) && Estimate.tryDoorRecipe) {
@@ -41862,7 +41954,8 @@ function estRouteMultiSegments(txt) {
       if (/精神堡垒|立式标识/.test(seg)) spKey = "monument";
       else if (/脚手架|架子工/.test(seg)) spKey = "scaffold";
       // 精神堡垒专项已自带基坑/混凝土/钢筋/地笼，同句再跑土建基础会双算两套基础
-      else if (/土建基础|混凝土基础|基坑|地笼/.test(seg) && !/精神堡垒|立式标识/.test(txt)) spKey = "civil";
+      else if (/土建基础|混凝土基础|基坑|地笼/.test(seg) && !/精神堡垒|立式标识/.test(txt)
+        && !(Estimate.parsePitVolume && Estimate.parsePitVolume(seg) && /\d+(?:\.\d+)?\s*个/.test(seg))) spKey = "civil";
       if (spKey) {
         const r = estSpecialHits(spKey, spKey === "scaffold" ? estScaffoldParams(seg) : null);
         if (r && r.hits.length) { hits = r.hits; tag = r.spec.label; }
@@ -41872,18 +41965,33 @@ function estRouteMultiSegments(txt) {
     if (!hits.length) { hits = estCatalogTextHits(seg); if (hits.length) tag = "单价库"; }
     // 无尺寸的「喷绘布画面」等面积型画面段、以及「拆旧围挡」继承同句唯一尺寸，避免塌缩成 1㎡。
     // 只改 q/calc，不碰 id/单价/数量词语义；已带尺寸或自带数量的段不覆盖。
-    const isFenceRemove = /拆旧围挡|拆除围挡|围挡拆旧|拆围挡|拆旧围栏|拆除围栏|拆旧护栏/.test(seg);
+    const isFenceRemove = /拆旧围挡|拆除围挡|围挡拆旧|拆围挡|拆旧围栏|拆除围栏|拆旧护栏/.test(seg)
+      || (/(?:拆旧|拆除|拆)\s*(?:门头|店招|招牌|广告牌|灯箱)|(?:门头|店招|招牌|广告牌|灯箱)\s*(?:拆旧|拆除)/.test(seg)
+        && !(Estimate.parseDims && Estimate.parseDims(seg)));
     const isSharedArea = /喷绘布|画面|绷布|灯箱布|写真布|背景布/.test(seg);
-    if (sharedDims && (!tag || tag === "单价库")
+    let inheritDims = sharedDims;
+    if (!inheritDims && isFenceRemove) {
+      const prevF = dimSegs.filter((x) => x.idx < segIdx).pop() || dimSegs[segIdx === 0 ? 1 : 0];
+      if (prevF) inheritDims = prevF.d;
+    }
+    if (!inheritDims && isSharedArea
+      && !/\d+(?:\.\d+)?\s*(?:㎡|m2|平方米|平米|平方)/.test(seg)) {
+      // 2026-12-29：多段各自带尺寸时，无尺寸画面段就近继承前一带尺寸的「桁架/背景/喷绘/围挡」段，
+      // 不蹭「制度牌 60×90」这类小件规格；如「桁架5m×3m的搭建，然后绷布」→ 绷布 15㎡。
+      const prev = dimSegs.filter((x) => x.idx < segIdx
+        && /(?:桁架|背景|喷绘|绷布|画面|围挡|灯箱|墙面)/.test(segs[x.idx])).pop();
+      if (prev) inheritDims = prev.d;
+    }
+    if (inheritDims && (!tag || tag === "单价库")
       && (isSharedArea || isFenceRemove)
       && !(isSharedArea && /\d+(?:\.\d+)?\s*(?:㎡|m2|平方米|平米|平方)/.test(seg))) {
       hits.forEach((h) => {
         const target = isFenceRemove
-          ? (h.id === "i_remove" || h.id === "i_steelremove")
+          ? (h.u === "㎡" && (h.id === "i_remove" || h.id === "i_steelremove" || /remove/i.test(String(h.id || ""))))
           : (h.u === "㎡" && !(Number(h.q) > 1));
         if (target) {
-          h.q = Math.round(sharedDims.area * 1000) / 1000;
-          h.calc = (sharedDims.desc || "") + "(" + sharedDims.area.toFixed(3) + "㎡) · 同句尺寸";
+          h.q = Math.round(inheritDims.area * 1000) / 1000;
+          h.calc = (inheritDims.desc || "") + "(" + inheritDims.area.toFixed(3) + "㎡) · 同句尺寸";
         }
       });
     }
@@ -41904,7 +42012,8 @@ function estRouteMultiSegments(txt) {
 function estUnknownPlusSegs(txt) {
   const segs = estSplitMultiSegments(txt);
   if (segs.length < 2) return [];
-  return segs.filter((s) => !(window.Estimate && Estimate.parseSpec && Estimate.parseSpec(s, {}).length)
+  return segs.filter((s) => !/^\s*每个\s*\d/.test(s))
+    .filter((s) => !(window.Estimate && Estimate.parseSpec && Estimate.parseSpec(s, {}).length)
     && !(typeof estCatalogTextHits === "function" && estCatalogTextHits(s).length));
 }
 
@@ -42017,12 +42126,30 @@ function estSmartParse(picked, skipCombo) {
     let spKey = null, combo = picked || null;
     const combos = estCombos();
     // 整套方案识别（2026-11-25：候选判定抽成纯函数；单套沿用原自动展开，多套弹抽屉交给用户选）
+    const repCtxNoPlan = Estimate.isRepairContext && Estimate.isRepairContext(txt) && !/整套/.test(txt);
     if (!combo) {
       const m = estComboMatches(txt, combos);
+      // 维修语境未写「整套」：只拦截非维修类整套（防「铝塑板门头局部开胶维修」撞上「铝塑板门头整套」），保留真正的维修整套
+      if (repCtxNoPlan) {
+        m.exact = m.exact.filter((x) => /维修|维护|检修|换/.test(String(x.c.n || "")));
+        m.cover = m.cover.filter((x) => /维修|维护|检修|换/.test(String(x.c.n || "")));
+      }
       if (m.exact.length >= 2) { estOpenComboChoice(m.exact, txt); return; }       // 点名/子串多套
       if (m.exact.length === 1) combo = m.exact[0].c;
-      else if (m.cover.length >= 2) { estOpenComboChoice(m.cover, txt); return; } // 内容覆盖多套
-      else if (m.cover.length === 1) combo = m.cover[0].c;
+      else if (m.cover.length >= 1) {
+        // 2026-12-29 P1：纯拆除语境禁弱覆盖到「拆除+新装」；原文无拆词而整套模板混了拆除项（如桁架背景整套含 i_trussrm）时也不自动套
+        const rmOnly = Estimate.isRemoveOnly && Estimate.isRemoveOnly(txt);
+        const specN = (Estimate.parseSpec ? Estimate.parseSpec(txt, {}).length : 0);
+        const comboHasRm = (c) => (c.ids || []).some((id) => /remove|trussrm|stagerm/.test(String(id)));
+        const noRmWord = !/拆|撤场|清场/.test(txt);
+        if (rmOnly) {
+          // combo 保持 null，交下方专项/parseSpec 纯拆除路径
+        } else if (m.cover.length >= 2 && specN < 2) {
+          estOpenComboChoice(m.cover, txt); return; // 内容覆盖多套
+        } else if (m.cover.length === 1 && !(noRmWord && comboHasRm(m.cover[0].c))) {
+          combo = m.cover[0].c;
+        }
+      }
       // 单套命中与旧逻辑完全等价；0 套则继续走专项/逐项识别
     }
     if (combo) {
@@ -42065,7 +42192,10 @@ function estSmartParse(picked, skipCombo) {
     if (!combo) {
       if (/精神堡垒|立式标识/.test(txt)) spKey = "monument";
       else if (/脚手架|架子工/.test(txt)) spKey = "scaffold";
-      else if (/土建基础|混凝土基础|基坑|地笼/.test(txt)) spKey = "civil";
+      // 2026-12-29 P0：「混凝土基础 0.6×0.6×0.6米 2个」这种明写三维尺寸+个数的按个基础，
+      // 不套土建基础专项默认 3.5×3.5×2.2（会把 2 个 0.216m³ 的小基础算成 35m³ 挖方），交回 parseSpec 按 i_pitcon 个计。
+      else if (/土建基础|混凝土基础|基坑|地笼/.test(txt)
+        && !(Estimate.parsePitVolume && Estimate.parsePitVolume(txt) && /\d+(?:\.\d+)?\s*个/.test(txt))) spKey = "civil";
       if (spKey) {
         const r = estSpecialHits(spKey, spKey === "scaffold" ? estScaffoldParams(txt) : null);
         if (r && r.hits.length) {
@@ -42075,6 +42205,12 @@ function estSmartParse(picked, skipCombo) {
         }
       }
     }
+  }
+  // 2026-12-29 P1：单段会场设备租赁简写（「音柱音响 2套」「线阵音响 1套」）走单价库第14组租赁价，
+  // 不再被 SMART_DICT 泛词「音响」抢成灯具架设 i_lamp（多段路径已在段内优先识别，这里补单段入口）。
+  if (!parsed.length && typeof estVenueRentalHits === "function") {
+    const vr = estVenueRentalHits(txt);
+    if (vr) { parsed = [vr]; parsePath = "catalog"; autoInfo = "（会场设备租赁：单价库第14组匹配，按租赁价计价）"; }
   }
   if (!parsed.length) { parsed = estParseWithCustom(txt); parsePath = "spec"; }
   if (!parsed || !parsed.length) {
@@ -42183,19 +42319,41 @@ function estSmartParse(picked, skipCombo) {
     + (glowGuess ? "，⚠️发光字按门头面积40%暂估，请补字数/字高" : "")
     + unknownPlusHint
     + "，数量/单价可改；原文已保留（改字后可再拆）" + transHint + extraHint);
-  if (typeof estRenderGuessHint === "function") estRenderGuessHint();
+  if (typeof estRenderGuessHint === "function") estRenderGuessHint(txt);
 }
 /* P0 ① 把清单里所有 conf==='guess' 的行汇总到提示条，猜测不再静默进报价。
    只展示不拦截、不写金额链；原 estGlowHint 容器复用，避免新增 UI 噪音。 */
-function estRenderGuessHint() {
+/* 量守恒自检（只读提示，不改 q/金额链）：原文明确写了宽×高尺寸时，
+   清单里仍出现无依据的 1㎡ 面积行（塌缩/漏继承）就显式提醒核对。
+   排除拆除/清运/运输这类按项计价的面积行，避免高频正常单误报。 */
+function estQtyConsistencyHint(txt, rows) {
+  const d = (window.Estimate && Estimate.parseDims) ? Estimate.parseDims(txt) : null;
+  if (!d || !(d.area > 1) || !(d.w > 0 && d.h > 0)) return "";
+  const bad = (rows || []).filter((w) => w && w.u === "㎡" && Number(w.q) === 1
+    && !/同句尺寸|暂按 1㎡ 占位/.test(String(w.calc || ""))
+    && !/^(i_remove|i_steelremove|i_trash|i_transport)$/.test(String(w.id || ""))
+    && !/拆旧|拆除|清运|运输/.test(String(w.n || ""))
+    && /画面|布|膜|板|墙贴|面板|喷绘|绷布|张拉|安装/.test(String(w.n || "")));
+  if (!bad.length) return "";
+  return "量守恒提示：输入尺寸 " + d.desc + "(" + (Math.round(d.area * 100) / 100)
+    + "㎡)，清单仍有 " + bad.length + " 项按 1㎡ 暂估（"
+    + bad.map((x) => x.n).join("、") + "），请核对工程量";
+}
+function estRenderGuessHint(txt) {
   const gh = document.getElementById("estGlowHint");
   if (!gh) return;
   const guesses = ((_estUI && _estUI.work) || []).filter((w) => w && w.conf === "guess");
-  gh.hidden = !guesses.length;
-  if (!guesses.length) return;
-  gh.innerHTML = "⚠️ 以下 <b>" + guesses.length + "</b> 项为暂估，请核对报价："
-    + guesses.map((w) => `<b>${esc(w.n)}</b>`).join("、")
-    + "<br/>" + esc(guesses[0].assumption || "参数未写全，按默认口径暂估，请核对");
+  const qtyHint = estQtyConsistencyHint(txt, (_estUI && _estUI.work) || []);
+  gh.hidden = !guesses.length && !qtyHint;
+  if (gh.hidden) return;
+  let html = "";
+  if (guesses.length) {
+    html += "⚠️ 以下 <b>" + guesses.length + "</b> 项为暂估，请核对报价："
+      + guesses.map((w) => `<b>${esc(w.n)}</b>`).join("、")
+      + "<br/>" + esc(guesses[0].assumption || "参数未写全，按默认口径暂估，请核对");
+  }
+  if (qtyHint) html += (html ? "<br/>" : "") + "⚠️ " + esc(qtyHint);
+  gh.innerHTML = html;
 }
 
 /* 添加一个施工项到清单（同 id/cid/名称合并数量）。

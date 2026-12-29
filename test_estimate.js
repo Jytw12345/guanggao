@@ -1506,7 +1506,7 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
   ck('AM', '门头配方路径不受中文数字规范化影响',
     specQ('门头 6×2米 铝塑板', 'i_door') === 12, String(specQ('门头 6×2米 铝塑板', 'i_door')));
   ck('AM', '「面」单位项（道旗/旗帜）白名单本就覆盖、不被改动影响',
-    estSrc.includes("const fam = /^(个|套|台|组|面|只|副|件|条|幅|座)$/"));
+    estSrc.includes("const fam = /^(个|套|台|组|面|只|副|件|条|幅|座|车|次|趟|天|小时|台班|项)$/"));
 
   // ---- AN. 项目卡片施工内容摘要：多条不再撑高卡片（2026-11-23 用户截图反馈）----
   const cssSrc2 = fs.readFileSync(path.join(ROOT, 'styles.css'), 'utf8');
@@ -5911,8 +5911,8 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     const sp = (t) => E.parseSpec(t);
     const spIds = (t) => sp(t).map((x) => x.id);
     const priceOf = (id) => { const it = E.WORK_ITEMS.find((x) => x.id === id); return it ? it.h * (p[(E.TRADES[it.tr] || {}).k] || 0) : 0; };
-    ck('PF', '内置定额 213 项 / 14 大类，id 唯一；除会场租赁 23 项工时归零外其余均 >0',
-      E.WORK_ITEMS.length === 213 && E.WORK_GROUPS.length === 14
+    ck('PF', '内置定额 214 项 / 14 大类，id 唯一；除会场租赁 23 项工时归零外其余均 >0',
+      E.WORK_ITEMS.length === 214 && E.WORK_GROUPS.length === 14
       && idSet.size === ids.length && E.WORK_ITEMS.every((x) => x.h >= 0 && x.n && x.u && x.tr)
       && E.WORK_ITEMS.filter((x) => x.h === 0).length === 23);
     const g14 = (E.WORK_GROUPS || []).find((g) => /⑭ 室内装修/.test(g.g));
@@ -6004,8 +6004,8 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     const hit1 = (t, id, q) => { const r = sp(t).filter((x) => x.id === id); return r.length === 1 && Math.abs(r[0].q - q) < 0.01; };
     const idSet = new Set(E.WORK_ITEMS.map((x) => x.id));
     const dictIds = new Set((E.SMART_DICT || []).map((x) => x.id));
-    ck('PG', '识别词覆盖 197/213 项，词典里的 id 全部有效',
-      E.WORK_ITEMS.filter((x) => dictIds.has(x.id)).length === 197
+    ck('PG', '识别词覆盖 199/214 项，词典里的 id 全部有效',
+      E.WORK_ITEMS.filter((x) => dictIds.has(x.id)).length === 199
       && [...dictIds].every((id) => idSet.has(id)),
       String(E.WORK_ITEMS.filter((x) => dictIds.has(x.id)).length));
     ck('PG', '识别：门头面板/门头清洗/发光字维修/灯箱底板/吸塑灯箱（不被泛词抢）',
@@ -6024,7 +6024,7 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       && hit1('音响调试 1项', 'i_audiodebug', 1));
     ck('PG', '识别：电气/高空/会场/标识/亮化设备等第 5 批补齐项',
       hit1('电线 30米', 'i_cable', 30) && hit1('配电箱 1个', 'i_box', 1)
-      && hit1('接地检测 1项', 'i_earth', 1) && hit1('蜘蛛人 10㎡', 'i_spider', 10)
+      && hit1('接地检测 1项', 'i_earth', 1) && hit1('蜘蛛人 2天', 'i_spider', 2) && (E.parseSpec('蜘蛛人 10㎡')[0] || {}).q === 1
       && hit1('高空安全保障 1项', 'i_safety', 1) && hit1('桌椅摆放 50套', 'i_chair', 50)
       && hit1('会场撤场 1项', 'i_venueout', 1) && hit1('外墙清洗 100㎡', 'i_wallclean', 100)
       && hit1('交通标识牌 4㎡', 'i_trafficsign', 4) && hit1('消防疏散标识 10个', 'i_firesign', 10)
@@ -6137,9 +6137,9 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     const p = E.defaultConfig().params;
     const priceOf = (id) => { const it = item(id); return it ? it.h * (p[(E.TRADES[it.tr] || {}).k] || 0) : 0; };
     const NEW_ITEMS = ['i_pvcword','i_foamword','i_carvefilm','i_highpole','i_highpolem','i_floorbill','i_wallbill','i_fencead'];
-    ck('PI', '新增 8 项定额入库（现 213 项）且字段完整',
+    ck('PI', '新增 8 项定额入库（现 214 项）且字段完整',
       NEW_ITEMS.every((id) => { const it = item(id); return !!it && it.h > 0 && it.n && it.u && it.tr; })
-      && E.WORK_ITEMS.length === 213,
+      && E.WORK_ITEMS.length === 214,
       NEW_ITEMS.filter((id) => !item(id)).join(','));
     ck('PI', '工时合理（校准后）：PVC 雕刻字 0.42h/字、泡沫字 0.42h/㎡、刻字 0.45h/㎡、墙面牌 0.85h/㎡、围挡画面 0.25h/㎡',
       Math.abs(item('i_pvcword').h - 0.42) < 1e-9 && Math.abs(item('i_foamword').h - 0.42) < 1e-9
@@ -6219,9 +6219,9 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     const hit = (t, id, q, u) => { const r = sp(t).filter((x) => x.id === id); return r.length === 1 && Math.abs(r[0].q - q) < 0.01 && (!u || r[0].u === u); };
     const item = (id) => E.WORK_ITEMS.find((x) => x.id === id);
     const NEW_ITEMS = ['i_trusscloth','i_tension','i_culturewall','i_indexsign','i_bldgsign','i_parksign'];
-    ck('PJ', '新增 6 项定额入库（213 项 / 14 大类）且字段完整',
+    ck('PJ', '新增 6 项定额入库（214 项 / 14 大类）且字段完整',
       NEW_ITEMS.every((id) => { const it = item(id); return !!it && it.h >= 0 && it.n && it.u && it.tr; })
-      && E.WORK_ITEMS.length === 213 && E.WORK_GROUPS.length === 14,
+      && E.WORK_ITEMS.length === 214 && E.WORK_GROUPS.length === 14,
       NEW_ITEMS.filter((id) => !item(id)).join(','));
     ck('PJ', '工时合理（校准后）：桁架绷布/绷布按会场租赁归零，文化墙造型 0.9h/㎡、索引牌 0.8h/㎡、楼栋牌 0.5h/个、车位牌 0.6h/个',
       item('i_trusscloth').h === 0 && item('i_tension').h === 0
@@ -8187,9 +8187,9 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       && /\.est-conf-tag \{/.test(css)
       && !/confTag = w\.conf === "derived"/.test(appSrc));
     ck('EI', '猜测显式确认：提示条汇总 conf==="guess" 行，不拦截、不写金额链',
-      /function estRenderGuessHint\(\)/.test(appSrc)
+      /function estRenderGuessHint\(/.test(appSrc)
       && /\.filter\(\(w\) => w && w\.conf === "guess"\)/.test(appSrc)
-      && /if \(typeof estRenderGuessHint === "function"\) estRenderGuessHint\(\);/.test(appSrc)
+      && /if \(typeof estRenderGuessHint === "function"\) estRenderGuessHint\(txt\);/.test(appSrc)
       && !/projectAmount|laborFee|booking_adj|estimate_config/.test(
         appSrc.slice(appSrc.indexOf('function estRenderGuessHint()'), appSrc.indexOf('function estAddWork(w)'))));
 
@@ -8555,8 +8555,10 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       && Math.abs(pickQ(rFenceRm, '旧字/旧招牌拆除').q - 60) < 0.001);
     const unk1 = estUnknownPlusSegs('玻璃门贴膜 3扇 + 拉手 6个');
     const unk2 = estUnknownPlusSegs('地贴 20张 40x60cm + 车位线 50米');
-    ck('BQ', 'TOP3 无计价项段不静默漏：拉手/车位线进未识别段提示，且不误伤精神堡垒整句专项',
-      unk1.some((s) => /拉手 6个/.test(s)) && unk2.some((s) => /车位线 50米/.test(s))
+    const rPark = estRouteMultiSegments('地贴 20张 40x60cm + 车位线 50米');
+    ck('BQ', 'TOP3 无计价项段不静默漏：拉手仍进未识别段提示；车位线已有定额项（i_parkline 50米）；不误伤精神堡垒整句专项',
+      unk1.some((s) => /拉手 6个/.test(s)) && !unk2.some((s) => /车位线/.test(s))
+      && rPark && (rPark.parsed || []).some((h) => h.id === 'i_parkline' && Math.abs(h.q - 50) < 0.001)
       && estRouteMultiSegments('精神堡垒 3米高 + 土建基础 1个') === null
       && estUnknownPlusSegs('玻璃贴膜 10㎡ + 磨砂膜 15㎡').length === 0);
 
@@ -8573,6 +8575,278 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     ck('BQ', 'TOP5：「铁艺围栏 18米 高1.8米」按长×高 32.4㎡，不误伤围挡 60㎡',
       spRail.length === 1 && spRail[0].id === 'i_safetynet' && Math.abs(spRail[0].q - 32.4) < 0.001
       && Math.abs(E.parseSpec('围挡 30米 高2米', {})[0].q - 60) < 0.001);
+
+    // 2026-12-29 BR（截图复现）：m 缩写尺寸串 + 多尺寸段画面就近继承 + 免支架画面面积
+    const trussM = E.parseSpec('桁架5m×3m的搭建', {});
+    ck('BR', '尺寸串写 m 缩写「桁架5m×3m」按 15㎡，纯米数「桁架 20米」仍 20㎡不蹭画面尺寸',
+      trussM.length === 1 && trussM[0].id === 'i_truss' && Math.abs(trussM[0].q - 15) < 0.001
+      && Math.abs(E.parseSpec('桁架 20米', {})[0].q - 20) < 0.001
+      && Math.abs(E.parseSpec('桁架搭建 20米 喷绘布 6*3米', {})[0].q - 20) < 0.001);
+    const noStand = E.parseSpec('5个1m×2m的无需支架', {});
+    ck('BR', '「5个1m×2m的无需支架」按 5个×2㎡=10㎡，不再按 5㎡',
+      noStand.length === 1 && noStand[0].id === 'i_wallsticker' && Math.abs(noStand[0].q - 10) < 0.001);
+    const rShot = estRouteMultiSegments('5个1m×2m的无需支架，四个60×90的制度牌安装，桁架5m×3m的搭建，然后绷布。');
+    ck('BR', '截图整句：免支架画面10㎡ + 制度牌4个 + 桁架15㎡ + 绷布就近继承15㎡（不蹭60×90/1×2）',
+      rShot && rShot.parsed.length === 4
+      && Math.abs(pickQ(rShot, '墙贴/文化墙安装').q - 10) < 0.001
+      && pickQ(rShot, '门牌/科室牌安装').q === 4
+      && Math.abs(pickQ(rShot, '桁架搭建').q - 15) < 0.001
+      && Math.abs(pickQ(rShot, '绷布/画面绷紧').q - 15) < 0.001);
+
+    // 2026-12-29 BS：m 缩写口语小数位「1m2×2m四」=「1.2米×2.4米」，面积单位 10m2 不误伤
+    const spSpokenM = E.parseSpec('5个1m2×2m四的无框画安装', {});
+    ck('BS', '「1m2×2m四」按 1.2×2.4米：5个×2.88㎡=14.4㎡，与标准写法一致',
+      spSpokenM.length === 1 && spSpokenM[0].id === 'i_wallsticker' && Math.abs(spSpokenM[0].q - 14.4) < 0.001
+      && /1\.2×2\.4米/.test(String(spSpokenM[0].calc || '')));
+    ck('BS', 'm 缩写口语小数位不误伤面积单位「10m2 喷绘布」=10㎡、混合写法「1.2米×2m四」=2.88㎡',
+      Math.abs(E.parseSpec('10m2 喷绘布', {})[0].q - 10) < 0.001
+      && Math.abs(E.parseDims('1.2米×2m四').area - 2.88) < 0.001
+      && Math.abs(E.parseDims('1m2x2m4').area - 2.88) < 0.001);
+
+    // 2026-12-29 BT：智能转化数字保真护栏（AI 丢「2m四」的「四」→ 拒绝，回退本地且保金额）
+    const btCtx = { window: { Estimate: E }, Estimate: E, console };
+    vm.runInNewContext(slice('const EST_SPOKEN_ALIAS', '/* 用内核试拆'), btCtx);
+    const btRaw = '5个1m2×2m四的无框画安装。四个60×90的制度牌安装，桁架5m×3m的搭建，然后崩喷绘布。';
+    const btBad = '无框画 5个1m2×2m 安装，制度牌 4个60×90 安装，桁架 5m×3m 搭建，喷绘布 崩装';
+    const btGood = '无框画 5个1.2米×2.4米 安装，制度牌 4个60×90 安装，桁架 5m×3m 搭建，喷绘布 崩装';
+    const btLocal = btCtx.estLocalStandardize(btRaw);
+    ck('BT', '智能转化数字保真：AI 丢「2m四」末位小数判失真，正确转写与高频口语均放行',
+      btCtx.estPolishDigitsKept(btRaw, btBad) === false
+      && btCtx.estPolishDigitsKept(btRaw, btGood) === true
+      && btCtx.estPolishDigitsKept(btRaw, btLocal) === true
+      && btCtx.estPolishDigitsKept('门口那圈亮的，6米×2米', '发光字 6米×2米') === true
+      && btCtx.estPolishDigitsKept('围蔽30米', '围挡 30米') === true);
+    ck('BT', '本地兜底把「1m2×2m四」标准化为「1.2米×2.4米」，拆解仍为 14.4㎡（不丢数）',
+      /1\.2米×2\.4米/.test(btLocal)
+      && Math.abs(E.parseSpec(btLocal, {})[0].q - 14.4) < 0.001
+      && appSrc.includes('!estPolishDigitsKept(txt, optimized)'));
+
+    // 2026-12-29 BU：智能转化三闸门 + 智能拆解量守恒自检（只读校验，不动金额链）
+    const buOk = (a, b) => btCtx.estPolishDigitsKept(a, b)
+      && btCtx.estPolishMaterialsKept(a, b) && btCtx.estPolishKeepsParsed(a, b);
+    ck('BU', '转化三闸门：拦丢数/换材质/减量，放行正确转写与高频口语（围蔽/门口那圈亮的）',
+      buOk(btRaw, btBad) === false
+      && buOk(btRaw, btGood.replace('喷绘布 崩装', '灯箱布 崩装')) === false
+      && buOk(btRaw, btGood) === true
+      && buOk(btRaw, btLocal) === true
+      && buOk('门口那圈亮的，6米×2米', '发光字 6米×2米') === true
+      && buOk('围蔽30米', '围挡 30米') === true
+      && buOk('6米×2米门头 + 拆旧', '门头 6米×2米 + 拆除') === true);
+    const buCtx = { window: { Estimate: E }, Estimate: E, console };
+    vm.runInNewContext(slice('/* 量守恒自检', 'function estRenderGuessHint'), buCtx);
+    const buCollapse = [{ n: '桁架搭建', u: '㎡', q: 18, id: 'i_truss', calc: '6×3米' },
+      { n: '喷绘布张拉', u: '㎡', q: 1, id: 'i_banner', calc: '' }];
+    const buFine = [{ n: '桁架搭建', u: '㎡', q: 18, id: 'i_truss', calc: '6×3米' },
+      { n: '喷绘布张拉', u: '㎡', q: 18, id: 'i_banner', calc: '同句尺寸' }];
+    ck('BU', '量守恒自检：抓 1㎡ 塌缩，正确单/只写面积/固定工况项不误报',
+      /喷绘布张拉/.test(buCtx.estQtyConsistencyHint('桁架背景 6米×3米 + 喷绘布画面', buCollapse))
+      && buCtx.estQtyConsistencyHint('桁架背景 6米×3米 + 喷绘布画面', buFine) === ""
+      && buCtx.estQtyConsistencyHint('企业文化墙整套 12㎡', [{ n: '保温层/基层加固', u: '㎡', q: 1, id: 'i_bgt', calc: '' }]) === ""
+      && appSrc.includes('estRenderGuessHint(txt)'));
+
+    // 2026-12-29 BV：P0 四条 + P1 #5–#8（倒装拆旧、门头+围挡切段、三维小基础按个、围挡+喷绘直达定额、4字、中文数字尺寸、维修占位、音响租赁）
+    const spRmLead = E.parseSpec('拆旧 6米×2米 门头', {});
+    ck('BV', 'P0-1 倒装「拆旧 6米×2米 门头」按拆除 12㎡，不再展开新做门头配方', 
+      E.isRemoveOnly('拆旧 6米×2米 门头') && !E.isDoorText('拆旧 6米×2米 门头')
+      && spRmLead.length === 1 && spRmLead[0].id === 'i_remove' && Math.abs(spRmLead[0].q - 12) < 0.001
+      && E.isRemoveOnly('门头 6米×2米 铝塑板 + 拆旧门头') === false);
+    const rDoorFence = estRouteMultiSegments('门头 6×2 铝塑板 发光字4个60cm + 围挡 20米 高2米 喷绘布');
+    ck('BV', 'P0-2 门头+围挡切段：门头按 6×2 展开 15.2㎡，围挡/喷绘布各 40㎡，不再被 20×2 吞成 48.8㎡',
+      rDoorFence && Math.abs(pickQ(rDoorFence, '门头钢架').q - 15.2) < 0.01
+      && Math.abs(pickQ(rDoorFence, '工地围挡安装').q - 40) < 0.001
+      && Math.abs(pickQ(rDoorFence, '喷绘布张拉').q - 40) < 0.001
+      && !rDoorFence.parsed.some((h) => Math.abs(Number(h.q) - 48.8) < 0.05));
+    const spPitCon = E.parseSpec('混凝土基础 0.6×0.6×0.6米 2个', {});
+    ck('BV', 'P0-3 三维尺寸+个数的小基础按 i_pitcon 2个，不落土建专项 35m³ 默认量', 
+      spPitCon.length === 1 && spPitCon[0].id === 'i_pitcon' && spPitCon[0].q === 2
+      && appSrc.includes('Estimate.parsePitVolume(txt) && /\\d+(?:\\.\\d+)?\\s*个/.test(txt)'));
+    const spFence2 = E.parseSpec('围挡 30米×2米 喷绘布 画面', {});
+    ck('BV', 'P0-4 围挡+喷绘布直达定额 60㎡+60㎡，弱覆盖多套方案不再弹抽屉', 
+      spFence2.length === 2 && Math.abs(pickQ({ parsed: spFence2 }, '工地围挡安装').q - 60) < 0.001
+      && Math.abs(pickQ({ parsed: spFence2 }, '喷绘布张拉').q - 60) < 0.001
+      && /const specN = \(Estimate\.parseSpec \? Estimate\.parseSpec\(txt, \{\}\)\.length : 0\);/.test(appSrc));
+    const dCharZi = E.tryDoorRecipe('门头 6×2 铝塑板 4字 60厘米 发光字', {});
+    ck('BV', 'P1-5 「4字 60厘米」认作字数×字高：门头发光字 2.4㎡，独立式与 N个 同口径按字出项',
+      dCharZi && dCharZi.charQty === 4
+      && Math.abs(dCharZi.hits.find((h) => h.id === 'i_led').q - 2.4) < 0.001
+      && E.parseSpec('发光字 4字 60厘米', {})[0].id === 'i_ledz' && E.parseSpec('发光字 4字 60厘米', {})[0].q === 4);
+    const spSpokenCn = E.parseSpec('一米二乘两米四 软膜灯箱', {});
+    const dSpokenCn = E.tryDoorRecipe('三点五米乘一点五米 铝塑板门头', {});
+    ck('BV', 'P1-6 中文数字尺寸：一米二乘两米四=2.88㎡、三点五米乘一点五米门头=5.25㎡',
+      spSpokenCn.length === 1 && Math.abs(spSpokenCn[0].q - 2.88) < 0.001
+      && Math.abs(E.parseDims('三点五米乘一点五米').area - 5.25) < 0.001
+      && dSpokenCn && Math.abs(dSpokenCn.area - 5.25) < 0.001);
+    const spFixPow = E.parseSpec('发光字换电源 1个', {});
+    ck('BV', 'P1-7 维修换件语境不附带新装占位：发光字换电源只出电源安装 1个', 
+      spFixPow.length === 1 && spFixPow[0].id === 'i_power' && spFixPow[0].q === 1
+      && !spFixPow.some((h) => h.id === 'i_led'));
+    ck('BV', 'P1-8 单段音响简写走单价库租赁：音柱音响2套/线阵音响1套不再误判灯具架设', 
+      estVenueRentalHits('音柱音响 2套').wid === 'vr:column' && estVenueRentalHits('音柱音响 2套').q === 2
+      && estVenueRentalHits('线阵音响 1套').wid === 'vr:linearray'
+      && appSrc.includes('会场设备租赁：单价库第14组匹配'));
+  }
+
+  // 2026-12-29 BW（P2 词库缺口 9 条）：贴字/泛字/墙面装饰/照片墙/荣誉墙/彩虹门/车位线/拉货/高空作业车
+  {
+    const p2 = (t) => E.parseSpec(t, {});
+    const spTiez = p2('贴字 6个 40cm');
+    ck('BW', '贴字 N个 字高 → 即时贴刻字/镂空贴字 按字面积 2.4㎡（6×0.4），不是 6㎡',
+      spTiez.length === 1 && spTiez[0].id === 'i_carvefilm' && Math.abs(spTiez[0].q - 2.4) < 0.001);
+    const spZi = p2('字 5个 60厘米');
+    const spLedZi = p2('发光字 4字 60厘米');
+    ck('BW', '泛词「字」兜底 → 发光字安装（按字）5字；「发光字 4字」仍 4字、不带出按㎡占位；具体字词不被吞',
+      spZi.length === 1 && spZi[0].id === 'i_ledz' && spZi[0].q === 5
+      && spLedZi.length === 1 && spLedZi[0].id === 'i_ledz' && spLedZi[0].q === 4
+      && p2('亚克力字 6个')[0].id === 'i_acrword'
+      && p2('雕刻字 8个')[0].id === 'i_carve'
+      && p2('发光字 5个 60厘米')[0].id === 'i_ledz' && p2('发光字 5个 60厘米')[0].q === 5);
+    ck('BW', '墙面装饰/照片墙/荣誉墙按面积出项：墙贴 10/6㎡、文化墙造型 8㎡',
+      p2('墙面装饰 5米×2米')[0].id === 'i_wallsticker' && Math.abs(p2('墙面装饰 5米×2米')[0].q - 10) < 0.001
+      && p2('照片墙 3米×2米')[0].id === 'i_wallsticker' && Math.abs(p2('照片墙 3米×2米')[0].q - 6) < 0.001
+      && p2('荣誉墙 4米×2米')[0].id === 'i_culturewall' && Math.abs(p2('荣誉墙 4米×2米')[0].q - 8) < 0.001);
+    ck('BW', '彩虹门=充气拱门按个出项；高空作业车 1台班=高空车人工配合 1台班',
+      p2('彩虹门 1个 12米')[0].id === 'i_balloon' && p2('彩虹门 1个 12米')[0].q === 1
+      && p2('高空作业车 1台班')[0].id === 'i_aerial' && p2('高空作业车 1台班')[0].q === 1
+      && p2('高空作业车 1台班')[0].u === '台班');
+    ck('BW', '车位线 100米 → 车位划线/地面标线（按米）；拉货 15公里 → 市内运输 1趟',
+      p2('车位线 100米')[0].id === 'i_parkline' && p2('车位线 100米')[0].q === 100
+      && p2('车位线 100米')[0].u === '米'
+      && p2('拉货 15公里 来回')[0].id === 'i_transport' && p2('拉货 15公里 来回')[0].q === 1
+      && p2('运输 15公里')[0].id === 'i_transport');
+  }
+
+  // ===== EF 组：2026-12-29 大批量体检 P0 四条 + P1 四条修复回归 =====
+  {
+    console.log('\n=== EF. 组合拆解体检 P0/P1 八项修复 ===');
+    const ps = (t) => E.parseSpec(t, {}) || [];
+    const qOf = (t, id) => { const h = ps(t).find((x) => x.id === id); return h ? Number(h.q) : null; };
+
+    // 1) 口语小数禁跨空格/跨量词误拼，正常紧连口语仍拼
+    ck('EF', '口语小数不误拼量词（15米 3天→15米 非15.3米；3米 2层/6米 5车不拼），1米2紧连仍拼',
+      E.normalizeSpokenSize('桁架 15米 3天') === '桁架 15米 3天'
+      && E.normalizeSpokenSize('高3米 2层') === '高3米 2层'
+      && E.normalizeSpokenSize('线6米 5车') === '线6米 5车'
+      && E.normalizeSpokenSize('一米二') === '1.2米'
+      && qOf('桁架 15米 3天', 'i_truss') === 15);
+
+    // 2) 字高属性不触发泛词「字」多出 i_ledz，按字数量不翻倍
+    ck('EF', '字高语序不翻倍：「字高50厘米 发光字6个」=6字、「字高80厘米的发光字共6个」=6字（单行）',
+      ps('字高50厘米 发光字6个').filter((x) => x.id === 'i_ledz').length === 1 && qOf('字高50厘米 发光字6个', 'i_ledz') === 6
+      && ps('字高80厘米的发光字共6个 安装').filter((x) => x.id === 'i_ledz').length === 1
+      && qOf('字高80厘米的发光字共6个 安装', 'i_ledz') === 6);
+
+    // 3) 离散单位数量与面积隔离
+    ck('EF', '离散单位按单位取量（5车=5车）；离散单位严禁面积塞 q（6×2米清运≠12车）',
+      qOf('垃圾清运 5车', 'i_trash') === 5 && ps('垃圾清运 5车')[0].u === '车'
+      && qOf('垃圾清运 6×2米', 'i_trash') === 1 && qOf('蜘蛛人 10㎡', 'i_spider') === 1);
+
+    // 4) 门头外部独立子句剥离与跨段尺寸隔离（含真主链沙箱）
+    const estSrcFull = fs.readFileSync(path.join(ROOT, 'estimate.js'), 'utf8');
+    const ecE = { window: {}, document: {}, console };
+    vm.createContext(ecE); vm.runInContext(estSrcFull, ecE);
+    const EE = ecE.window.Estimate;
+    const sl = (a, b) => { const i = appSrc.indexOf(a), j = appSrc.indexOf(b, i); return appSrc.slice(i, j); };
+    const segParts = [
+      'var _estimateCfg = null; var _estUI = null;',
+      appSrc.slice(appSrc.indexOf('function esc(str)'), appSrc.indexOf('\n}', appSrc.indexOf('function esc(str)')) + 2),
+      sl('function estCfg()', '/* 从 app_settings'),
+      sl('function normalizeEstimateConfig(cfg)', '/* ===== 施工项增删'),
+      sl('function estParseWithCustom(txt)', '/* 智能拆解模糊候选'),
+      sl('const EST_UNKNOWN_KEY =', 'function estAddCandidates()'),
+      sl('const EST_AUTO_MAT =', 'const EST_EXCAVATOR_M3_PER_SHIFT ='),
+      sl('function estCalcCtx(height, wall)', '/* 生成测算快照'),
+      sl('function buildCostEstimate(work, result, ctx, items)', '/* ---------- 测算器 UI'),
+      sl('function estComboHits(combo, dims)', '/* 多套候选选择抽屉'),
+      sl('function estCatalog()', 'let _estCatEdit'),
+      sl('function estCatalogTextHits(txt)', '/* 整套方案 → 清单项'),
+      sl('function estSpecialHits(key, params)', '/* ===== 方案库：整套方案 + 专项测算'),
+      sl('function estScaffoldParams(text)', '/* 智能拆解：调内核 parseSpec'),
+      sl('function estSmartParse(picked, skipCombo)', '/* P0 ① 把清单里所有 conf'),
+      sl('function estAddWork(w)', '/* P0 工况附加项识别'),
+      sl('function estExtraWorkHits(txt, parsed)', 'function estAutoMaterialHits(parsed)'),
+      sl('function estAutoMaterialHits(parsed)', '/* 把机械工序关联的设备租赁项补进清单'),
+    ].join('\n');
+    const storeE = new Map();
+    const elsE = { estResult: { innerHTML: '' }, estHistList: { innerHTML: '' } };
+    const gcE = {
+      window: { Estimate: EE }, Estimate: EE, document: { getElementById: (id) => elsE[id] || null }, console,
+      localStorage: { getItem: (k) => storeE.get(k) || null, setItem: (k, v) => storeE.set(k, v), removeItem: (k) => storeE.delete(k) },
+      safeJsonParse: (s2, d) => { try { return JSON.parse(s2); } catch (_) { return d; } },
+      toast: () => {}, estCombos: () => EE.SCENE_COMBOS, estCatPriceMap: () => ({}), estCatalogPriceFor: () => null,
+      estFuzzyCandidates: () => [], estUnknownLog: () => {}, estInputCloudLog: () => {},
+      estOpenCandidates: () => {}, estOpenComboChoice: () => {}, estOpenParseModeChoice: () => {},
+      estRenderDoorExtras: () => {}, estAutoLinkEquip: () => {}, renderEstimateWorkList: () => {},
+      estDistanceChange: () => {}, estRecalc: () => {}, estCorrStart: () => {}, estRenderGuessHint: () => {},
+      fmtEstMoney: (n) => String(n || 0), fmtEstHours: (n) => String(n || 0),
+      confirm: () => false, alert: () => {}, currentProfile: null,
+    };
+    vm.createContext(gcE); vm.runInContext(segParts, gcE);
+    const runSmart = (txt) => {
+      const inEl = { value: txt };
+      gcE.document.getElementById = (id) => (id === 'estInput' ? inEl : elsE[id] || null);
+      gcE._estUI = { work: [], lastParsedText: '', distanceKm: 0, roundTrip: false, doorExtras: {} };
+      gcE.estSmartParse();
+      return gcE._estUI.work;
+    };
+    const hasQ = (rows, id, q) => rows.some((x) => x.id === id && Math.abs(Number(x.q) - q) < 0.02);
+
+    const wDoorFence = runSmart('门头 4米×1米 铝塑板；围挡 25米 高2米');
+    ck('EF', '门头段与围挡段隔离：门头钢架 i_steel=5面6㎡（不蹭围挡60.8㎡），围挡 i_fence=50㎡',
+      hasQ(wDoorFence, 'i_steel', 6) && hasQ(wDoorFence, 'i_fence', 50));
+
+    const wMix = runSmart('发光字不亮维修，制度牌 8个 60×90cm\n门头 9米×1.5米 铝塑板');
+    ck('EF', '门头面积不乘外部「8个」（正面 13.5㎡，5面 17.7㎡，非 141.6㎡），外部维修/制度牌独立出项',
+      wMix.some((x) => /钢架/.test(x.n) && Math.abs(Number(x.q) - 17.7) < 0.05)
+      && !wMix.some((x) => Number(x.q) > 50 && /钢架|面板/.test(x.n))
+      && wMix.some((x) => x.id === 'i_doorplate'));
+
+    ck('EF', '门头内部逗号后的发光字部件不剥离切段（estSplitMultiSegments 仍 1 段）',
+      (() => {
+        const r1 = runSmart('门头 6米×2米 铝塑板，发光字4个60厘米');
+        return r1.some((x) => /钢架/.test(x.n)) && !r1.some((x) => x.id === 'i_ledz');
+      })());
+
+    // 5) cover 极性护栏 + 拆除清运继承
+    const rOldNew = runSmart('拆旧门头 6×2米 垃圾清运 2车');
+    ck('EF', '纯拆旧句不被「拆除+新装」弱覆盖：只出拆除 12㎡ + 清运 2车，不出新装门头 i_door',
+      hasQ(rOldNew, 'i_remove', 12) && hasQ(rOldNew, 'i_trash', 2) && !rOldNew.some((x) => x.id === 'i_door'));
+
+    const rDoorTrash = runSmart('门头拆除+垃圾清运 6×2米');
+    ck('EF', '拆除段继承同句唯一尺寸 12㎡（门头拆除不再 1㎡），清运不拿面积当车数',
+      hasQ(rDoorTrash, 'i_remove', 12) && rDoorTrash.some((x) => x.id === 'i_trash' && Number(x.q) < 5));
+
+    const rNoRm = runSmart('桁架 15米 3天');
+    ck('EF', '原文无拆词不被「桁架背景整套」塞入拆除行（只出桁架 15，不出 i_trussrm）',
+      rNoRm.some((x) => x.id === 'i_truss') && !rNoRm.some((x) => x.id === 'i_trussrm'));
+
+    const rFilm = runSmart('玻璃贴膜 10㎡ 然后 拆旧门头 3米×1.5米');
+    ck('EF', '连接词「然后」切段：贴膜保持自身 10㎡，拆旧门头按 4.5㎡ 拆，不被整套覆盖',
+      hasQ(rFilm, 'i_windowfilm', 10) && hasQ(rFilm, 'i_remove', 4.5));
+
+    // 6) 维修语境不冒新门头、不零项；真维修整套仍保留
+    const rFix1 = runSmart('门头发光字坏了2个不亮 维修');
+    ck('EF', '门头字坏了不亮维修：有字维修项（不再零项/不再被门头尺寸护栏拦截）',
+      rFix1.length > 0 && rFix1.some((x) => x.id === 'i_wordfix'));
+
+    const rFix2 = runSmart('铝塑板门头局部开胶 维修加固');
+    ck('EF', '门头本体维修不被子串点名「铝塑板门头整套」出新装 12㎡ 门头',
+      rFix2.length > 0 && !rFix2.some((x) => x.id === 'i_steel' || x.id === 'i_door'));
+
+    const rFix3 = runSmart('LED屏维修 5㎡');
+    ck('EF', '维修整套兼容：LED屏维修 5㎡ 仍走维修整套配套（≥4行含模组维修）',
+      rFix3.length >= 4 && rFix3.some((x) => x.id === 'i_screenmaint'));
+
+    // 7) 宽高标注通用解析、音响映射、租赁量词与租期尾巴
+    ck('EF', '通用标注宽高：写真 5张 宽1.5米高1.2米 = 9㎡（5×1.8）',
+      qOf('写真 5张 宽1.5米高1.2米', 'i_kt') === 9);
+
+    const rAudio = runSmart('音响 2套');
+    ck('EF', '音响 2套 → 音响架设 i_audio（不再被泛词抢成灯具架设 i_lamp）',
+      hasQ(rAudio, 'i_audio', 2) && !rAudio.some((x) => x.id === 'i_lamp'));
+
+    const rLease = runSmart('音柱音响 4只，使用1天');
+    ck('EF', '音柱音响 4只 = 4（量词补「只」），租期尾巴「使用1天」不弹未识别段',
+      rLease.some((x) => /音柱音响/.test(x.n) && Number(x.q) === 4));
   }
 
   console.log(`\n=== 汇总：${PASS} 通过 / ${FAIL} 失败 ===`);
