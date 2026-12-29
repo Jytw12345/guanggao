@@ -6170,11 +6170,13 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       NEW8.every((n) => names.includes(n)) && new Set(names).size === names.length && combos.length === 63
       && combos.every((c) => (c.ids || []).length > 0 && c.ids.every((id) => idSet.has(id)) && c.ids.every((id) => Number(c.q && c.q[id]) > 0)));
     const byN = (n) => combos.find((c) => c.n === n);
-    ck('PI', '雕刻字/PVC雕刻字/刻字/泡沫字整套组成正确',
-      ['i_carve','i_wordarea','i_clean','i_repair'].every((id) => byN('雕刻字安装整套').ids.includes(id))
-      && ['i_pvcword','i_wordarea','i_clean','i_repair'].every((id) => byN('PVC雕刻字整套').ids.includes(id))
-      && ['i_carvefilm','i_clean','i_repair'].every((id) => byN('即时贴刻字整套').ids.includes(id))
-      && ['i_foamword','i_clean','i_repair'].every((id) => byN('泡沫字整套').ids.includes(id)));
+    ck('PI', '雕刻字/PVC雕刻字/刻字/泡沫字整套组成正确（新做模板不带发光字维修上门）',
+      ['i_carve','i_wordarea','i_clean'].every((id) => byN('雕刻字安装整套').ids.includes(id))
+      && ['i_pvcword','i_wordarea','i_clean'].every((id) => byN('PVC雕刻字整套').ids.includes(id))
+      && ['i_carvefilm','i_clean'].every((id) => byN('即时贴刻字整套').ids.includes(id))
+      && ['i_foamword','i_clean'].every((id) => byN('泡沫字整套').ids.includes(id))
+      && ['雕刻字安装整套','PVC雕刻字整套','即时贴刻字整套','泡沫字整套']
+        .every((n) => !byN(n).ids.includes('i_repair') && !(n === 'PVC雕刻字整套' ? byN(n).q.i_repair : byN(n).q.i_repair)));
     const hp = gc.estComboHits(byN('高炮广告牌整套'), { area: 108, desc: '18米×6米', perim: 48 });
     ck('PI', '高炮整套：写 18×6 米时钢架/画面/刷漆按面积 108㎡，高炮按 1 座，高空车/安全/运输走固定量',
       hp.filter((h) => h.dim === 'area').length === 3
@@ -8489,7 +8491,7 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     const spWallNew = E.parseSpec(wallNew, {});
     ck('BO', 'P0-2：新做形象墙不被 cover 层误命中「发光字维修整套」，按背景墙12.5㎡拆',
       !mWallNew.cover.some((x) => x.c.n === '发光字维修整套')
-      && spWallNew.length === 1 && spWallNew[0].id === 'i_bgt' && Math.abs(spWallNew[0].q - 12.5) < 0.001
+      && spWallNew.some((h) => h.id === 'i_bgt' && Math.abs(h.q - 12.5) < 0.001)
       && !spWallNew.some((h) => h.id === 'i_repair' || h.id === 'i_ledchange'));
     ck('BO', 'P0-2 不误伤：显式维修词仍命中发光字维修整套（点名路径）',
       estComboMatches('发光字维修整套', E.SCENE_COMBOS).exact.some((x) => x.c.n === '发光字维修整套')
@@ -8849,6 +8851,292 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       rLease.some((x) => /音柱音响/.test(x.n) && Number(x.q) === 4));
   }
 
-  console.log(`\n=== 汇总：${PASS} 通过 / ${FAIL} 失败 ===`);
+  // ===== EQ 组：2026-12-29 P2 锦旗/海报/灯箱海报/折页/宣传单物料词库 =====
+  {
+    const slG = (a, b) => {
+      const i = appSrc.indexOf(a), j = appSrc.indexOf(b, i);
+      if (i < 0 || j < 0) throw new Error('EG 切片失败: ' + a);
+      return appSrc.slice(i, j);
+    };
+    const grp15 = (E.CATALOG || []).find((g) => g.cat === '⑮ 印刷品/宣传物料');
+    ck('EQ', '单价库新增「⑮ 印刷品/宣传物料」组 5 行（id/单位/参考价齐全）',
+      !!grp15 && grp15.rows.length === 5
+      && grp15.rows.every((r) => /^pm:/.test(r[0]) && Number(r[2]) > 0 && /^元\/(面|张)$/.test(r[3])));
+
+    const segPartsG = [
+      'var _estimateCfg = null; var _estUI = null;',
+      appSrc.slice(appSrc.indexOf('function esc(str)'), appSrc.indexOf('\n}', appSrc.indexOf('function esc(str)')) + 2),
+      slG('function estCfg()', '/* 从 app_settings'),
+      slG('function normalizeEstimateConfig(cfg)', '/* ===== 施工项增删'),
+      slG('function estParseWithCustom(txt)', '/* 智能拆解模糊候选'),
+      slG('const EST_UNKNOWN_KEY =', 'function estAddCandidates()'),
+      slG('const EST_AUTO_MAT =', 'const EST_EXCAVATOR_M3_PER_SHIFT ='),
+      slG('function estCalcCtx(height, wall)', '/* 生成测算快照'),
+      slG('function buildCostEstimate(work, result, ctx, items)', '/* ---------- 测算器 UI'),
+      slG('function estComboHits(combo, dims)', '/* 多套候选选择抽屉'),
+      slG('function estCatalog()', 'let _estCatEdit'),
+      slG('function estCatalogTextHits(txt)', '/* 整套方案 → 清单项'),
+      slG('function estSpecialHits(key, params)', '/* ===== 方案库：整套方案 + 专项测算'),
+      slG('function estScaffoldParams(text)', '/* 智能拆解：调内核 parseSpec'),
+      slG('function estSmartParse(picked, skipCombo)', '/* P0 ① 把清单里所有 conf'),
+      slG('function estAddWork(w)', '/* P0 工况附加项识别'),
+      slG('function estExtraWorkHits(txt, parsed)', 'function estAutoMaterialHits(parsed)'),
+      slG('function estAutoMaterialHits(parsed)', '/* 把机械工序关联的设备租赁项补进清单'),
+    ].join('\n');
+    const elsG = { estResult: { innerHTML: '' }, estHistList: { innerHTML: '' } };
+    const gcG = {
+      window: { Estimate: E }, Estimate: E, document: { getElementById: (id) => elsG[id] || null }, console,
+      localStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+      safeJsonParse: (s, d) => { try { return JSON.parse(s); } catch (_) { return d; } },
+      toast: (m) => { gcG.__toast = m; }, estCombos: () => E.SCENE_COMBOS,
+      estCatPriceMap: () => ({}), estCatalogPriceFor: () => null,
+      estFuzzyCandidates: () => [], estUnknownLog: () => {}, estInputCloudLog: () => {},
+      estOpenCandidates: () => {}, estOpenComboChoice: () => { gcG.__choice = 'combo'; },
+      estOpenParseModeChoice: () => {}, estRenderDoorExtras: () => {}, estAutoLinkEquip: () => {},
+      renderEstimateWorkList: () => {}, estDistanceChange: () => {}, estRecalc: () => {},
+      estCorrStart: () => {}, estRenderGuessHint: () => {},
+      fmtEstMoney: (n) => String(n || 0), fmtEstHours: (n) => String(n || 0),
+      confirm: () => false, alert: () => {}, currentProfile: null,
+    };
+    vm.createContext(gcG); vm.runInContext(segPartsG, gcG);
+    const runG = (txt) => {
+      const inEl = { value: txt };
+      gcG.document.getElementById = (id) => (id === 'estInput' ? inEl : elsG[id] || null);
+      gcG._estUI = { work: [], lastParsedText: '', distanceKm: 0, roundTrip: false, doorExtras: {} };
+      gcG.__toast = ''; gcG.__choice = '';
+      gcG.estSmartParse();
+      return gcG._estUI.work;
+    };
+
+    const rJq = runG('锦旗 60×90cm 10面');
+    const calcJq = E.calculate(rJq.map((w) => Object.assign({}, w, { kind: w.isMat ? 'mat' : w.kind })), { params: E.WORK_PARAM_DEFAULT });
+    ck('EQ', '锦旗 60×90cm 10面 → 单行 10面物料（fee=10×45=450 进材料费、0 工时）',
+      rJq.length === 1 && rJq[0].id === 'pm:jinqi' && rJq[0].q === 10 && rJq[0].u === '面' && !!rJq[0].isMat
+      && Math.abs(calcJq.matFee - 450) < 0.01 && calcJq.totalHours === 0 && calcJq.labor === 0);
+
+    ck('EQ', '海报 50张 / 倒装「200张海报」/ 规格前置均按张数出，不塞㎡',
+      runG('海报 50张').some((x) => x.id === 'pm:poster' && x.q === 50 && x.u === '张')
+      && runG('200张海报').some((x) => x.id === 'pm:poster' && x.q === 200 && x.u === '张')
+      && runG('海报 60×90cm 50张').some((x) => x.id === 'pm:poster' && x.q === 50 && x.u === '张'));
+
+    const rLb = runG('灯箱海报 10张'), rLb2 = runG('灯箱片海报 20张');
+    ck('EQ', '灯箱海报/灯箱片海报不再抢成灯箱安装 i_lb 或灯箱片按㎡，只出海报物料张数',
+      rLb.length === 1 && rLb[0].id === 'pm:lbposter' && rLb[0].q === 10
+      && rLb2.length === 1 && rLb2[0].id === 'pm:lbposter' && rLb2[0].q === 20
+      && E.parseSpec('灯箱海报 10张', {}).length === 0);
+
+    ck('EQ', '折页/宣传单页/三折页/DM单页/传单全部入对应物料项与数量',
+      runG('三折页 2000张').some((x) => x.id === 'pm:flyer' && x.q === 2000 && x.u === '张')
+      && runG('宣传单页 5000张').some((x) => x.id === 'pm:leaflet' && x.q === 5000 && x.u === '张')
+      && runG('DM单页 1000张').some((x) => x.id === 'pm:leaflet' && x.q === 1000));
+
+    const rTwo = runG('锦旗 10面，海报 50张');
+    ck('EQ', '逗号/加号并列「锦旗 + 海报」两段都识别，无零项或未知段',
+      rTwo.length === 2 && rTwo.some((x) => x.id === 'pm:jinqi' && x.q === 10)
+      && rTwo.some((x) => x.id === 'pm:poster' && x.q === 50) && !/请手动添加/.test(gcG.__toast));
+
+    const rDoorJq = runG('铝塑板门头 4米×1米 + 锦旗 10面 + 海报 20张');
+    ck('EQ', '门头 + 锦旗/海报：外部物料段剥离，锦旗「10面」不再被门头当 10 套（门头保持 5面 6㎡/1套接线）',
+      rDoorJq.some((x) => x.id === 'i_steel' && Math.abs(Number(x.q) - 6) < 0.05)
+      && rDoorJq.some((x) => x.id === 'i_wire' && Number(x.q) === 1)
+      && rDoorJq.some((x) => x.id === 'pm:jinqi' && x.q === 10)
+      && rDoorJq.some((x) => x.id === 'pm:poster' && x.q === 20));
+
+    ck('EQ', '相邻正常项不误伤：KT板海报/写真海报仍走 i_kt，海报架走 i_posterrack，普通灯箱走 i_lb',
+      (() => {
+        const a = runG('KT板海报 50张 60×90cm');
+        const b = runG('海报架 2个');
+        const c = runG('灯箱 2个 + 海报 5张');
+        return a.some((x) => x.id === 'i_kt' && x.q === 27) && !a.some((x) => x.id === 'pm:poster')
+          && b.length === 1 && b[0].id === 'i_posterrack'
+          && c.some((x) => x.id === 'i_lb' && x.q === 2) && c.some((x) => x.id === 'pm:poster' && x.q === 5);
+      })());
+
+    ck('EQ', '无数量（裸「海报」/「海报 5㎡」）默认 1 张并标 guess 待核对，不把面积 5 当 5 张',
+      (() => {
+        const a = runG('海报')[0], b = runG('海报 5㎡')[0];
+        return a && a.q === 1 && a.conf === 'guess' && b && b.q === 1 && b.conf === 'guess';
+      })());
+
+    // 单价优先级与云端旧 catalog 兜底（单函数切片沙箱）
+    const pFnSrc = slG('function estPrintMaterialHits(seg)', 'function estRouteMultiSegments(txt)');
+    const runPrice = (catStub) => {
+      const ctx = { window: { Estimate: E }, Estimate: E, estCatalog: catStub, console };
+      vm.createContext(ctx);
+      vm.runInContext(pFnSrc, ctx);
+      return ctx.estPrintMaterialHits('锦旗 10面')[0];
+    };
+    const no15 = runPrice(() => [{ cat: '① 旧组', rows: [] }]);
+    const customPrice = runPrice(() => [{ cat: '⑮ 印刷品/宣传物料', rows: [{ id: 'pm:jinqi', n: '锦旗', p: 66, u: '元/面' }] }]);
+    ck('EQ', '云端 catalog 未含⑮组时回退内置 ¥45 兜底；单价库改过价（66元）时优先用用户单价',
+      no15.p === 45 && no15.q === 10 && customPrice.p === 66);
+
+    const ksG = slG('function estCatalogRowKind(', '/* 单价库某行被哪些地方引用');
+    const kctxG = vm.createContext({ console });
+    vm.runInContext(ksG, kctxG);
+    ck('EQ', '单价库类型标签把 pm: 行识别为「宣传物料」',
+      kctxG.estCatalogRowKind({ id: 'pm:jinqi' }, '⑮ 印刷品/宣传物料').label === '宣传物料');
+  }
+
+    // ===== ER 组：2026-12-29 四大类体检 P0/P1 修复（整套截胡/门头套数/HOLISTIC/字材质/安全词库） =====
+  {
+    console.log('\n=== ER. 四大类体检 P0/P1 修复 ===');
+    const ps = (t) => E.parseSpec(t, {}) || [];
+    const qPs = (t, id) => { const h = ps(t).find((x) => x.id === id); return h ? Number(h.q) : null; };
+
+    // 直接测 estComboMatches 纯函数（自包含沙箱）
+    const cmSrc = appSrc.slice(appSrc.indexOf('function estComboMatches('), appSrc.indexOf('/* 多套候选选择抽屉', appSrc.indexOf('function estComboMatches(')));
+    const cmCtx = { window: {}, estComboCoverScore: () => ({ hits: 0, total: 0 }) };
+    vm.createContext(cmCtx); vm.runInContext(cmSrc + ';this.__cm = estComboMatches;', cmCtx);
+    const cm = (t) => cmCtx.__cm(t, E.SCENE_COMBOS);
+    ck('ER', '整套截胡护栏：物料泛名 core + 离散数量（文化墙/校园文化墙/PVC雕刻字/停车场导视牌/交通标识）不进 exact',
+      !cm('企业文化墙 6×2.8米 水晶字12个').exact.some((x) => /文化墙整套/.test(x.c.n))
+      && !cm('校园文化墙 10米×2.5米 制度牌6块').exact.some((x) => /文化墙整套/.test(x.c.n))
+      && !cm('PVC雕刻字 20个').exact.length
+      && !cm('停车场导视牌 15个').exact.length
+      && !cm('交通标识牌 8块 60×80cm').exact.length);
+
+    ck('ER', '整套点名正常路径不误伤：宣传栏/灯箱画面更换/楼顶大字带数量仍 exact；文化墙纯名称并列仍 exact',
+      cm('宣传栏 3个 2.4×1.2米').exact.some((x) => x.c.n === '宣传栏整套')
+      && cm('灯箱画面更换 3个 60×90cm').exact.some((x) => x.c.n === '灯箱画面更换整套')
+      && cm('楼顶大字 3米高 8个').exact.some((x) => x.c.n === '楼顶大字整套')
+      && cm('桁架舞台会场 文化墙').exact.length === 2);
+
+    // 雕刻字四模板去维修项（内置）
+    const cbByN = (n) => E.SCENE_COMBOS.find((c) => c.n === n);
+    ck('ER', '雕刻字/刻字/泡沫字四模板内置去掉发光字维修 i_repair，保留主项与清理',
+      ['雕刻字安装整套', 'PVC雕刻字整套', '即时贴刻字整套', '泡沫字整套'].every((n) => !cbByN(n).ids.includes('i_repair') && cbByN(n).q.i_repair == null)
+      && cbByN('PVC雕刻字整套').ids.includes('i_pvcword') && cbByN('雕刻字安装整套').ids.includes('i_carve'));
+
+    // HOLISTIC 与 parseSpec 级
+    ck('ER', 'HOLISTIC 保留字/灯构件且 globalQty 不串给墙面积：形象墙+水晶字、文化墙+PVC字',
+      qPs('企业文化墙 6米×2.8米 水晶字12个', 'i_bgt') === 16.8 && qPs('企业文化墙 6米×2.8米 水晶字12个', 'i_acrword') === 12
+      && qPs('企业文化墙 6米×2.8米 PVC雕刻字20个', 'i_pvcword') === 20 && ps('企业文化墙 6米×2.8米 PVC雕刻字20个').length === 2);
+
+    ck('ER', 'parseSpec 数量归属：安全出口指示牌单行 40 个不带 i_guide；字尺寸不蹭背景墙尺寸',
+      ps('安全出口指示牌 40个').length === 1 && qPs('安全出口指示牌 40个', 'i_firesign') === 40
+      && ps('安全出口指示牌 40个').every((x) => x.id !== 'i_guide')
+      && qPs('背景墙 3米×2米 发光字 4个 40cm', 'i_led') === 1.6
+      && qPs('发光字 5个 1.2米×0.8米', 'i_led') === 4.8);
+
+    ck('ER', '软膜/吸塑整体项去重仍保留，尺寸标注长×宽与防护语境识别',
+      ps('软膜灯箱 8㎡').length === 1 && ps('软膜灯箱 8㎡')[0].id === 'i_softfilm'
+      && qPs('安全通道防护棚 6米长×3米宽', 'i_safepassage') === 18
+      && qPs('基坑临边防护栏 120米 高1.2米', 'i_safetynet') === 144 && qPs('基坑临边防护栏 120米 高1.2米', 'i_pitbase') == null);
+
+    ck('ER', '安全词库补齐：警示牌/提示牌/挂牌/防尘网/射灯/PVC板造型/工地提示牌均非零项且单位正确',
+      qPs('安全警示牌 50块 40×60cm', 'i_alusign') === 12
+      && qPs('挂牌 40个', 'i_hangsign') === 40
+      && qPs('防尘网 500㎡', 'i_safetynet') === 500
+      && qPs('射灯 6个', 'i_flood') === 6
+      && qPs('PVC板造型 8㎡', 'i_culturewall') === 8
+      && qPs('消防疏散图 30块 60×80cm', 'i_alusign') > 0);
+
+    // 真主链沙箱（含完整多段路由切片）
+    const ec2 = { window: {}, document: {}, console };
+    vm.createContext(ec2); vm.runInContext(fs.readFileSync(path.join(ROOT, 'estimate.js'), 'utf8'), ec2);
+    const E2 = ec2.window.Estimate;
+    const sl = (a, b) => { const i = appSrc.indexOf(a), j = appSrc.indexOf(b, i); return appSrc.slice(i, j); };
+    const parts2 = [
+      'var _estimateCfg = null; var _estUI = null;',
+      appSrc.slice(appSrc.indexOf('function esc(str)'), appSrc.indexOf('\n}', appSrc.indexOf('function esc(str)')) + 2),
+      sl('function estCfg()', '/* 从 app_settings'),
+      sl('function normalizeEstimateConfig(cfg)', '/* ===== 施工项增删'),
+      sl('function estParseWithCustom(txt)', '/* 智能拆解模糊候选'),
+      sl('const EST_UNKNOWN_KEY =', 'function estAddCandidates()'),
+      sl('const EST_AUTO_MAT =', 'const EST_EXCAVATOR_M3_PER_SHIFT ='),
+      sl('function estCalcCtx(height, wall)', '/* 生成测算快照'),
+      sl('function buildCostEstimate(work, result, ctx, items)', '/* ---------- 测算器 UI'),
+      sl('function estSplitMultiSegments(', 'function estUnknownPlusSegs('),
+      sl('function estComboHits(combo, dims)', '/* 多套候选选择抽屉'),
+      sl('function estCatalog()', 'let _estCatEdit'),
+      sl('function estCatalogTextHits(txt)', '/* 整套方案 → 清单项'),
+      sl('function estSpecialHits(key, params)', '/* ===== 方案库：整套方案 + 专项测算'),
+      sl('function estScaffoldParams(text)', '/* 智能拆解：调内核 parseSpec'),
+      sl('function estSmartParse(picked, skipCombo)', '/* P0 ① 把清单里所有 conf'),
+      sl('function estAddWork(w)', '/* P0 工况附加项识别'),
+      sl('function estExtraWorkHits(txt, parsed)', 'function estAutoMaterialHits(parsed)'),
+      sl('function estAutoMaterialHits(parsed)', '/* 把机械工序关联的设备租赁项补进清单'),
+    ].join('\n');
+    const st2 = new Map(), els2 = { estResult: { innerHTML: '' }, estHistList: { innerHTML: '' } };
+    const g2 = {
+      window: { Estimate: E2 }, Estimate: E2, document: { getElementById: (id) => els2[id] || null }, console,
+      localStorage: { getItem: (k) => st2.get(k) || null, setItem: (k, v) => st2.set(k, v), removeItem: (k) => st2.delete(k) },
+      safeJsonParse: (s2, d) => { try { return JSON.parse(s2); } catch (_) { return d; } },
+      toast: () => {}, estCombos: () => E2.SCENE_COMBOS, estCatPriceMap: () => ({}), estCatalogPriceFor: () => null,
+      estFuzzyCandidates: () => [], estUnknownLog: () => {}, estInputCloudLog: () => {},
+      estOpenCandidates: () => {}, estOpenComboChoice: () => {}, estOpenParseModeChoice: () => {},
+      estRenderDoorExtras: () => {}, estAutoLinkEquip: () => {}, renderEstimateWorkList: () => {},
+      estDistanceChange: () => {}, estRecalc: () => {}, estCorrStart: () => {}, estRenderGuessHint: () => {},
+      fmtEstMoney: (n) => String(n || 0), fmtEstHours: (n) => String(n || 0),
+      confirm: () => false, alert: () => {}, currentProfile: null,
+    };
+    vm.createContext(g2); vm.runInContext(parts2, g2);
+    const rs = (txt) => {
+      const inEl = { value: txt };
+      g2.document.getElementById = (id) => (id === 'estInput' ? inEl : els2[id] || null);
+      g2._estUI = { work: [], lastParsedText: '', distanceKm: 0, roundTrip: false, doorExtras: {} };
+      g2.estSmartParse();
+      return g2._estUI.work || [];
+    };
+    const hq = (rows, id, q) => rows.some((x) => x.id === id && Math.abs(Number(x.q) - q) < 0.03);
+    const nId = (rows, id) => rows.filter((x) => x.id === id).length;
+
+    const d1 = rs('门头 6×1.5米 铝单板 发光字8个60cm + 科室牌 10个 + 警示牌 5块');
+    ck('ER', '门头外部剥离不再一票否决：科室牌+警示牌都剥出，门头面积保持 12㎡（不乘 5/10）',
+      hq(d1, 'i_steel', 12) && !d1.some((x) => Number(x.q) >= 60 && /钢架|面板/.test(x.n))
+      && hq(d1, 'i_doorplate', 10) && d1.some((x) => x.id === 'i_alusign'));
+
+    const d2 = rs('门头 6×1.5米 铝塑板 发光字8个60cm + 导视牌 5个');
+    ck('ER', '门头 qm 只认门段子句：导视牌 5个 独立出项，门头套数仍为 1',
+      hq(d2, 'i_steel', 12) && hq(d2, 'i_guide', 5) && hq(d2, 'i_wire', 1));
+
+    ck('ER', 'P0 文化墙多构件主链：不再截胡整套，文化墙面积不乘 12，PVC字/水晶字按字数出',
+      (() => {
+        const a = rs('企业文化墙 6米×2.8米 水晶字12个');
+        const b = rs('企业文化墙 6米×2.8米 PVC雕刻字20个');
+        return hq(a, 'i_bgt', 16.8) && hq(a, 'i_acrword', 12) && !a.some((x) => Number(x.q) > 50 && x.u === '㎡')
+          && hq(b, 'i_bgt', 16.8) && hq(b, 'i_pvcword', 20);
+      })());
+
+    ck('ER', '门头字材质隔离：PVC字/水晶字/不锈钢字不灌发光字，按各自字定额出单行字数',
+      (() => {
+        const p1 = rs('PVC字门头 4×1.2米 PVC字10个50cm');
+        const p2 = rs('铝塑板门头 4×1.2米 水晶字10个60cm');
+        const p3 = rs('不锈钢字门头 4×1.2米 不锈钢字8个80cm');
+        return nId(p1, 'i_pvcword') === 1 && hq(p1, 'i_pvcword', 10) && !p1.some((x) => x.id === 'i_led')
+          && hq(p2, 'i_acrword', 10) && !p2.some((x) => x.id === 'i_led') && nId(p2, 'i_acrword') === 1
+          && hq(p3, 'i_ssword', 8) && !p3.some((x) => x.id === 'i_led' || x.id === 'i_titan');
+      })());
+
+    ck('ER', '发光字与非发光字并存时各自独立：发光字 6字=3.6㎡、PVC字 10字、门头不乘 10',
+      (() => {
+        const r = rs('铝塑板门头 4×1.2米 发光字6个60cm + PVC字10个50cm');
+        return hq(r, 'i_led', 3.6) && hq(r, 'i_pvcword', 10) && hq(r, 'i_steel', 6.88);
+      })());
+
+    ck('ER', '软膜/喷绘门头明写发光字补发光字行且不重复出软膜箱体；不锈钢发光字门头仍走 ss 包边',
+      (() => {
+        const r1 = rs('门头 4×1.2米 软膜 发光字4个50cm');
+        const r2 = rs('门头 4×1.2米 喷绘布 发光字4个50cm');
+        const r3 = E2.tryDoorRecipe('不锈钢发光字门头 5米×1.5米，发光字6个50厘米', {});
+        return hq(r1, 'i_led', 2) && !r1.some((x) => x.id === 'i_softfilm')
+          && hq(r2, 'i_led', 2) && r2.some((x) => x.id === 'i_banner')
+          && r3 && r3.recipe.key === 'ss' && r3.hits.some((h) => h.n === '不锈钢板包边' && Math.abs(h.q - 3) < 0.01);
+      })());
+
+    ck('ER', 'PVC雕刻字 20个 主链出 20 字单行（不带 i_repair / i_wordarea）；generic 材质回退打 guess 标不改量',
+      (() => {
+        const r = rs('PVC雕刻字 20个');
+        const g1 = rs('防腐木门头 5×1.5米');
+        const g2r = rs('门头 4×1.2米 铝塑板');
+        return nId(r, 'i_pvcword') === 1 && hq(r, 'i_pvcword', 20)
+          && !r.some((x) => x.id === 'i_repair' || x.id === 'i_wordarea')
+          && g1.some((x) => x.id === 'i_fascia' && x.conf === 'guess' && Math.abs(x.q - 10.1) < 0.02)
+          && g2r.some((x) => x.id === 'i_fascia' && x.conf !== 'guess');
+      })());
+  }
+
+console.log(`\n=== 汇总：${PASS} 通过 / ${FAIL} 失败 ===`);
   if (FAIL) process.exitCode = 1;
 })().catch((e) => { console.error('运行异常：', e); process.exitCode = 1; });

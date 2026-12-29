@@ -35853,9 +35853,9 @@ if ("serviceWorker" in navigator && window.location.protocol !== "file:") {
   }, true);
 
   // 当前前端版本号，由 release.js 按源文件内容自动计算并与 sw.js 的 VERSION 保持同步。
-  const APP_VERSION = "v5d671b8f";
+  const APP_VERSION = "v1a11982a";
   // 展示用发布序号（每次内容变化 +1）；只给界面看，缓存/更新判断仍用上面的内容指纹。
-  const BUILD_NO = 232;
+  const BUILD_NO = 234;
   // 暴露给全局（「我的」页版本块 / 关于弹窗 / 版本状态查询使用）
   window.__APP_VERSION__ = APP_VERSION;
   window.__BUILD_NO__ = BUILD_NO;
@@ -41780,7 +41780,7 @@ function estSplitMultiSegments(txt) {
         const di = doorIdxs[0], doorSeg = rawParts[di];
         const doorHasSize = !!((Estimate.parseSize && Estimate.parseSize(doorSeg)) || (Estimate.parseDims && Estimate.parseDims(doorSeg)));
         const INNER_HEAD = /^(?:发光字|LED字|灯字|小字|大字|字|包边|封边|折边|收口|收边|边框|龙骨|骨架|方管|钢架|底板|面板|扣板|长城板|彩钢|镀锌|铝塑板|铝单板|铝方通|亚克力|格栅|灯条|灯带|射灯|电源|电线|打胶|玻璃胶|结构胶|防水|离地|厚度|厚|深|侧|侧面|顶面|底面|双面|单面|台阶|雨棚|拆旧|拆除|运输|垃圾|清运)/i;
-        const EXT_STRONG = /围挡|围栏|护栏|玻璃贴膜|磨砂膜|车贴|喷绘布|喷绘|桁架|舞台|地毯|文化墙|形象墙|背景墙|写真|KT板|展板|制度牌|科室牌|门牌|科室牌|指示牌|无框画|易拉宝|展架|道旗|横幅|LED显示屏|显示屏|音响|长条桌|贵宾椅|彩虹门|高空作业车|登高车|升降车|吊篮|清洗|保洁/i;
+        const EXT_STRONG = /围挡|围栏|护栏|玻璃贴膜|磨砂膜|车贴|喷绘布|喷绘|桁架|舞台|地毯|文化墙|形象墙|背景墙|写真|KT板|展板|制度牌|科室牌|门牌|科室牌|指示牌|警示牌|提示牌|告示牌|无框画|易拉宝|展架|道旗|横幅|LED显示屏|显示屏|音响|长条桌|贵宾椅|彩虹门|高空作业车|登高车|升降车|吊篮|清洗|保洁|锦旗|海报|折页|宣传单|传单/i;
         const INNER_STRUCT = /底板|面板|龙骨|骨架|折边|收口|收边|包边|封边|灯池|横梁|立柱|连接件/;
         const canDetach = (s) => {
           if (estIsLeaseTailSeg(s)) return true; // 租期尾巴不进门段，返回时统一剔除
@@ -41793,10 +41793,19 @@ function estSplitMultiSegments(txt) {
           if (!isRepairSeg && !EXT_STRONG.test(s)) return false;
           const syn = (typeof estCfg === "function" && estCfg().synonyms) || undefined;
           const spN = Estimate.parseSpec ? (Estimate.parseSpec(s, { synonyms: syn }) || []).length : 0;
-          return spN > 0 || (typeof estVenueRentalHits === "function" && !!estVenueRentalHits(s));
+          return spN > 0 || (typeof estVenueRentalHits === "function" && !!estVenueRentalHits(s))
+            || (typeof estPrintMaterialHits === "function" && (estPrintMaterialHits(s) || []).length > 0);
         };
-        if (doorHasSize && rawParts.every((s, i) => i === di || canDetach(s))) {
-          return rawParts.filter((s, i) => i === di || !estIsLeaseTailSeg(s));
+        // 2026-12-29 P0：不再要求外部段「全部通过白名单」才剥离（一票否决会让一个未识别小项拖垮整句、
+        // 门头抢走它的 N个 变成 N 倍面积）。改为：剥出所有能确认的外部独立段，门段与剩余门内/未确认段合并留作门句，
+        // 门头内核 qm 已限定只在门段子句找套数，不会再抢外部段数量。
+        if (doorHasSize) {
+          const extParts = rawParts.filter((s, i) => i !== di && canDetach(s) && !estIsLeaseTailSeg(s));
+          if (extParts.length) {
+            const mergedDoor = rawParts.filter((s, i) => i === di || (!canDetach(s) && !estIsLeaseTailSeg(s))).join("，");
+            const outSegs = rawParts.map((s, i) => (i === di ? mergedDoor : s));
+            return outSegs.filter((s, i) => i === di || (canDetach(s) && !estIsLeaseTailSeg(s)));
+          }
         }
       }
     }
@@ -41844,6 +41853,70 @@ function estVenueRentalHits(seg) {
     calc: `单价库「${row.n}」 ¥${row.p}/${u} · 租赁简写「${t}」`,
     note: "单价库·" + cat + "；设备租赁不计人工工时", dim: "cat",
   };
+}
+/* 印刷宣传物料识别（2026-12-29 P2）：锦旗 / 海报 / 灯箱海报 / 折页 / 宣传单页。
+   出「材料行」（kind:'mat'，fee=q×p 进材料费、hours=0），不走定额人工、也不走 cid mode:'qty'
+   （后者在 resolveItem 里会按 fee/rateNormal 反推假工时、拉高工期建议）。
+   单价优先取 estCatalog() 里同 id 行（用户在单价库改价立即生效）；云端 catalog 未同步⑮组时回退内置 Estimate.CATALOG。
+   自包含以便测试单函数切片；内置兜底行与 estimate.js CATALOG ⑮ 一一对应。 */
+function estPrintMaterialHits(seg) {
+  const t = String(seg || "").trim();
+  if (!t) return [];
+  const DEFS = [
+    { id: "pm:jinqi", n: "锦旗", p: 45, u: "面", re: /锦旗/, block: null,
+      qre: /(\d+(?:\.\d+)?)\s*(?:面|幅|个|条|套)/ },
+    { id: "pm:lbposter", n: "灯箱海报", p: 20, u: "张", re: /灯箱\s*(?:片\s*)?海报|海报\s*灯箱片/, block: null,
+      qre: /(\d+(?:\.\d+)?)\s*(?:张|幅|份)/ },
+    { id: "pm:poster", n: "海报", p: 5, u: "张", re: /海报/,
+      block: /海报架|防风架|水牌架|KT板|kt板|雪弗板|展板|PVC|亚克力|写真|灯箱|喷绘/i,
+      qre: /(\d+(?:\.\d+)?)\s*(?:张|幅|份)/ },
+    { id: "pm:flyer", n: "折页", p: 0.6, u: "张", re: /折页/, block: null,
+      qre: /(\d+(?:\.\d+)?)\s*(?:张|幅|份)/ },
+    { id: "pm:leaflet", n: "宣传单", p: 0.3, u: "张", re: /宣传单页|宣传单|DM\s*单页|DM\s*单|dm\s*单页|dm\s*单|传单|彩页/, block: null,
+      qre: /(\d+(?:\.\d+)?)\s*(?:张|幅|份)/ },
+  ];
+  // 剥尺寸对（60×90cm / 1米×2米）、单边尺寸（60cm / 1.5米）与面积词，避免把规格数字当数量
+  const clean = t
+    .replace(/\d+(?:\.\d+)?\s*(?:cm|mm|米|m|厘米|毫米)?\s*[×x*＊]\s*\d+(?:\.\d+)?\s*(?:cm|mm|米|m|厘米|毫米)?/gi, " ")
+    .replace(/\d+(?:\.\d+)?\s*(?:cm|mm|厘米|毫米|米)(?![a-zA-Z0-9])/gi, " ")
+    .replace(/\d+(?:\.\d+)?\s*(?:㎡|m²|m2|平方米|平米|平方)/gi, " ");
+  const catalogs = [];
+  if (typeof estCatalog === "function") { try { catalogs.push(estCatalog()); } catch (_) {} }
+  if (typeof window !== "undefined" && window.Estimate && Estimate.CATALOG) catalogs.push(Estimate.CATALOG);
+  const lookup = (id) => {
+    for (let ci = 0; ci < catalogs.length; ci++) {
+      const cs = catalogs[ci] || [];
+      for (let gi = 0; gi < cs.length; gi++) {
+        const rows = cs[gi].rows || [];
+        for (let ri = 0; ri < rows.length; ri++) {
+          const r = rows[ri], rid = Array.isArray(r) ? r[0] : (r && r.id);
+          if (rid !== id) continue;
+          const p = Array.isArray(r) ? Number(r[2]) : Number(r.p);
+          if (p > 0) return { n: Array.isArray(r) ? r[1] : r.n, p, u: Array.isArray(r) ? r[3] : r.u };
+        }
+      }
+    }
+    return null;
+  };
+  const out = [];
+  DEFS.forEach((d) => {
+    if (!d.re.test(t)) return;
+    if (d.block && d.block.test(t)) return;
+    const row = lookup(d.id) || { n: d.n, p: d.p, u: "元/" + d.u };
+    const p = Number(row.p) > 0 ? Number(row.p) : d.p;
+    const u = String(row.u || d.u).replace(/^\s*元\s*\/\s*/, "").replace(/^元/, "").trim() || d.u;
+    const qm = clean.match(d.qre);
+    const explicit = !!(qm && Number(qm[1]) > 0);
+    const q = explicit ? Number(qm[1]) : 1;
+    const sizeM = t.match(/\d+(?:\.\d+)?\s*(?:cm|mm|米|m|厘米|毫米)?\s*[×x*＊]\s*\d+(?:\.\d+)?\s*(?:cm|mm|米|m|厘米|毫米)?/i);
+    out.push({
+      type: "mat", kind: "mat", isMat: true, id: d.id,
+      n: row.n || d.n, u, q, p,
+      calc: `宣传物料参考价 ¥${p}/${u} · ${explicit ? `原文 ${q}${u}` : "数量默认1，请核对"}${sizeM ? ` · 规格 ${sizeM[0]}` : ""}（不含安装人工）`,
+      note: "单价库⑮物料参考价；只含物料不含安装/张贴人工，可在行内改单价或删行",
+    });
+  });
+  return out;
 }
 function estRouteMultiSegments(txt) {
   const segs = estSplitMultiSegments(txt);
@@ -41936,6 +42009,10 @@ function estRouteMultiSegments(txt) {
       if (vr) { hits = [vr]; tag = "会场租赁"; }
     }
     if (!hits.length) {
+      const ph = typeof estPrintMaterialHits === "function" ? estPrintMaterialHits(seg) : [];
+      if (ph && ph.length) { hits = ph; tag = "宣传物料"; }
+    }
+    if (!hits.length) {
       const cr = comboHitsForSeg(seg);
       if (cr) {
         hits = cr.hits; tag = cr.c.n;
@@ -42014,7 +42091,8 @@ function estUnknownPlusSegs(txt) {
   if (segs.length < 2) return [];
   return segs.filter((s) => !/^\s*每个\s*\d/.test(s))
     .filter((s) => !(window.Estimate && Estimate.parseSpec && Estimate.parseSpec(s, {}).length)
-    && !(typeof estCatalogTextHits === "function" && estCatalogTextHits(s).length));
+    && !(typeof estCatalogTextHits === "function" && estCatalogTextHits(s).length)
+    && !(typeof estPrintMaterialHits === "function" && estPrintMaterialHits(s).length));
 }
 
 /* 智能拆解：调内核 parseSpec */
@@ -42173,7 +42251,14 @@ function estSmartParse(picked, skipCombo) {
           const core = String(x.n || "").replace(/整套$/, "").trim();
           return core.length >= 2 && txt.includes(core);
         })) {
-          const qa = txt.match(/\d+(?:\.\d+)?\s*(?:个|块|张|面|根|套|幅|条|件|处|片|只|支|台|组)/g) || [];
+          const qaAll = txt.match(/\d+(?:\.\d+)?\s*(?:个|块|张|面|根|套|幅|条|件|处|片|只|支|台|组)(?!\s*(?:平方|㎡|m2|平方米))/g) || [];
+          // 2026-12-29 P0：剔除「字」的数量（如 8个字 / 发光字8个 / 水晶字12个），字数不是整套方案的套数
+          const qa = qaAll.filter((qstr) => {
+            const qi = txt.indexOf(qstr);
+            const beforeS = txt.slice(0, qi).replace(/\s+$/, "");
+            const afterS = txt.slice(qi + qstr.length);
+            return !/字$/.test(beforeS) && !/^\s*字/.test(afterS);
+          });
           if (qa.length === 1) {
             const gq = parseFloat(qa[0]);
             if (gq > 0) parsed.forEach((h) => {
@@ -42194,7 +42279,7 @@ function estSmartParse(picked, skipCombo) {
       else if (/脚手架|架子工/.test(txt)) spKey = "scaffold";
       // 2026-12-29 P0：「混凝土基础 0.6×0.6×0.6米 2个」这种明写三维尺寸+个数的按个基础，
       // 不套土建基础专项默认 3.5×3.5×2.2（会把 2 个 0.216m³ 的小基础算成 35m³ 挖方），交回 parseSpec 按 i_pitcon 个计。
-      else if (/土建基础|混凝土基础|基坑|地笼/.test(txt)
+      else if (/土建基础|混凝土基础|基坑(?:开挖|土方|基础|施工)|基坑\s*\d+(?:\.\d+)?\s*(?:m³|立方|立方米)|基础坑|地笼/.test(txt)
         && !(Estimate.parsePitVolume && Estimate.parsePitVolume(txt) && /\d+(?:\.\d+)?\s*个/.test(txt))) spKey = "civil";
       if (spKey) {
         const r = estSpecialHits(spKey, spKey === "scaffold" ? estScaffoldParams(txt) : null);
@@ -42211,6 +42296,23 @@ function estSmartParse(picked, skipCombo) {
   if (!parsed.length && typeof estVenueRentalHits === "function") {
     const vr = estVenueRentalHits(txt);
     if (vr) { parsed = [vr]; parsePath = "catalog"; autoInfo = "（会场设备租赁：单价库第14组匹配，按租赁价计价）"; }
+  }
+  // 2026-12-29 P2：锦旗/海报/灯箱海报/折页/宣传单在 parseSpec 前按单价库⑮物料行拦截
+  // （防「灯箱海报 10张」被 parseSpec 当 i_lb 灯箱安装 10个）；同段其余非冲突真实施工项照常保留。
+  if (!parsed.length && typeof estPrintMaterialHits === "function") {
+    const ph = estPrintMaterialHits(txt);
+    if (ph && ph.length) {
+      const sp = estParseWithCustom(txt).filter((h) => {
+        if (!h || h.isMat || h.kind === "mat") return false;
+        // 海报画面≠灯箱箱体，也≠按㎡计灯箱片更换（灯箱海报词组已由 pm:lbposter 按张计）
+        if (/灯箱\s*(?:片\s*)?海报/.test(txt) && (h.id === "i_lb" || h.id === "i_lbfilm")) return false;
+        if (h.id === "i_transport") return false; // 运输里程由下方里程提示处理，不把「10面」当10趟
+        return true;
+      });
+      parsed = ph.concat(sp);
+      parsePath = "catalog";
+      autoInfo = "（宣传物料：按单价库⑮参考价计材料费，不含安装人工；如需悬挂/张贴人工可手动加项）";
+    }
   }
   if (!parsed.length) { parsed = estParseWithCustom(txt); parsePath = "spec"; }
   if (!parsed || !parsed.length) {
@@ -45558,6 +45660,7 @@ function estCatalogRowKind(row, cat) {
   if (id.indexOf("calc:") === 0) return { k: "calc", label: "测算参数", tip: "直接参与测算：运输/设备台班/辅材费率/拆除等，改价即改测算结果" };
   if (id.indexOf("dm:") === 0) return { k: "recipe", label: "门头配方", tip: "门头配方材料费按精确同名取值，改价即改配方材料费" };
   if (id.indexOf("wm:") === 0) return { k: "auto", label: "墙面自动补", tip: "识别到墙面基层施工项时按面积自动补材料，改价即改补料金额" };
+  if (id.indexOf("pm:") === 0) return { k: "auto", label: "宣传物料", tip: "智能拆解识别到锦旗/海报/灯箱海报/折页/宣传单时按参考价自动计入材料费（不计人工工时）" };
   if (id.indexOf("im:") === 0) return { k: "auto", label: "装修自动补", tip: "识别到雨棚/室内装修施工项时按面积或长度自动补材料，改价即改补料金额" };
   if (/人工/.test(c)) return { k: "ref", label: "人工参考", tip: "人工日薪/单价参考；实际人工费按施工项「工时 × 工种单价」算" };
   if (/设备|机械|高空/.test(c)) return { k: "ref", label: "设备机械", tip: "台班/租赁参考价；吊篮/吊车按高度自动算，挖机等按机械工序自动关联" };
@@ -46098,10 +46201,23 @@ function estComboMatches(txt, combos) {
     if (seenExact.has(c)) return;
     seenExact.add(c); exact.push({ c, via, core });
   };
+  // 2026-12-29 P0：未写「整套/套餐」且非维修动作点名时，若句中带离散物料数量（N个/块/张/面…），
+  // core 命中（如「文化墙」「PVC雕刻字」「停车场导视牌」「交通标识」「警示牌」）只是物料词而非整套点名，
+  // 不进 exact 直接套模板乘数量（「门头翻新 6×2米」「楼体亮化改造 20米」无离散数量词仍按点名走）。
+  const hasWholeWord = /整套|套餐/.test(text);
+  const repairAct0 = /维修|修理|检修|更换|换新|换模组|不亮|故障|漏水|坏了|修一下|上门修/;
+  const discQtys = text.match(/\d+(?:\.\d+)?\s*(?:个|块|张|面|根|幅|条|件|只|支|台)(?!\s*(?:平方|㎡|m2|平方米))/g) || [];
+  // 只对实测会把物料个数误当套数的「泛物料名模板」做拦截；宣传栏/灯箱画面更换/吸塑灯箱/楼顶大字
+  // 等本身是完整工艺配套的模板保留原点名整套行为，不损害正常路径（v429）。
+  const HIJACK_CORES = ["文化墙", "党建文化墙", "企业文化墙", "PVC雕刻字", "雕刻字", "雕刻字安装", "泡沫字", "停车场导视牌", "交通标识", "工地大门"];
   list.forEach((c) => {
     const core = String(c && c.n || "").replace(/整套$/, "").trim();
     // ① 点名：输入包含方案核心名（≥2字）
-    if (core.length >= 2 && text.includes(core)) { addExact(c, "name", core); return; }
+    if (core.length >= 2 && text.includes(core)) {
+      const repairPlanNamed = /维修|维护/.test(String(c.n || "")) && repairAct0.test(text);
+      const isHijackCore = HIJACK_CORES.indexOf(core) >= 0 || /文化墙$/.test(core);
+      if (hasWholeWord || repairPlanNamed || discQtys.length === 0 || !isHijackCore) { addExact(c, "name", core); return; }
+    }
     // ② 子串：输入是方案名子串（≥4字防误触，如「拆除」两字不触发整套）
     if (core && text.length >= 4 && core.includes(text)) addExact(c, "sub", core);
   });

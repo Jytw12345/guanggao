@@ -214,6 +214,14 @@ const CATALOG = [
     ["vr:chairvip","贵宾椅子（带白色椅子套）",8,"元/套","会场租赁单价，含白色椅子套"],
     ["vr:table18","长条桌1.8×0.45（带桌套）",30,"元/套","会场租赁单价，含桌套"],
   ]},
+  // 2026-12-29 P2：印刷成品/宣传物料参考价（材料行计价、不计人工工时；由 app.js estPrintMaterialHits 按 id 精确匹配）
+  {cat:"⑮ 印刷品/宣传物料", desc:"元/面、元/张物料参考价，计入材料费、不含安装人工；改价即改自动匹配单价", rows:[
+    ["pm:jinqi","锦旗",45,"元/面","参考价：60×90cm内普通锦旗（发泡字/印花）；大尺寸/植绒另核；材料价不含悬挂安装"],
+    ["pm:poster","海报",5,"元/张","参考价：普通印刷/背胶海报画面；KT板海报走展板项，灯箱海报走灯箱海报行；不含张贴人工"],
+    ["pm:lbposter","灯箱海报",20,"元/张","参考价：灯箱片海报画面；只含画面，不含灯箱箱体与安装人工"],
+    ["pm:flyer","折页",0.6,"元/张","参考价：三折页/对折页铜版纸含折页加工；印量大小价格浮动，按实际改单价"],
+    ["pm:leaflet","宣传单",0.3,"元/张","参考价：A4宣传单页/传单；材料价不含派发人工"],
+  ]},
 ];
 const STORE_KEY='adQuotePrices_v1';
 
@@ -665,7 +673,7 @@ const SMART_DICT = [
   {k:['泡沫字','苯板字','泡沫雕刻字','泡沫大字','泡沫立体字'], id:'i_foamword'},
   {k:['雕刻字','雕花字'], id:'i_carve'},
   {k:['反光字','反光标识字','反光膜字','晶彩格字'], id:'i_reflect'},
-  {k:['钛金字','钛金不锈钢字','不锈钢字'], id:'i_titan'},
+  {k:['钛金字','钛金不锈钢字'], id:'i_titan'},
   {k:['不锈钢字','不锈钢包边字'], id:'i_ssword'},
   // 2026-12-18 第 6 批（用户点名：广告牌安装）：高炮/落地/墙面/围挡广告牌要先于泛词「广告牌」命中
   {k:['高炮广告牌','高炮牌','高炮','单立柱广告牌','单立柱','T型牌','T型广告牌'], id:'i_highpole'},
@@ -741,7 +749,7 @@ const SMART_DICT = [
   {k:['空调','风扇','冷风机'], id:'i_aircon'},
   {k:['展厅','展位','展台','展馆'], id:'i_booth'},
   // 2026-12-18 第 8 批（用户点名：文化墙）：造型文化墙/党建墙/企业形象墙按㎡（立体字另按字）
-  {k:['文化墙','文化墙造型','党建文化墙','党建墙','企业形象墙','校园文化墙','形象墙造型','荣誉墙','荣誉展示墙','奖牌墙'], id:'i_culturewall'},
+  {k:['文化墙','文化墙造型','党建文化墙','党建墙','企业形象墙','校园文化墙','形象墙造型','荣誉墙','荣誉展示墙','奖牌墙','PVC板造型'], id:'i_culturewall'},
   {k:['形象墙','企业墙','企业文化','企业标语','标语墙','LOGO墙'], id:'i_bgt'},
   {k:['地毯'], id:'i_carpet'},
   {k:['旗杆','旗帜杆'], id:'i_flag'},
@@ -787,7 +795,7 @@ const SMART_DICT = [
   // 2026-12-18 第 5 批：亮化细分成 楼体亮化 / 投光灯 / 洗墙灯 / 轮廓灯 / 景观亮化 / 亮化调试
   // （原来「投光灯/洗墙灯/轮廓灯」都被归到按㎡的楼体亮化，4 台投光灯会算成 4㎡）
   {k:['景观亮化','树木亮化','景观照明','景观灯','树灯','草坪灯'], id:'i_landscape'},
-  {k:['投光灯','泛光灯','大功率射灯'], id:'i_flood'},
+  {k:['投光灯','泛光灯','大功率射灯','射灯'], id:'i_flood'},
   {k:['洗墙灯','线性洗墙灯','洗墙'], id:'i_wallwash'},
   {k:['轮廓灯','点光源','线条灯'], id:'i_outline'},
   {k:['亮化调试','灯光秀调试','亮化编程调试'], id:'i_lightingtest'},
@@ -813,12 +821,12 @@ const SMART_DICT = [
   {k:['维修','维护'], id:'i_repair'},
   {k:['脚手架'], id:'i_scaffold'},
   // 2026-12-18 补全：安全通道/防护棚、临时用电接驳
-  {k:['安全通道','防护棚','安全棚','防护通道'], id:'i_safepassage'},
+  {k:['安全通道','防护棚','安全棚','防护通道','钢筋加工棚','钢筋加工防护棚','木工防护棚','木工棚','加工防护棚'], id:'i_safepassage'},
   {k:['临时用电','临电接驳','临电'], id:'i_tempower'},
   // 2026-12-18 第 8 批：楼栋/单元牌先于「门牌/楼层牌」命中
   {k:['楼栋牌','楼栋号','楼栋标识','单元牌','楼号牌','栋号牌'], id:'i_bldgsign'},
   {k:['门牌','楼层牌','科室牌','制度牌','规章制度牌'], id:'i_doorplate'},
-  {k:['吊牌','吊挂牌','扎带固定','吊挂安装'], id:'i_hangsign'},
+  {k:['吊牌','吊挂牌','挂牌','扎带固定','吊挂安装'], id:'i_hangsign'},
   {k:['桌牌','台卡','桌卡','席位卡','胸牌','胸卡','工作牌','参会牌'], id:'i_deskcard'},
   {k:['海报架','防风架','水牌架'], id:'i_posterrack'},
   {k:['精神堡垒','立牌'], id:'i_monument'},
@@ -828,7 +836,7 @@ const SMART_DICT = [
   {k:['石材干挂','干挂石材','瓷砖干挂','干挂瓷砖','石材幕墙','石材安装'], id:'i_stone'},
   {k:['真石漆','外墙涂料','外墙漆','质感涂料','涂料喷涂'], id:'i_coat'},
   // 2026-12-28：立杆交通指示牌口语里的「方形/圆形铝板」按铝板标识牌安装兜底（专项路径优先）
-  {k:['铝板标识牌','铝板标牌','铝板牌','方形铝板','圆形铝板','圆牌铝板'], id:'i_alusign'},
+  {k:['铝板标识牌','铝板标牌','铝板牌','方形铝板','圆形铝板','圆牌铝板','安全警示牌','警示牌','提示牌','告示牌','安全标志牌','安全标示牌','施工警示牌','五牌一图','责任牌','疏散图','闲人免进','戴安全帽'], id:'i_alusign'},
   // 2026-12-25：镂空/雕花/冲孔铝板在非门头语境（如墙面/背景「镂空铝板 10㎡」）按铝板面板安装拆；
   // 门头语境由 tryDoorRecipe 的 perf 配方承接，extra 里排除 i_alusign 防双算。
   {k:['镂空铝板','雕花铝板','冲孔铝板','穿孔铝板'], id:'i_alusign'},
@@ -873,7 +881,7 @@ const SMART_DICT = [
   {k:['铝塑板安装'], id:'i_fascia'},
   {k:['门式脚手架','移动脚手架','门架'], id:'i_mobilescaffold'},
   // 2026-12-28：「铁艺围栏 18米 高1.8米」与护栏同口径按长×高面积（parseFenceWH 已认「围栏」）
-  {k:['安全网','防护网','密目网','护栏','铁艺围栏','围栏','铁艺护栏','护栏网'], id:'i_safetynet'},
+  {k:['安全网','防护网','密目网','护栏','铁艺围栏','围栏','铁艺护栏','护栏网','防尘网','临边防护栏','临边防护栏杆','临边防护'], id:'i_safetynet'},
   {k:['生命线','安全绳','防坠器'], id:'i_lifeline'},
   {k:['结构验算','安全鉴定','结构鉴定','结构检测'], id:'i_structcheck'},
   {k:['荷载检测','承重检测','拉拔检测','荷载试验'], id:'i_loadtest'},
@@ -1008,15 +1016,15 @@ const SCENE_COMBOS = [
    q:{i_truss:30,i_banner:20,i_carpet:20,i_clean:1,i_trussrm:30},
    m:{i_banner:'area',i_carpet:'area'}},
   // 2026-12-18 第 6 批（用户点名：广告牌、雕刻字安装）：雕刻字/刻字/泡沫字 + 高炮/落地/墙面/围挡广告牌
-  {n:'雕刻字安装整套', ids:['i_carve','i_wordarea','i_clean','i_repair'],
-   q:{i_carve:10,i_wordarea:2,i_clean:1,i_repair:1}},
-  {n:'PVC雕刻字整套', ids:['i_pvcword','i_wordarea','i_clean','i_repair'],
-   q:{i_pvcword:10,i_wordarea:2,i_clean:1,i_repair:1}},
-  {n:'即时贴刻字整套', ids:['i_carvefilm','i_clean','i_repair'],
-   q:{i_carvefilm:5,i_clean:1,i_repair:1},
+  {n:'雕刻字安装整套', ids:['i_carve','i_wordarea','i_clean'],
+   q:{i_carve:10,i_wordarea:2,i_clean:1}},
+  {n:'PVC雕刻字整套', ids:['i_pvcword','i_wordarea','i_clean'],
+   q:{i_pvcword:10,i_wordarea:2,i_clean:1}},
+  {n:'即时贴刻字整套', ids:['i_carvefilm','i_clean'],
+   q:{i_carvefilm:5,i_clean:1},
    m:{i_carvefilm:'area'}},
-  {n:'泡沫字整套', ids:['i_foamword','i_clean','i_repair'],
-   q:{i_foamword:10,i_clean:1,i_repair:1},
+  {n:'泡沫字整套', ids:['i_foamword','i_clean'],
+   q:{i_foamword:10,i_clean:1},
    m:{i_foamword:'area'}},
   {n:'高炮广告牌整套', ids:['i_highpole','i_steel','i_printchange','i_paint','i_aerial','i_safety','i_transport'],
    q:{i_highpole:1,i_steel:120,i_printchange:120,i_paint:120,i_aerial:1,i_safety:1,i_transport:1},
@@ -1600,7 +1608,7 @@ const EXTRA_MIN_DEPTH = 0.1;
     if (m) return mk(m[1], m[2], m[3], m[4], m[1], m[3]);
     m = s.match(new RegExp('(?:长度|长)\\s*' + N + '\\s*' + U + '\\s*(?:宽度|宽)\\s*' + N + '\\s*' + U, 'i'));
     if (m) return mk(m[1], m[2], m[3], m[4], m[1], m[3]);
-    m = s.match(new RegExp(N + '\\s*' + U + '\\s*(?:长|宽)\\s*' + N + '\\s*' + U + '\\s*(?:高|长|宽)', 'i'));
+    m = s.match(new RegExp(N + '\\s*' + U + '\\s*(?:长|宽)\\s*(?:[×x*＊]\\s*)?' + N + '\\s*' + U + '\\s*(?:高|长|宽)', 'i'));
     if (m) return mk(m[1], m[2], m[3], m[4], m[1], m[3]);
     return null;
   }
@@ -1788,7 +1796,14 @@ const EXTRA_MIN_DEPTH = 0.1;
     {
       // 段内数量隔离：多段输入时，唯一数量词只能归本段，不能套给其它段
       const qa = t.match(/(\d+(?:\.\d+)?)\s*(?:个|块|张|面|根|套|幅|条|件|处|片|只|支|台|组|座|扇|把|对|间|辆|樘)/g) || [];
-      if (raw.length === 1 && qa.length === 1) { const n = parseFloat(qa[0]); if (n > 0) globalQty = n; }
+      if (raw.length === 1 && qa.length === 1) {
+        // 2026-12-29 P1：唯一数量词属于「字」时（如「企业形象墙 4.5×2.6米 水晶字12个」被空格拆成两段），
+        // 12个 只归水晶字本段（本段 qm 自会取到），不通过 globalQty 传给另一段墙面面积项放大成 12×11.7。
+        const qi = t.indexOf(qa[0]);
+        const isWordQty = qi >= 0 && (/字$/.test(t.slice(0, qi).replace(/\s+$/, "")) || /^\s*字/.test(t.slice(qi + qa[0].length)));
+        const n = parseFloat(qa[0]);
+        if (n > 0 && !isWordQty) globalQty = n;
+      }
     }
     const segs = [];
     raw.forEach((part, pi) => {
@@ -1945,8 +1960,15 @@ const EXTRA_MIN_DEPTH = 0.1;
         {
           const has = (id) => matches.some((m) => m.r.id === id);
           matches = matches.filter((h) => {
+            // ⓪a 护栏/临边防护语境里的「基坑」是安装位置，不是栽立柱挖孔，不带出人工挖坑行
+            if (h.r.id === 'i_pitbase' && /护栏|围栏|临边防护|防护棚|安全通道/.test(seg) && !/挖坑|挖孔|基坑土方|基坑开挖/.test(seg)) return false;
+            // ⓪ 安全出口/疏散指示牌：整词是一个消防疏散牌，不再同时命中泛词「指示牌/导视牌」把数量抢走
+            if (h.r.id === 'i_guide' && h.idx > 0 && /(?:安全出口|疏散)\s*$/.test(seg.slice(0, h.idx)) && /^(?:指示牌|导视牌)/.test(seg.slice(h.idx))) return false;
             // ① 玻璃防撞条语境里的「车贴磨砂质感」是玻璃贴工艺，不是车身贴（按台×36 会炸）
             if (h.r.id === 'i_carsticker' && (/玻璃|防撞条|窗贴/.test(seg) || has('i_windowfilm') || has('i_static'))) return false;
+            // ①b 2026-12-29 P2：「灯箱海报 10张 / 灯箱片海报 20张」是海报画面物料（app 层 estPrintMaterialHits 按张计），
+            // 不是「灯箱」箱体安装或灯箱片按㎡更换；只挡灯箱海报词组，不动「灯箱 10个」「灯箱片更换 8㎡」等正常灯箱项。
+            if ((h.r.id === 'i_lb' || h.r.id === 'i_lbfilm') && /灯箱\s*(?:片\s*)?海报/.test(seg)) return false;
             // ② 护墙板单价已含基层，同句「木工板基层/欧松板基层」不再按石膏板隔墙重复算一遍
             // （按整句 t 判断：Excel 清单里「基层」和「护墙板」常被空格拆成两段）
             if (h.r.id === 'i_drywall' && /基层/.test(h.hit) && (has('i_wallpanel') || /护墙板|木饰面/.test(t))) return false;
@@ -1976,8 +1998,14 @@ const EXTRA_MIN_DEPTH = 0.1;
         // 整体项与其组成部分同现时只算整体（2026-11-22）：「门头钢架」在钢架和门头整体安装
         // 之间二选一显然选门头，否则同一面墙收两遍；「软膜灯箱」「桁架舞台」同理。
         // 只有明确并列的两件不同物品（搭桁架 绷喷绘布）才都保留。
+        // 2026-12-29 P1：HOLISTIC 整体项保留首个主整体项（软膜灯箱不重复出普通灯箱、吸塑灯箱不重复出普通灯箱），
+        // 但不再吞掉同段「独立物品构件」（字类/灯带灯具电路/独立标牌/喷绘画面料）；工序与面层重叠项（拆旧/脚手架/测量/
+        // 腻子乳胶漆/钢架底板等）仍按原口径吸收，交给门头 A+ 补拆段按正确数量补，避免继承门头面积放大。
+        const HOLISTIC_KEEP_RE = /^(?:i_led|i_ledz|i_acrword|i_ssword|i_suction|i_resin|i_mini|i_hole|i_halo|i_titan|i_edge|i_carve|i_reflect|i_pvcword|i_foamword|i_carvefilm|i_strip|i_lightbar|i_lamp|i_flood|i_wallwash|i_outline|i_neon|i_projlight|i_grouplight|i_wire|i_power|i_doorplate|i_hangsign|i_deskcard|i_floorsign|i_indexsign|i_bldgsign|i_parksign|i_trafficsign|i_reflective|i_firesign|i_alusign|i_guide|i_banner|i_lightcloth|i_kt|i_uvboard|i_wallsticker|i_printchange)$/;
         const hol = matches.filter((m) => HOLISTIC[m.r.id]);
-        if (hol.length && matches.length > 1) matches = [hol[0]];
+        if (hol.length && matches.length > 1) {
+          matches = matches.filter((m) => m === hol[0] || (!HOLISTIC[m.r.id] && HOLISTIC_KEEP_RE.test(m.r.id)));
+        }
         // 2026-12-18：「吊顶拆除后新装吊顶」这类拆旧+新装同句，把通用 i_remove 换成对应的专门拆除项
         if (matches.some((m) => m.r && m.r.id === 'i_remove')) {
           for (let ri = 0; ri < RM_SPECIFIC.length; ri++) {
@@ -2042,6 +2070,9 @@ const EXTRA_MIN_DEPTH = 0.1;
             + '\\s*(?:米|m|厘米|cm)\\s*[×x*＊]\\s*\\d+(?:\\.\\d+)?\\s*(?:米|m|厘米|cm)', 'i').test(seg));
         const meterFallback = it.u === '米' || (it.id === 'i_truss' && !trussOwnDims);
         let areaUnit = AREA_UNITS.indexOf(it.u) >= 0;
+        // 2026-12-29 P1：段内「12个」属于字类（如 水晶字12个/发光字4个）时，不把字数乘到按㎡计价的面积项上
+        // （否则企业形象墙 4.5×2.6米 水晶字12个 会把文化墙面积乘成 12×11.7=140.4㎡）。
+        if (qm && charQty && useQty > 0 && areaUnit && !/^(i_led|i_ledz|i_carvefilm|i_suction|i_hole)$/.test(it.id)) useQty = null;
         // 2026-12-23 清单式独立米数（「吧台桌 7.3米 靠玻璃桌eo颗粒板」）：整句只有一个独立米数、
         // 且无面积/尺寸串时，按㎡项也按该米数计工程量，避免退化成 1㎡；「6×3米」有尺寸串不触发。
         const meterTokens = seg.match(/(?:^|[^\d×x*＊.])\s*\d+(?:\.\d+)?\s*(?:米|m)(?![a-z0-9])/gi) || [];
@@ -2079,8 +2110,20 @@ const EXTRA_MIN_DEPTH = 0.1;
         } else if (byMeter) {
           q = useQty; calc = useQty + (it.u === '㎡' ? '㎡（原文按米，按㎡核对工程量）' : '米');
         } else if (areaUnit && sz && sz.area) {
+          const chAfterM = qm ? seg.slice(qm.index + qm[0].length).match(/(\d+(?:\.\d+)?)\s*(mm|毫米|cm|厘米|公分|米|m)/i) : null;
+          if (it.id === 'i_led' && useQty && useQty > 0 && chAfterM
+            && !new RegExp('\\d+\\s*个\\s*\\d+(?:\\.\\d+)?\\s*(?:米|m|cm|厘米|公分)?\\s*[×x*＊]', 'i').test(seg)) {
+            // 2026-12-29 P1：「背景墙 3×2米 发光字 4个 40cm」里的 sz 是背景墙尺寸，不能当单字面积乘 4 成 24㎡；
+            // 字高只取「N个」之后的尺寸（40cm→0.4米），不抢前面的墙高 2米；4字 × 0.4㎡ = 1.6㎡。
+            const uCh = chAfterM[2], vCh = parseFloat(chAfterM[1]);
+            const chH = /mm|毫米/i.test(uCh) ? vCh / 1000 : (/cm|厘米|公分/i.test(uCh) ? vCh / 100 : vCh);
+            const ca = charAreaSqm(chH, null);
+            q = Math.round(useQty * ca.area * 100) / 100;
+            calc = useQty + '字 × 字高' + chH + '米(' + ca.area + '㎡/字) = ' + q + '㎡（字高面积口径）';
+          } else {
           q = useQty && useQty > 0 ? +(useQty * sz.area).toFixed(3) : +sz.area.toFixed(3);
           calc = (useQty && useQty > 0 ? useQty + '个 × ' : '') + sz.desc + '(' + sz.area.toFixed(3) + '㎡)' + (useQty && useQty > 0 ? ' = ' + q + '㎡' : '');
+          }
         } else if (areaUnit && !useQty && !sz && areaQty) {
           q = areaQty; calc = areaStr + '（原文面积）';
         } else if (areaUnit && !useQty && !sz && lastAreaQty) {
@@ -2251,7 +2294,11 @@ const EXTRA_MIN_DEPTH = 0.1;
 
   // ============ 门头识别与配方展开 ============
   function matchDoorRecipe(t) {
-    const s = t.toLowerCase();
+    // 2026-12-29 P1：「不锈钢字/钛金字」里的材质是「字」的材质，不是底板材质，剥掉后再匹配底板配方，
+    // 避免「不锈钢字门头」被抢进只含窄条包边料（perimDepth）的 ss 配方。
+    const s = String(t || '').toLowerCase()
+      .replace(/不锈钢\s*字/g, ' ')
+      .replace(/钛金\s*字/g, ' ');
     // 顺序即优先级：专词/长词在前，泛词在后。
     // - 不锈钢必须先于镀锌/彩钢（「不锈钢板」含「钢板」）；
     // - alupanel 先于 perf（「镂空铝单板」基材是铝单板220/㎡，不按冲孔板150/㎡）；
@@ -3014,8 +3061,39 @@ const EXTRA_MIN_DEPTH = 0.1;
       w = rep.w; h = rep.h;
     } else if (!w || !h) { const base = expArea ? expArea.area : (sz ? sz.area : 0); w = Math.sqrt(base); h = w; }
     // 「发光字高60厘米5个」「5个不锈钢发光字60厘米的」：字数≠门头套数——字高/字数分开检测，先摘字数段防整体×N
+    // 2026-12-29 P1：先摘出「明确带个数的非发光字」（PVC字/水晶字/亚克力字/不锈钢字/钛金字/雕刻字），
+    // 它们按对应字定额出 N字（见下方 ngItems 落行），不灌给发光字 charQty 算 i_led 面积，也不把 N个 留给门头套数 qm。
+    // tGlow 是去掉非发光字组后的文本，供下面发光字字高/字数/字宽与门套数提取使用（其余逻辑仍用原文 t）。
+    const ngItems = [];
+    const tGlow = (() => {
+      let s = String(t || '');
+      const NG_DEF = [
+        { id: 'i_pvcword', pat: 'PVC\\s*(?:雕刻字|字)|雪弗板字', label: 'PVC字' },
+        { id: 'i_acrword', pat: '水晶字|亚克力字', label: '水晶/亚克力字' },
+        { id: 'i_ssword', pat: '不锈钢(?:包边)?字', label: '不锈钢字' },
+        { id: 'i_titan', pat: '钛金字|金属字', label: '钛金/金属字' },
+        { id: 'i_carve', pat: '雕刻字|雕花字', label: '雕刻字' }
+      ];
+      const SZ = '(?:\\s*(?:高|宽)?\\s*\\d+(?:\\.\\d+)?\\s*(?:mm|毫米|cm|厘米|公分|米|m)\\s*(?:的)?)';
+      NG_DEF.forEach((g) => {
+        const re1 = new RegExp('(?:' + g.pat + ')' + SZ + '*\\s*(\\d+(?:\\.\\d+)?)\\s*(?:个|字)' + SZ + '*', 'i');
+        const re2 = new RegExp('\\d+(?:\\.\\d+)?\\s*个\\s*' + SZ + '*(?:' + g.pat + ')', 'i');
+        const m1 = s.match(re1);
+        let m = m1, qtyNum = m1 ? parseFloat(m1[1]) : 0;
+        if (!m) {
+          m = s.match(re2);
+          if (m) qtyNum = parseFloat(m[0].match(/\d+(?:\.\d+)?/)[0]);
+        }
+        if (!m || !(qtyNum > 0)) return;
+        const idx = m.index != null ? m.index : s.indexOf(m[0]);
+        if (idx > 0 && /[×x*＊]\s*$/.test(s.slice(Math.max(0, idx - 4), idx))) return;
+        ngItems.push({ id: g.id, label: g.label, q: qtyNum });
+        s = s.slice(0, idx) + ' ' + s.slice(idx + m[0].length);
+      });
+      return s;
+    })();
     let charQty = null, charH = null, charW = null, charPat = null;
-    const hm = t.match(/(?:发光字|字)\s*[,，]?\s*高?\s*(\d+(?:\.\d+)?)\s*(mm|毫米|cm|厘米|公分|米|m)\s*(?:的)?/i); // 字高：带单位（高字可省）
+    const hm = tGlow.match(/(?:发光字|字)\s*[,，]?\s*高?\s*(\d+(?:\.\d+)?)\s*(mm|毫米|cm|厘米|公分|米|m)\s*(?:的)?/i); // 字高：带单位（高字可省）
     if (hm) {
       charH = parseFloat(hm[1]);
       const cu = hm[2] || '';
@@ -3026,9 +3104,9 @@ const EXTRA_MIN_DEPTH = 0.1;
     if (charH == null) {
       // 「4个55厘米高的发光字」：字高写在「字」前面（数量/尺寸在前），与上一条互补。
       // 只认紧挨着「发光字/字」的尺寸，避免把「4米的门头」误当字高。
-      const hm2 = t.match(/(\d+(?:\.\d+)?)\s*(mm|毫米|cm|厘米|公分|米|m)\s*(?:高)?\s*(?:的)?\s*(?:发光字|字)/i);
+      const hm2 = tGlow.match(/(\d+(?:\.\d+)?)\s*(mm|毫米|cm|厘米|公分|米|m)\s*(?:高)?\s*(?:的)?\s*(?:发光字|字)/i);
       // 「6×2米 发光字…」里的 2米 是门头高度不是字高：紧跟在 ×/x 后面的尺寸要跳过
-      const beforeHm2 = hm2 ? t.slice(0, hm2.index) : '';
+      const beforeHm2 = hm2 ? tGlow.slice(0, hm2.index) : '';
       if (hm2 && !/[×x*＊]\s*$/.test(beforeHm2)) {
         charH = parseFloat(hm2[1]);
         const cu2 = hm2[2] || '';
@@ -3037,18 +3115,18 @@ const EXTRA_MIN_DEPTH = 0.1;
         else if (!/米|m/i.test(cu2) && charH > 3) charH /= 100;
       }
     }
-    let cm = t.match(/(\d+(?:\.\d+)?)\s*个\s*([^，,。；;]{0,12}?)(?:发光字|字)/i); // 「4个(55厘米高的)发光字」：中间允许数量/尺寸词
+    let cm = tGlow.match(/(\d+(?:\.\d+)?)\s*个\s*([^，,。；;]{0,12}?)(?:发光字|字)/i); // 「4个(55厘米高的)发光字」：中间允许数量/尺寸词
     if (cm && /门头|店招|门脸|招牌|射灯|灯条|灯箱|电源|制作|安装|焊接|加工|施工|拆除|维修/.test(cm[2])) cm = null;
     if (!cm) { // 「发光字5个/发光字高60厘米5个/发光字60厘米的，5个/发光字5个60厘米」式：字高段可选，个后须是句尾/标点/动词防误伤「发光字，5个射灯」
       // 2026-11-22：个后允许再跟一段字高（「发光字5个60厘米」很常见），否则「5个」会被当成 5 套门头（面积翻 5 倍）
       // 「个」前后允许任意段带单位的尺寸（字高/字宽，如「发光字高1.2米宽0.8米5个」「发光字5个高1.2米宽0.8米」）。
       // 用 (?:数字+单位 的?)* 吞掉这些尺寸段，只把「数字+个」当字数，避免尺寸夹在中间就匹配失败。
-      const m5 = t.match(/(?:发光字|字)\s*[,，]?\s*(?:(?:高|宽)?\s*(?:\d+(?:\.\d+)?)\s*(?:mm|毫米|cm|厘米|公分|米|m)\s*(?:的)?\s*[,，]?\s*)*(\d+(?:\.\d+)?)\s*个\s*(?:(?:高|宽)?\s*(?:\d+(?:\.\d+)?)\s*(?:mm|毫米|cm|厘米|公分|米|m)\s*(?:的)?\s*[,，]?\s*)*/i);
+      const m5 = tGlow.match(/(?:发光字|字)\s*[,，]?\s*(?:(?:高|宽)?\s*(?:\d+(?:\.\d+)?)\s*(?:mm|毫米|cm|厘米|公分|米|m)\s*(?:的)?\s*[,，]?\s*)*(\d+(?:\.\d+)?)\s*个\s*(?:(?:高|宽)?\s*(?:\d+(?:\.\d+)?)\s*(?:mm|毫米|cm|厘米|公分|米|m)\s*(?:的)?\s*[,，]?\s*)*/i);
       // 2026-12-28 P0：「发光字4个 60厘米 + 拆旧门头」「发光字3个 75cm，灯箱25cm×442cm」里
       // N个 后紧跟字高尺寸，已明确是字数而非门头套数或后续物料数量；不认 +/灯箱 会让 m5 失配，
       // 随后 qm 把「4个」当门头套数，6×2米翻成 48㎡。仅「个」后无尺寸段时才靠白名单挡「5个射灯」。
       const hasCharSize = m5 && /个\s*(?:(?:高|宽)?\s*\d+(?:\.\d+)?\s*(?:mm|毫米|cm|厘米|公分|米|m))/i.test(m5[0]);
-      const tailOk = m5 && (hasCharSize || /^(制作|安装|加工|焊接|施工|亮化|底下|上面|正面|侧面|旁边|另外|再加|还有|顺便|以及|并|底|顶|$|[+＋，,、；;。\s])/i.test(t.slice(m5.index + m5[0].length)));
+      const tailOk = m5 && (hasCharSize || /^(制作|安装|加工|焊接|施工|亮化|底下|上面|正面|侧面|旁边|另外|再加|还有|顺便|以及|并|底|顶|$|[+＋，,、；;。\s])/i.test(tGlow.slice(m5.index + m5[0].length)));
       if (tailOk) cm = m5;
     }
     if (cm) {
@@ -3066,8 +3144,8 @@ const EXTRA_MIN_DEPTH = 0.1;
     }
     // 2026-12-29 P1：字数口语「发光字 4字 60厘米」「4字 60厘米 发光字」——「N字」= N 个字，不是 N 个门头。
     // 仅在有发光字/LED字/灯字语境时生效；「4字 60厘米」连同字高一起从门头套数里摘除（charPat）。
-    if (charQty == null && /发光字|LED字|灯字/i.test(t)) {
-      const zc = t.match(/(\d+(?:\.\d+)?)\s*字\s*(?:(?:高|宽)?\s*(\d+(?:\.\d+)?)\s*(mm|毫米|cm|厘米|公分|米|m)?)?/i);
+    if (charQty == null && /发光字|LED字|灯字/i.test(tGlow)) {
+      const zc = tGlow.match(/(\d+(?:\.\d+)?)\s*字\s*(?:(?:高|宽)?\s*(\d+(?:\.\d+)?)\s*(mm|毫米|cm|厘米|公分|米|m)?)?/i);
       if (zc && parseFloat(zc[1]) > 0) {
         charQty = parseFloat(zc[1]); charPat = zc[0].trim();
         if (charH == null && zc[2]) {
@@ -3081,13 +3159,13 @@ const EXTRA_MIN_DEPTH = 0.1;
     }
     // 字宽（2026-12-23）：>1米的大字按 高×宽 算面积。认「宽0.8米 / 宽80厘米 / 0.8米宽」，
     // 且仅在有发光字语境时解析，避免把门头宽度等误当字宽。
-    if (/发光字|字/i.test(t)) {
+    if (/发光字|字/i.test(tGlow)) {
       // 只认「宽+数字+单位」正向写法（如 宽0.8米 / 宽80厘米）；不认「数字+单位+宽」反向式，
       // 否则「高1.2米宽0.8米」里的「1.2米宽」会把字高误当字宽。
       // 2026-12-28 P0：只在「发光字/字」之后的片段找字宽，并剔掉「宽X米高Y米」门头宽高连写，
       // 否则「6米宽2米高铝塑板门头发光字五个字高六十厘米」会把门头宽 2米 当字宽（5×0.6×2=6㎡，应 3㎡）。
-      const gi = t.search(/发光字|LED字|灯字/);
-      const charCtx = (gi >= 0 ? t.slice(gi) : t.slice(t.search(/字/)))
+      const gi = tGlow.search(/发光字|LED字|灯字/);
+      const charCtx = (gi >= 0 ? tGlow.slice(gi) : tGlow.slice(tGlow.search(/字/)))
         .replace(/宽\s*\d+(?:\.\d+)?\s*(?:mm|毫米|cm|厘米|公分|米|m)?\s*高/gi, ' ');
       const wm = charCtx.match(/宽(?!度)\s*(\d+(?:\.\d+)?)\s*(mm|毫米|cm|厘米|公分|米|m)?/i);
       if (wm) {
@@ -3098,21 +3176,26 @@ const EXTRA_MIN_DEPTH = 0.1;
     }
     let qty = 1;
     // 原文已给整单展开面积时，面积本身就是总量，门头套数固定 1，绝不再乘字/灯箱/雕刻字的个数
-    let tDoor = charPat ? t.replace(charPat, ' ') : t;
+    let tDoor = charPat ? tGlow.replace(charPat, ' ') : tGlow;
     // 「10个平方」是面积量词，不是门头套数（P0：否则 10㎡ 会再乘 10 变成 100㎡）
     tDoor = tDoor.replace(/\d+(?:\.\d+)?\s*个(?=\s*(?:平方|㎡|m2|平方米|平米))/gi, ' ');
     if (expArea) tDoor = tDoor.replace(/\d+(?:\.\d+)?\s*(?:个|套|块|面|处)/g, ' ');
-    const multiChars = parseCharGroups(t).length >= 2;
-    const qm = tDoor.match(/(\d+(?:\.\d+)?)\s*(?:个|套|块|面|处)/);
+    const multiChars = parseCharGroups(tGlow).length >= 2;
+    // 2026-12-29 P0：门头套数只在「门头尺寸所在子句」里找，绝不跨 +/逗号/然后 去抢外部构件的「N个/块」。
+    const doorClauses = tDoor.split(/\s*\+\s*|[，,、；;。\n\r]+|\s*(?:然后|另外|再加|还有|还要|随后|接着)\s*/).map(s => s.trim()).filter(Boolean);
+    const tDoorQ = doorClauses.find(c => /门头|店招|门脸|招牌/.test(c) && (/\d\s*(?:米|m|cm|㎡)/i.test(c) || /[×x*]/.test(c)))
+      || doorClauses.find(c => /[×x*]/.test(c) || /\d\s*㎡/.test(c))
+      || doorClauses[0] || tDoor;
+    const qm = tDoorQ.match(/(\d+(?:\.\d+)?)\s*(?:个|套|块|面|处)/);
     if (qm) {
-      const before = tDoor.slice(0, qm.index);
-      const after = tDoor.slice(qm.index + qm[0].length);
+      const before = tDoorQ.slice(0, qm.index);
+      const after = tDoorQ.slice(qm.index + qm[0].length);
       // 跳过「55厘米高的」这类尺寸修饰，再判断后面跟的是不是别的物料（射灯/发光字/灯条…）
       const afterKey = after.replace(/^\s*\d+(?:\.\d+)?\s*(?:mm|毫米|cm|厘米|公分|米|m)?\s*(?:高|长的?|宽的?|大的?)?\s*(?:的)?\s*/i, '');
       // 2026-12-25 P0：「16个19公分」「15个铝合金扣板」「3个75公分大发光字」的 N个 属于字/辅材尺寸，
       // 绝不是门头套数；门头套数只认「N套/N个」后不跟尺寸段且不是其它物料的写法。
       const afterSize = /^\s*\d+(?:\.\d+)?\s*(?:mm|毫米|cm|厘米|公分|米|m)/i.test(after);
-      const isOther = /^[，,、；;\s]*(?:射灯|灯|电源|灯条|字|发光|不锈钢|亚克力|pvc|钛金|螺丝|螺杆|螺栓|膨胀|标志|扣板|铆钉|自攻钉|挂件|脚手架|支架|雨棚|灯箱)/i.test(afterKey);
+      const isOther = /^[，,、；;\s]*(?:射灯|灯|电源|灯条|字|发光|不锈钢|亚克力|pvc|钛金|螺丝|螺杆|螺栓|膨胀|标志|扣板|铆钉|自攻钉|挂件|脚手架|支架|雨棚|灯箱|科室牌|门牌|导视牌|指示牌|警示牌|标牌|制度牌|牌子|展板|喷绘|围挡|海报|锦旗|水晶字|雪弗板)/i.test(afterKey);
       // 单组字沿用既有套数口径（EC 组锁死）；多组字时「N个+尺寸」一律属字数，不污染门头套数
       if (!/[×x*＊.]\s*$/.test(before) && !isOther && !(afterSize && multiChars)) qty = parseFloat(qm[1]) || 1;
     }
@@ -3151,7 +3234,7 @@ const EXTRA_MIN_DEPTH = 0.1;
     // 新配方（铝方通/石材/真石漆/镀锌板）主干不含发光字：只有文字里点了「发光字」才补一行，
     // 避免像铝塑板那样默认按面积 40% 估字、白加一笔钱。
     let addedGlow = false;
-    if (recipe.autoGlow && /发光字|LED字|灯字/i.test(t)) {
+    if ((recipe.autoGlow || !ex.work.some((x) => x.id === 'i_led')) && /发光字|LED字|灯字/i.test(t)) {
       const qtyN2 = qty > 0 ? qty : 1;
       const ca = (charQty && charH) ? charAreaSqm(charH, charW) : null;
       const glowArea = ca ? Math.round(charQty * ca.area * 100) / 100 : Math.round(ex.area * 0.4 / qtyN2 * 100) / 100;
@@ -3293,6 +3376,26 @@ const EXTRA_MIN_DEPTH = 0.1;
       if (pn > 0) ex.work.push({ id: 'i_pvcword', q: pn, u: '字',
         note: 'PVC/雪弗板雕刻字安装（中大字）', calc: pn + '字' });
     }
+    // 2026-12-29 P1：明确字数的非发光字按对应「字」定额落行（单位取 WORK_ITEMS.u = 字），
+    // 替换掉配方默认按面积折算出的 i_acrword 小数「字」占位行；同一 id 已被多组字路径出过则不重复累加。
+    if (ngItems.length) {
+      const glowExplicit = /发光字|LED字|灯字/i.test(tGlow);
+      ex.work = ex.work.filter(x => x.id !== 'i_acrword');
+      if (!glowExplicit) {
+        ex.work = ex.work.filter(x => x.id !== 'i_led');
+        ex.mat = ex.mat.filter(x => !(x.n && /发光字/.test(x.n)));
+      }
+      ngItems.forEach((g) => {
+        if (ex.work.some(x => x.id === g.id)) return;
+        ex.work.push({ id: g.id, q: g.q, note: g.label + '（按字计）', calc: g.q + '字（原文明确字数）' });
+      });
+    }
+    // 2026-12-29 P1 ⑥：防腐木/玻璃等未建专用配方的材质回退 generic 铝塑板时，给面板工时与面板材料 calc
+    // 加「暂按…请核对」字样（markConfidence 据此打 guess 黄标），金额公式保持不变、仅提醒核对。
+    if (recipe.key === 'generic' && /防腐木|生态木|塑木|木饰面|实木|钢化玻璃|烤漆玻璃|艺术玻璃|玻璃幕墙/i.test(t)) {
+      ex.work.forEach(x => { if (x.id === 'i_fascia') x.calc += ' · 材质无专用配方，暂按铝塑板面板工艺估，请核对'; });
+      ex.mat.forEach(x => { if (x.n === '铝塑板') x.calc += ' · 面板非铝塑板材质，暂按铝塑板价估，请核对'; });
+    }
     /* 单价库同名行覆盖配方材料价（2026-11-23）：只认精确同名，不做模糊匹配——
        单价库「铝塑板门头 650/㎡」是整门成品口径，绝不能套到材料行「铝塑板 95/㎡」上。
        想覆盖哪项材料，就在单价库建一行名字一模一样的（如「热镀锌方管(骨架)」「铝塑板」）。 */
@@ -3318,7 +3421,7 @@ const EXTRA_MIN_DEPTH = 0.1;
       // i_lightbox 仅在 lightbox 配方排除：该配方已含骨架/底板/灯条/接线/灯箱布全工序，
       // 再补「门头灯箱安装」会重复；其他门头句内夹带的独立灯箱仍照常拆出
       const skipExtra = /^(i_door|i_fascia|i_led|i_ledz|i_wire|i_steel|i_ssword|i_acrword|i_banner|i_alusign)$/.test(e.id)
-        || (recipe.key === 'lightbox' && e.id === 'i_lightbox');
+        || (recipe.key === 'lightbox' && (e.id === 'i_lightbox' || e.id === 'i_softfilm'));
       if (e.type === 'lib' && skipExtra) return;
       hits.push(e);
     });
