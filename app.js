@@ -22171,16 +22171,6 @@ async function confirmRework(id) {
   }
 }
 
-async function saveActualHours(id) {
-  const v = Number(document.getElementById("cActual").value) || 0;
-  await repo.patchProject(id, { actual_hours: v });
-  const p2 = getProject(id);
-  if (p2) p2.actualHours = v;
-  renderConstruction();
-  toast("已保存实际工时");
-  repo.loadAll().then(() => renderConstruction()).catch((e) => console.warn("保存实际工时后台同步失败：", e));
-}
-
 /* 返工单详情「收费方式」摘要（免费返工/计费返工）。 */
 function reworkPaySummaryHtml(p) {
   const amt = Number(p.projectAmount) || 0;
@@ -35854,9 +35844,9 @@ if ("serviceWorker" in navigator && window.location.protocol !== "file:") {
   }, true);
 
   // 当前前端版本号，由 release.js 按源文件内容自动计算并与 sw.js 的 VERSION 保持同步。
-  const APP_VERSION = "v092d5a34";
+  const APP_VERSION = "vc1cce69f";
   // 展示用发布序号（每次内容变化 +1）；只给界面看，缓存/更新判断仍用上面的内容指纹。
-  const BUILD_NO = 240;
+  const BUILD_NO = 242;
   // 暴露给全局（「我的」页版本块 / 关于弹窗 / 版本状态查询使用）
   window.__APP_VERSION__ = APP_VERSION;
   window.__BUILD_NO__ = BUILD_NO;
@@ -39657,8 +39647,10 @@ function estOpenHistory() {
   estShowDrawer("测算历史（本机保存）", `
     <div class="est-cfg-tip">历史仅存这台设备，卡片显示主施工项与原文摘要，可载入复用整份清单（施工项 / 单价 / 高度墙面都还原）。支持按施工项搜索、勾选多条批量删除。</div>
     <input class="input" placeholder="搜索名称 / 施工项 / 原文 / 日期…" value="${esc(_estHistKw)}" oninput="estFilterHistory(this.value)" style="width:100%;box-sizing:border-box;margin-bottom:10px;"/>
-    <button class="btn primary" style="width:100%;margin-bottom:10px;" onclick="estSaveHistory()">💾 保存当前测算</button>
-    ${estCanManage() ? `<button class="btn small outline" style="width:100%;margin-bottom:10px;" onclick="estOpenInputLogs()">📋 查看全员测算输入（管理）</button>` : ""}
+    <div class="est-hist-tools">
+      <button type="button" class="est-hist-tool primary" onclick="estSaveHistory()">💾 保存当前测算</button>
+      ${estCanManage() ? `<button type="button" class="est-hist-tool" onclick="estOpenInputLogs()">📋 查看全员测算输入（管理）</button>` : ""}
+    </div>
     <div id="estHistSelBar"></div>
     <div id="estHistList"></div>`);
   estRenderHistList();
@@ -39982,7 +39974,7 @@ function estExportInputLogs() {
   const blob = new Blob(["\ufeff" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = "全员测算输入_" + new Date().toISOString().slice(0, 10) + ".csv";
+  a.download = "全员测算输入_" + todayStr() + ".csv";
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 3000);
   toast("已导出 " + rows.length + " 条测算输入");
@@ -44124,7 +44116,7 @@ function estFaceMapRedraw() {
   if (typeof document === "undefined" || !document.getElementById) return;
   const host = document.getElementById("estFaceMapHost");
   if (host && typeof estFaceMapSvg === "function") host.innerHTML = estFaceMapSvg();
-  const hint = document.getElementById("estFaceSplitHint");
+  const hint = document.getElementById("estFaceSplitHost");
   if (hint && typeof estFaceSplitHint === "function") hint.innerHTML = estFaceSplitHint();
 }
 /* 发光字字数/字高：只存 _estUI，生成清单时拼「发光字N个X厘米」交内核按字数×字高²精算。
@@ -45028,7 +45020,7 @@ function estExportItemsAll() {
     ]);
   });
   try {
-    estDownloadCsv("GG测算定额表-" + new Date().toISOString().slice(0, 10) + ".csv",
+    estDownloadCsv("GG测算定额表-" + todayStr() + ".csv",
       ["分类", "施工项", "单位", "工种", "标准工时", "高系数", "墙系数", "折合人工", "施工方式", "备注", "id"],
       rows);
     toast("已导出 " + rows.length + " 项定额，可在 Excel 里对照本地市场价");
@@ -45043,7 +45035,7 @@ function estExportItems() {
   const items = c.customItems || [];
   const TRADES = (Estimate && Estimate.TRADES) || {};
   try {
-    estDownloadCsv("GG测算施工项-" + new Date().toISOString().slice(0, 10) + ".csv",
+    estDownloadCsv("GG测算施工项-" + todayStr() + ".csv",
       ["名称", "单位", "工种", "标准工时", "高系数", "墙系数", "折合人工"],
       items.map((x) => {
         const it = { id: x.id, h: x.h, tr: x.tr || "pg" };
@@ -45553,7 +45545,7 @@ function estExportPriceTable() {
       n.tiers.forEach((t, i) => rows.push([...base, t.min, t.p, modeTxt, i === 0 ? (n.tiers.length > 1 ? "阶梯价" : "单一价") : "阶梯价"]));
     });
   });
-  estDownloadCsv("GG计价库-协议价表-" + new Date().toISOString().slice(0, 10) + ".csv", header, rows);
+  estDownloadCsv("GG计价库-协议价表-" + todayStr() + ".csv", header, rows);
   toast(`已导出 ${scopes.length} 个价格范围 / ${items.length} 个施工项，Excel/WPS 编辑后可导入`);
 }
 /* 改价对照表（2026-12-23）：只导出「矫正/改过的价格」——当前生效配置 vs 内置默认逐项比对，
@@ -45636,7 +45628,7 @@ function estExportPriceDiff() {
     push("协议价", scopeName, itemName(e.itemId), "", fromTxt, toTxt, `改价${e.count}次`);
   });
   if (!rows.length) { toast("当前价格与内置默认一致，没有改过的价格项"); return; }
-  estDownloadCsv("GG改价对照表-" + new Date().toISOString().slice(0, 10) + ".csv",
+  estDownloadCsv("GG改价对照表-" + todayStr() + ".csv",
     ["类别", "分类/门店", "项目", "单位", "原价", "现价", "差额", "差额%", "说明"], rows);
   toast(`已导出 ${rows.length} 项改价对照（原价→现价→差额），Excel/WPS 可直接排版`);
 }
@@ -46095,7 +46087,7 @@ function estExportCombos() {
     h.dim === "area" ? "按面积" : h.dim === "perim" ? "按周长" : "",
     h.dim ? ((c.f && Number(c.f[h.wid])) || 1) : "",
   ])));
-  estDownloadCsv("GG测算方案库-" + new Date().toISOString().slice(0, 10) + ".csv", ["模板", "施工项", "数量", "计价", "系数"], rows);
+  estDownloadCsv("GG测算方案库-" + todayStr() + ".csv", ["模板", "施工项", "数量", "计价", "系数"], rows);
   toast("已导出 " + combos.length + " 套模板 / " + rows.length + " 行，Excel/WPS 可直接编辑");
 }
 async function estImportCombos(input) {
@@ -46171,7 +46163,7 @@ function estExportCatalog() {
   const cat = Array.isArray(_estCatDraft) ? _estCatDraft : estCatalog();
   const rows = [];
   cat.forEach((g) => (g.rows || []).forEach((r) => rows.push([g.cat, g.desc || "", r.n, r.p, r.u || "", r.note || ""])));
-  estDownloadCsv("GG测算单价库-" + new Date().toISOString().slice(0, 10) + ".csv", ["分类", "说明", "名称", "单价", "单位", "备注"], rows);
+  estDownloadCsv("GG测算单价库-" + todayStr() + ".csv", ["分类", "说明", "名称", "单价", "单位", "备注"], rows);
   toast("已导出 " + rows.length + " 个单价，Excel/WPS 可直接编辑");
 }
 async function estImportCatalog(input) {
@@ -46980,7 +46972,7 @@ function estDownloadJson(filename, data) {
 }
 function estExportAll() {
   if (!estCanManage()) { toast("无测算管理权限"); return; }
-  estDownloadJson("GG测算配置备份-" + new Date().toISOString().slice(0, 10) + ".json", {
+  estDownloadJson("GG测算配置备份-" + todayStr() + ".json", {
     type: "gg-est-backup", v: 1, at: new Date().toISOString(),
     cfg: JSON.parse(JSON.stringify(estCfg())),
   });

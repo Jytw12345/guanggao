@@ -4995,7 +4995,7 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
     ck('CP11', 'faces tab 挂 #estFaceSplitHost 并初始渲染 estFaceSplitHint()',
       a11.includes('id="estFaceSplitHost">${estFaceSplitHint()}'));
     ck('CP11', 'estFaceMapRedraw 同步重绘提示 host（随每行改动刷新）',
-      redrawFn.includes('estFaceSplitHint') && /getElementById\("estFaceSplitHint"\)/.test(redrawFn));
+      redrawFn.includes('estFaceSplitHint') && /getElementById\("estFaceSplitHost"\)/.test(redrawFn));
     // 4) CSS：警示条样式在
     const css11 = fs.readFileSync(path.join(ROOT, 'styles.css'), 'utf8');
     ck('CP11', 'CSS 形态提示样式（橙色左边框警示条）在',
@@ -7397,7 +7397,8 @@ console.log('\n=== D. 同义词绑定：写入→立即可识别→删除回退 
       estDownloadCsv: (f, h, r) => { out = { f, h, r }; },
       toast: (t) => msgs.push(t),
     };
-    vm.createContext(ctx); vm.runInContext(diffSrc, ctx);
+    const todaySrc = a.slice(a.indexOf('function todayStr()'), a.indexOf('\n}', a.indexOf('function todayStr()')) + 2);
+    vm.createContext(ctx); vm.runInContext(todaySrc + '\n' + diffSrc, ctx);
     ctx.estExportPriceDiff();
     const find = (kind, name) => (out ? out.r.find((r) => r[0] === kind && r[2] === name) : null);
     ck('DS', '改价对照表：配置中枢按钮与列头含 原价/现价/差额/差额%',
